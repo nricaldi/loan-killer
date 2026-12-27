@@ -236,6 +236,7 @@ function setGoal(month: string) {
     if (enteringFullPayoff) {
       lump.enabled = true
       lump.amount = (message.result.oneTimeCents! / 100).toFixed(2)
+      if (!isCurrentMonth) preFullPayoff = null
     } else if (snapshot) {
       lump.enabled = snapshot.oneTimeEnabled
       lump.amount = snapshot.oneTimeAmount
@@ -314,7 +315,10 @@ function applyComparison(
   allowFullPayoff = true,
 ) {
   const lumpEnabled = cards.value.find(card => card.kind === 'one-time')!.enabled
-  if (allowFullPayoff && fullPayoffMode.value && lumpEnabled) {
+  const canUseFullPayoff = allowExitFullPayoff
+    ? fullPayoffMode.value && lumpEnabled
+    : allowFullPayoff && fullPayoffMode.value
+  if (canUseFullPayoff) {
     try {
       const quote = payoffToday(props.loans, paymentDate.value)
       if (oneTimeCents >= quote.totalCents) {
@@ -362,7 +366,8 @@ async function compare(focusErrors = true, preserveSelection = false, loansChang
   if ((oneTimeCents || extraMonthlyCents) && unavailable.value) errors.value.general = unavailable.value
   if (Object.keys(errors.value).length || oneTimeCents === null || extraMonthlyCents === null) {
     if (loansChanged && !unavailable.value && lastValidRequest.value) {
-      const effectiveOneTime = lastValidRequest.value.usedFullPayoff && oneTimeCents !== null && fullPayoffMode.value && preFullPayoff !== null
+      const lumpEnabled = cards.value.find(card => card.kind === 'one-time')!.enabled
+      const effectiveOneTime = lastValidRequest.value.usedFullPayoff && lumpEnabled && oneTimeCents !== null && fullPayoffMode.value && preFullPayoff !== null
         ? oneTimeCents
         : lastValidRequest.value.oneTimeCents
       applyComparison(effectiveOneTime, lastValidRequest.value.extraMonthlyCents, preserveSelection, false, lastValidRequest.value.usedFullPayoff)
