@@ -702,4 +702,41 @@ describe('guided payment exploration', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.goal-error').text()).toContain('this month or later')
   })
+
+  it('recomputes the current entered amount if a payoff goal fails while a comparison was pending (S1)', async () => {
+    render([{ ...loan, nextPaymentDate: '2028-01-01' }])
+    await oneTime('100')
+    expect(wrapper.get('#action-heading').text()).toBe('Send $100.00 to Undergraduate loan today')
+    // Type $250 (debounced, not settled yet) then trigger an impossible goal
+    await oneTime('250', false)
+    await wrapper.get('#payoff-goal-month').setValue('2025-02')
+    await vi.runAllTimersAsync()
+    expect(wrapper.get('.goal-error').text()).toContain('Try a later month')
+    expect(wrapper.get('#action-heading').text()).toBe('Send $250.00 to Undergraduate loan today')
+  })
+
+  it('returns to single-loan one-time preview when exiting budget full payoff even with monthly extra enabled (S3)', async () => {
+    render([loan, other])
+    await oneTime('5000')
+    await monthly('100')
+    await wrapper.get('[data-scenario-id="one-time"] button').trigger('click')
+    await wrapper.get('.dark-action-button').trigger('click')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
+    await wrapper.get('.dark-action-button').trigger('click')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
+    expect(wrapper.get('#action-heading').text()).toBe('Send $1,025.00 to Undergraduate loan today')
+    expect(wrapper.get('.subset-banner').text()).toContain('Excluding your $100.00/mo extra')
+  })
+
+  it('exposes budget full-payoff preview on incomplete two-loan $0-minimum portfolios when cash covers both (S4)', async () => {
+    const zeroA: LoanRecord = { ...loan, monthlyPaymentCents: 0 }
+    const zeroB: LoanRecord = { ...other, monthlyPaymentCents: 0 }
+    render([zeroA, zeroB])
+    await oneTime('5000')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-incomplete')
+    expect(wrapper.get('.dark-action-button').text()).toBe('Preview paying off both loans today')
+    await wrapper.get('.dark-action-button').trigger('click')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
+    expect(wrapper.get('#action-heading').text()).toBe('Pay $1,525.00 across both loans today')
+  })
 })

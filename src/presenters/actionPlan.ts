@@ -376,6 +376,18 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         const subline = isInsufficient
           ? 'At least one included loan is still growing. Increase your extra monthly payment or review minimums in Loans.'
           : 'A balance remains after 1,200 monthly payments. Increase your monthly payment to reach a payoff date.'
+        const incompleteNotes: string[] = []
+        let incompletePreviewCta: string | undefined
+        if (includesOneTime && !includesMonthly && result.oneTime.unusedCents > 0) {
+          incompleteNotes.push(`${money(result.oneTime.unusedCents)} left over — single-loan preview doesn’t split leftovers.`)
+          if (
+            includedCount > 1
+            && payoffTodayTotalCents !== null
+            && result.request.oneTimeCents >= payoffTodayTotalCents
+          ) {
+            incompletePreviewCta = `Preview paying off ${describeAllocationScope(includedCount, hasHidden)} today`
+          }
+        }
         return {
           hero: {
             kind: 'incomplete',
@@ -384,7 +396,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
             subsetBanner,
             headline,
             subline,
-            notes: [],
+            notes: incompleteNotes,
+            previewFullPayoffCta: incompletePreviewCta,
             footer: { kind: 'review-minimums', label: 'Review minimums', warningCount: warningLoanCount },
           },
           allocations,

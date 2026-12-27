@@ -239,7 +239,11 @@ function updateAmount(id: number, value: string, source: MoneyChangeSource) {
 
 function handleDragging(active: boolean) {
   isDragging.value = active
-  if (!active) comparison.flush()
+  if (!active) {
+    nextChangeMode = 'immediate'
+    comparison.flush()
+    void nextTick(() => { comparison.flush() })
+  }
 }
 
 function handleCommit() {
@@ -307,7 +311,8 @@ function exitBudgetFullPayoff() {
   if (fullPayoffSource.value !== 'budget') return
   fullPayoffSource.value = null
   fullPayoff.value = null
-  void compare(false, false, false, 'immediate')
+  selected.value = 'one-time'
+  void compare(false, true, false, 'immediate')
 }
 
 function selectScenario(scenario: ExtraScenarioId) {
@@ -356,6 +361,7 @@ function setGoal(month: string) {
     if (!message.result) {
       goalMonth.value = ''
       goalStatus.value = message.error ?? 'This date cannot be reached with the entered payment dates. Try a later month.'
+      if (!hasInvalidDraft.value) void compare(false, true, false, 'immediate')
       return
     }
     if (request.date !== today()) { setGoal(month); return }
@@ -632,8 +638,12 @@ watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonth
 })
 
 function stopMotion() {
+  isDragging.value = false
   controlsRef.value?.stop()
-  comparison.flush()
+  nextChangeMode = 'immediate'
+  void nextTick(() => {
+    comparison.flush()
+  })
 }
 
 defineExpose({ stopMotion })

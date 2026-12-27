@@ -319,6 +319,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 
 .action-headline {
   margin: 0;
+  scroll-margin-top: 4.5rem;
   font-size: clamp(1.2rem, 3.2vw, 1.45rem);
   font-weight: 700;
   line-height: 1.24;

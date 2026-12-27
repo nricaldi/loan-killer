@@ -126,6 +126,10 @@ defineExpose({ prepareToHide })
   gap: var(--space-3);
 }
 
+.list-heading h2 {
+  scroll-margin-top: 4.5rem;
+}
+
 .list-heading h2 > span {
   color: var(--text-muted);
   font-size: var(--font-sm);
