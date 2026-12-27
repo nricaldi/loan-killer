@@ -200,12 +200,16 @@ function handleMediaChange(event: MediaQueryListEvent) {
     return
   }
 
-  // Narrowing desktop -> mobile: keep whichever panel currently contains keyboard focus.
-  if (active && loansPanel.value?.contains(active) && props.activeTab !== 'loans') {
-    emit('selectTab', 'loans')
-  } else if (active && planPanel.value?.contains(active) && props.activeTab !== 'plan') {
-    emit('selectTab', 'plan')
+  // Narrowing desktop -> mobile: keep whichever panel currently contains keyboard focus, and clean up the hidden panel.
+  let targetTab: WorkspaceTab = props.activeTab
+  if (active && loansPanel.value?.contains(active)) {
+    targetTab = 'loans'
+  } else if (active && planPanel.value?.contains(active)) {
+    targetTab = 'plan'
   }
+  if (targetTab === 'loans') emit('beforeLeavePlan')
+  else emit('beforeLeaveLoans')
+  if (targetTab !== props.activeTab) emit('selectTab', targetTab)
   isDesktop.value = false
 }
 

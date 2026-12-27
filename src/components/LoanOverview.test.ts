@@ -112,11 +112,12 @@ describe('LoanOverview responsive navigation and ARIA', () => {
     expect(wrapper.find('.back-to-plan-button').exists()).toBe(true)
     expect(document.activeElement).toBe(wrapper.get('#loans-heading').element)
 
-    // Focus inside Plan panel then narrow back to mobile: selects Plan tab so focus isn't hidden
+    // Focus inside Plan panel then narrow back to mobile: selects Plan tab and cleans up hidden Loans panel
     wrapper.get<HTMLElement>('#action-heading').element.focus()
     media.setMatches(false)
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('selectTab')?.at(-1)).toEqual(['plan'])
+    expect(wrapper.emitted('beforeLeaveLoans')).toHaveLength(1)
     wrapper.unmount()
   })
 

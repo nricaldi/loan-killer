@@ -151,7 +151,7 @@ function summarizePrevious(
   ordinals: Record<string, number>,
 ): string | undefined {
   if (fullPayoff) {
-    return `Previous estimate · Pay ${money(fullPayoff.totalCents)} across ${describeAllocationScope(includedCount, hasHidden)} today`
+    return `Previous estimate · ${money(fullPayoff.totalCents)} full payoff across ${describeAllocationScope(includedCount, hasHidden)}`
   }
   if (!recommendation) return undefined
   const { result, firstMonthlyPayments } = recommendation

@@ -282,8 +282,12 @@ function resetExtras() {
 }
 
 function setGoalError(message: string) {
+  const wasGoalBusy = goalBusy.value
   cancelGoal(false)
   goalStatus.value = message
+  if (wasGoalBusy && !hasInvalidDraft.value) {
+    void compare(false, true, false, 'immediate')
+  }
 }
 
 const canReset = computed(() =>
@@ -340,10 +344,16 @@ function focusRecommendation() {
 }
 
 function setGoal(month: string) {
+  const wasGoalBusy = goalBusy.value
   cancelGoal()
-  if (!month || !props.loans.length) return
-  try { goalMonthEnd(month) } catch { goalStatus.value = 'Choose a valid payoff month.'; return }
-  if (month < goalAnchor.value.slice(0, 7)) { goalStatus.value = 'Choose this month or later.'; return }
+  const restoreComparisonIfCanceled = () => {
+    if (wasGoalBusy && props.loans.length && !hasInvalidDraft.value && !unavailable.value) {
+      void compare(false, true, false, 'immediate')
+    }
+  }
+  if (!month || !props.loans.length) { restoreComparisonIfCanceled(); return }
+  try { goalMonthEnd(month) } catch { goalStatus.value = 'Choose a valid payoff month.'; restoreComparisonIfCanceled(); return }
+  if (month < goalAnchor.value.slice(0, 7)) { goalStatus.value = 'Choose this month or later.'; restoreComparisonIfCanceled(); return }
   const date = today()
   const isCurrentMonth = month === date.slice(0, 7)
   const lumpCard = cards.value.find(card => card.kind === 'one-time')!

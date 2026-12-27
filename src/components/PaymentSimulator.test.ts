@@ -756,5 +756,13 @@ describe('guided payment exploration', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.get('#action-heading').text()).toBe('Your two-part payment plan')
     expect(wrapper.get('[data-testid="action-card"]').text()).toContain('$250.00')
+
+    // Out-of-range replacement month while goal is busy also recomputes the current pending amount (S9)
+    await oneTime('300', false)
+    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await wrapper.get('#payoff-goal-month').setValue('2024-12')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.goal-error').text()).toContain('this month or later')
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('$300.00')
   })
 })
