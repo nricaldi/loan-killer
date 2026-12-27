@@ -112,24 +112,51 @@ describe('payment number ruler', () => {
     expect(wrapper.emitted('change')?.length).toBe(count)
   })
 
-  it('snaps a slow partial drag without a fling and retains horizontal control through vertical drift', async () => {
+  it('snaps a slow partial drag without a fling, yields vertical gestures to scrolling, and retains horizontal control once locked', async () => {
     motionClock()
     const wrapper = render()
     const fire = gestures(wrapper)
-    await fire('pointerdown')
+    const strip = wrapper.get<HTMLElement>('[role="slider"]')
+    // Vertical-dominant swipe should yield to vertical page scrolling without capturing or changing value.
+    await fire('pointerdown', 150, 20)
     await vi.advanceTimersByTimeAsync(30)
-    await fire('pointermove', 110, 80)
+    await fire('pointermove', 146, 70)
+    await fire('pointerup', 146, 70)
+    expect(strip.element.setPointerCapture).not.toHaveBeenCalled()
+    expect(wrapper.get('input').element.value).toBe('50')
+    // Slow partial horizontal drag snaps back to the current notch.
+    await fire('pointerdown', 150, 20)
+    await vi.advanceTimersByTimeAsync(30)
+    await fire('pointermove', 125, 22)
     await vi.advanceTimersByTimeAsync(120)
-    await fire('pointerup', 110, 80)
+    await fire('pointerup', 125, 22)
     await vi.advanceTimersByTimeAsync(240)
     expect(wrapper.get('input').element.value).toBe('50')
-    await fire('pointerdown')
-    await vi.advanceTimersByTimeAsync(30)
+    // Once locked horizontally, subsequent vertical drift retains horizontal control.
+    await fire('pointerdown', 150, 20)
+    await vi.advanceTimersByTimeAsync(16)
+    await fire('pointermove', 120, 22)
+    await vi.advanceTimersByTimeAsync(16)
     await fire('pointermove', 48, 130)
     await vi.advanceTimersByTimeAsync(120)
-    await fire('pointerup')
+    await fire('pointerup', 48, 130)
     await vi.advanceTimersByTimeAsync(240)
     expect(wrapper.get('input').element.value).toBe('55')
+    // Starting a vertical scroll mid-fling settles once (pointerup does not spawn a duplicate animation).
+    await fire('pointerdown', 150, 20)
+    await vi.advanceTimersByTimeAsync(16)
+    await fire('pointermove', 48, 20)
+    await fire('pointerup', 48, 20)
+    await vi.advanceTimersByTimeAsync(32)
+    await fire('pointerdown', 150, 20)
+    await vi.advanceTimersByTimeAsync(16)
+    await fire('pointermove', 148, 80)
+    expect(vi.getTimerCount()).toBe(1)
+    await fire('pointerup', 148, 80)
+    expect(vi.getTimerCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(240)
+    expect(Number(wrapper.get('input').element.value) % 5).toBe(0)
+    expect(wrapper.get('[role="slider"]').attributes('aria-valuenow')).toBe(wrapper.get('input').element.value)
   })
 
   it('stops momentum for manual/date updates and pointer cancellation', async () => {
@@ -151,6 +178,13 @@ describe('payment number ruler', () => {
     const count = wrapper.emitted('change')?.length
     await vi.advanceTimersByTimeAsync(600)
     expect(wrapper.emitted('change')?.length).toBe(count)
+    // Pointer cancellation before horizontal movement preserves exact un-snapped idle value.
+    await wrapper.setProps({ value: '103.54' })
+    await fire('pointerdown', 150, 20)
+    await fire('pointercancel', 150, 20)
+    expect(wrapper.get('[role="slider"]').attributes('aria-valuenow')).toBe('103.54')
+    await wrapper.get('[role="slider"]').trigger('keydown', { key: 'ArrowRight' })
+    expect(wrapper.emitted('change')?.at(-1)).toEqual(['105'])
   })
 
   it('respects reduced motion and cancels scheduled animation on unmount', async () => {

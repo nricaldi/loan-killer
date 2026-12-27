@@ -1,21 +1,22 @@
 <script setup lang="ts">
 import { currentLoan } from '../domain/currentLoan'
 import { vZeroOnFocus } from '../directives/zeroOnFocus'
-import { computed, nextTick, reactive, ref } from 'vue'
-import { addMonths, parseDate, today } from '../domain/dates'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { addMonths, today } from '../domain/dates'
 import { projectLoan, type Loan } from '../domain/loan'
 import { suggestMonthlyPayment } from '../domain/paymentSuggestion'
 import { money } from '../format'
 import { paymentWarning } from '../domain/paymentWarning'
-import { validateLoanForm, type FormErrors, type LoanFormValues } from '../domain/loanForm'
+import { createExampleLoan, validateLoanForm, type FormErrors, type LoanFormValues } from '../domain/loanForm'
 
 const props = defineProps<{
   initialLoan?: Loan | null
   fromExample?: boolean
 }>()
-const emit = defineEmits<{ submit: [loan: Loan, fromExample: boolean]; cancel: [] }>()
+const emit = defineEmits<{ submit: [loan: Loan, fromExample: boolean, addAnother: boolean]; cancel: [] }>()
 
 function emptyValues(): LoanFormValues {
+  const date = today()
   return {
     name: '',
     type: 'unsubsidized',
@@ -23,11 +24,12 @@ function emptyValues(): LoanFormValues {
     accruedInterest: '0',
     annualRate: '',
     monthlyPayment: '',
-    balanceDate: today(),
-    nextPaymentDate: addMonths(today(), 1),
+    balanceDate: date,
+    nextPaymentDate: addMonths(date, 1),
   }
 }
 
+const initialNextPaymentDate = props.initialLoan ? currentLoan(props.initialLoan, today()).nextPaymentDate : null
 const initialValues: LoanFormValues = props.initialLoan ? {
   name: props.initialLoan.name,
   type: props.initialLoan.type,
@@ -36,57 +38,78 @@ const initialValues: LoanFormValues = props.initialLoan ? {
   annualRate: String(props.initialLoan.annualRatePercent),
   monthlyPayment: (props.initialLoan.monthlyPaymentCents / 100).toFixed(2),
   balanceDate: today(),
-  nextPaymentDate: currentLoan(props.initialLoan, today()).nextPaymentDate,
+  nextPaymentDate: initialNextPaymentDate!,
 } : emptyValues()
 const values = reactive<LoanFormValues>(initialValues)
 const errors = ref<FormErrors>({})
+const timingOpen = ref(false)
 const form = ref<HTMLFormElement | null>(null)
 const savedValues = ref<string | null>(props.initialLoan ? JSON.stringify(values) : null)
 const exampleLoaded = ref(props.fromExample ?? false)
 const hasChanges = computed(() => savedValues.value !== null && savedValues.value !== JSON.stringify(values))
 
-const minimumWarning = computed(() => {
-  const { loan } = validateLoanForm(values)
-  return loan ? paymentWarning(projectLoan(loan)) : null
+const isUntouchedExistingDate = () => !!props.initialLoan && values.nextPaymentDate === initialNextPaymentDate
+
+function formValuesForValidation(date = today()): LoanFormValues {
+  return {
+    ...values,
+    balanceDate: date,
+    nextPaymentDate: isUntouchedExistingDate()
+      ? currentLoan(props.initialLoan!, date).nextPaymentDate
+      : values.nextPaymentDate,
+  }
+}
+
+const validatedLoan = computed(() => validateLoanForm(formValuesForValidation()).loan)
+const minimumWarning = computed(() => validatedLoan.value ? paymentWarning(projectLoan(validatedLoan.value)) : null)
+const suggestion = computed(() => minimumWarning.value && validatedLoan.value ? suggestMonthlyPayment(validatedLoan.value) : null)
+
+watch(values, () => {
+  if (!Object.keys(errors.value).length) return
+  const { errors: nextErrors } = validateLoanForm(formValuesForValidation())
+  const remaining: FormErrors = {}
+  for (const key of Object.keys(errors.value) as (keyof LoanFormValues)[]) {
+    if (nextErrors[key]) remaining[key] = nextErrors[key]
+  }
+  errors.value = remaining
 })
 
-const suggestion = computed(() => {
-  const { loan } = validateLoanForm(values)
-  return minimumWarning.value && loan ? suggestMonthlyPayment(loan) : null
-})
 function useSuggestion() {
   if (suggestion.value) values.monthlyPayment = (suggestion.value.amountCents / 100).toFixed(2)
 }
 
-async function submit() {
+async function submit(addAnother = false) {
   const date = today()
-  const nextPaymentDate = parseDate(values.nextPaymentDate)
-    ? currentLoan({ nextPaymentDate: values.nextPaymentDate }, date).nextPaymentDate
-    : values.nextPaymentDate
-  const result = validateLoanForm({ ...values, balanceDate: date, nextPaymentDate })
+  const untouched = isUntouchedExistingDate()
+  const result = validateLoanForm(formValuesForValidation(date))
   errors.value = result.errors
   if (!result.loan) {
+    if (result.errors.nextPaymentDate || result.errors.balanceDate) timingOpen.value = true
     await nextTick()
     form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
     return
   }
+  const loanToSave: Loan = untouched
+    ? { ...result.loan, balanceDate: props.initialLoan!.balanceDate, nextPaymentDate: props.initialLoan!.nextPaymentDate }
+    : result.loan
+  const isExample = props.initialLoan ? false : exampleLoaded.value
+  if (addAnother && !props.initialLoan) {
+    emit('submit', loanToSave, isExample, true)
+    Object.assign(values, emptyValues())
+    errors.value = {}
+    timingOpen.value = false
+    savedValues.value = null
+    exampleLoaded.value = false
+    await nextTick()
+    form.value?.querySelector<HTMLInputElement>('#loan-name')?.focus()
+    return
+  }
   savedValues.value = JSON.stringify(values)
-  emit('submit', result.loan, exampleLoaded.value)
+  emit('submit', loanToSave, isExample, false)
 }
 
 function useExample() {
-  Object.assign(values, {
-    name: 'My federal student loan',
-    type: 'unsubsidized',
-    principal: '18000',
-    accruedInterest: '75',
-    annualRate: '5.5',
-    monthlyPayment: '200',
-    balanceDate: today(),
-    nextPaymentDate: addMonths(today(), 1),
-  } satisfies LoanFormValues)
-  exampleLoaded.value = true
-  void submit()
+  emit('submit', createExampleLoan(today()), true, false)
 }
 </script>
 
@@ -99,7 +122,7 @@ function useExample() {
     </div>
     <button v-if="!initialLoan" class="example-button" type="button" @click="useExample">Try an example <span aria-hidden="true">↗</span></button>
 
-    <form ref="form" novalidate @submit.prevent="submit">
+    <form ref="form" novalidate @submit.prevent="submit(false)">
       <div class="field">
         <label for="loan-name">Loan name</label>
         <input
@@ -211,47 +234,30 @@ function useExample() {
           <p v-if="errors.monthlyPayment" id="payment-error" class="field-error">{{ errors.monthlyPayment }}</p>
           <div v-if="minimumWarning && !errors.monthlyPayment" id="payment-warning" class="payment-warning-text" role="status">
             <strong>{{ minimumWarning.title }}</strong>
+            <p class="payment-warning-detail">{{ minimumWarning.detail }}</p>
             <button v-if="suggestion" class="suggest-payment" type="button" @click="useSuggestion">{{ suggestion.tenYear ? '10-year plan:' : 'Try' }} {{ money(suggestion.amountCents) }}/month</button>
             <p v-else>Check the balance and payment dates.</p>
           </div>
         </div>
       </div>
 
-      <details :open="!!errors.nextPaymentDate || !!errors.balanceDate">
+      <details class="timing-details" :open="timingOpen" @toggle="timingOpen = ($event.target as HTMLDetailsElement).open">
         <summary>Payment timing (optional)</summary>
-        <div class="field-row date-row">
-          <div class="field">
-            <label for="balance-date">Balance as of</label>
-            <input
-              id="balance-date"
-              v-model="values.balanceDate"
-              readonly
-              name="balanceDate"
-              type="date"
-              min="1900-01-01"
-              max="2100-12-31"
-              required
-              :aria-invalid="!!errors.balanceDate"
-              :aria-describedby="errors.balanceDate ? 'balance-date-error' : 'balance-date-help'"
-            />
-            <p id="balance-date-help" class="field-hint">Forecasts start today automatically. Enter your current balances.</p>
-            <p v-if="errors.balanceDate" id="balance-date-error" class="field-error">{{ errors.balanceDate }}</p>
-          </div>
-          <div class="field">
-            <label for="next-payment-date">Next payment</label>
-            <input
-              id="next-payment-date"
-              v-model="values.nextPaymentDate"
-              name="nextPaymentDate"
-              type="date"
-              :min="values.balanceDate || '1900-01-01'"
-              max="2100-12-31"
-              required
-              :aria-invalid="!!errors.nextPaymentDate"
-              :aria-describedby="errors.nextPaymentDate ? 'next-date-error' : undefined"
-            />
-            <p v-if="errors.nextPaymentDate" id="next-date-error" class="field-error">{{ errors.nextPaymentDate }}</p>
-          </div>
+        <div class="field date-field">
+          <label for="next-payment-date">Next payment</label>
+          <input
+            id="next-payment-date"
+            v-model="values.nextPaymentDate"
+            name="nextPaymentDate"
+            type="date"
+            :min="values.balanceDate || '1900-01-01'"
+            max="2100-12-31"
+            required
+            :aria-invalid="!!errors.nextPaymentDate"
+            :aria-describedby="errors.nextPaymentDate ? 'next-date-error' : 'balance-date-help'"
+          />
+          <p id="balance-date-help" class="field-hint">Forecasts start today automatically. Enter your current balances.</p>
+          <p v-if="errors.nextPaymentDate" id="next-date-error" class="field-error">{{ errors.nextPaymentDate }}</p>
         </div>
       </details>
 
@@ -259,6 +265,7 @@ function useExample() {
       <p v-else-if="hasChanges" class="form-message" role="status">You have changes. Update to refresh your estimate.</p>
       <div class="form-actions">
         <button class="primary-button" type="submit">{{ initialLoan ? 'Update loan' : 'Add loan' }} <span aria-hidden="true">→</span></button>
+        <button v-if="!initialLoan" class="secondary-button" type="button" @click="submit(true)">Save &amp; add another</button>
         <button class="text-button" type="button" @click="emit('cancel')">Cancel</button>
       </div>
     </form>
@@ -287,9 +294,12 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
 .suffix > span { left: auto; right: var(--space-3); }
 .field-hint { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--font-sm); line-height: 1.6; }
 .field-error { color: var(--danger); font-size: var(--font-sm); line-height: 1.6; margin: var(--space-2) 0 0; }
-.date-row input { padding-inline: var(--space-2); font-size: var(--font-xs); }
-/* Keep Safari's native date control inside its grid cell, including padding. */
-.date-row input[type='date'] {
+.timing-details { margin-bottom: var(--space-4); }
+.timing-details summary { cursor: pointer; display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-touch-target); font-size: var(--font-sm); font-weight: 600; color: var(--text-secondary); }
+.timing-details[open] summary { margin-bottom: var(--space-2); }
+.date-field input { padding-inline: var(--space-2); font-size: var(--font-xs); }
+/* Keep Safari's native date control inside its cell, including padding. */
+.date-field input[type='date'] {
   appearance: none;
   display: block;
   box-sizing: border-box;
@@ -298,17 +308,20 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
   max-width: 100%;
   overflow: hidden;
 }
-.date-row input::-webkit-date-and-time-value { min-width: 0; text-align: left; }
-.date-row input::-webkit-datetime-edit { min-width: 0; padding: 0; }
+.date-field input::-webkit-date-and-time-value { min-width: 0; text-align: left; }
+.date-field input::-webkit-datetime-edit { min-width: 0; padding: 0; }
 .form-message { margin: 0 0 var(--space-3); font-size: var(--font-xs); line-height: 1.6; }
-.form-actions { display: flex; align-items: center; gap: var(--space-4); }
-.primary-button { flex: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.primary-button { flex: 1 1 10rem; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.secondary-button { border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0.75rem var(--space-3); background: var(--surface); color: var(--text); font-size: var(--font-sm); font-weight: 600; min-height: var(--size-touch-target); }
+.secondary-button:hover { background: var(--surface-muted); }
 @media (max-width: 60rem) {
   /* iOS Safari zooms focused fields when their text is smaller than 16px. */
-  input, select, .date-row input { font-size: var(--font-md); }
+  input, select, .date-field input { font-size: var(--font-md); }
 }
 .payment-warning-text { margin-top: var(--space-2); font-size: var(--font-sm); color: var(--danger); line-height: 1.5; }
 .payment-warning-text p { margin: var(--space-1) 0 0; }
+.payment-warning-detail { color: var(--text-secondary); font-size: var(--font-xs); }
 .example-button { margin-top: var(--space-3); }
 @media (max-width: 35rem) { .field-row { grid-template-columns: 1fr; } }
 .suggest-payment { display: block; min-height: var(--size-touch-target); border: 0; padding: var(--space-1) 0; background: transparent; color: var(--text-link); font-size: var(--font-sm); text-decoration: underline; text-underline-offset: 0.2em; }

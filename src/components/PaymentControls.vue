@@ -3,7 +3,7 @@ import { nextTick, ref } from 'vue'
 import MoneyRuler from './MoneyRuler.vue'
 import DateRuler from './DateRuler.vue'
 
-defineProps<{
+const props = defineProps<{
   cards: { id: number; kind: 'monthly' | 'one-time'; amount: string; enabled: boolean }[]
   disabled: boolean
   balanceCents: number
@@ -16,11 +16,14 @@ defineProps<{
   goalDisabled: boolean
   errors: { amount?: string; monthly?: string; general?: string }
   hasChanges: boolean
+  canReset: boolean
 }>()
 const emit = defineEmits<{
   amount: [id: number, value: string]
   toggle: [id: number]
   goal: [month: string]
+  goalError: [message: string]
+  reset: []
   submit: []
 }>()
 const inputId = (kind: 'monthly' | 'one-time') => kind === 'monthly' ? 'extra-monthly-amount' : 'extra-payment-amount'
@@ -48,18 +51,31 @@ async function chooseGoal(month: string) {
   stopMoney()
   // Commit a coasting amount before starting the date calculation.
   await nextTick()
-  if (intent === goalIntent) emit('goal', month)
+  if (intent !== goalIntent) return
+  emit('goal', month)
+  await nextTick()
+  if (intent === goalIntent && !props.goalBusy && props.goalStatus) void dateRuler.value?.reset()
+}
+function reset() {
+  stopMoney()
+  goalIntent++
+  void dateRuler.value?.reset()
+  emit('reset')
 }
 </script>
 
 <template>
   <section id="extra-payment" class="simulator" aria-labelledby="extra-payment-heading">
-    <div class="explore-heading"><h2 id="extra-payment-heading">Explore payments</h2></div>
+    <div class="explore-heading">
+      <h2 id="extra-payment-heading">Explore payments</h2>
+      <button v-if="canReset" class="text-button reset-extras" type="button" :disabled="disabled" @click="reset">Reset extras</button>
+    </div>
     <form class="scenario-form" novalidate @submit.prevent="emit('submit')">
       <section class="goal-control" :aria-busy="goalBusy">
-        <DateRuler ref="dateRuler" :month="goalMonth" :anchor="goalAnchor" :max-months="goalMaxMonths" :busy="goalBusy" :status="goalStatus" :disabled="goalDisabled" @engage="stopMoney" @goal="chooseGoal">
-          <div class="goal-feedback-slot"><span v-if="goalBusy" class="goal-spinner" aria-hidden="true" /><details v-else-if="goalStatus" :key="goalStatus" class="goal-feedback" @keydown.esc="($event.currentTarget as HTMLDetailsElement).open = false"><summary aria-label="Goal calculation details" :title="goalStatus">!</summary><p>{{ goalStatus }}</p></details></div>
+        <DateRuler ref="dateRuler" :month="goalMonth" :anchor="goalAnchor" :max-months="goalMaxMonths" :busy="goalBusy" :status="goalStatus" :disabled="goalDisabled" @engage="stopMoney" @goal="chooseGoal" @invalid="emit('goalError', $event)">
+          <div class="goal-feedback-slot"><span v-if="goalBusy" class="goal-spinner" aria-hidden="true" /></div>
         </DateRuler>
+        <p v-if="goalStatus && !goalBusy" class="goal-error">{{ goalStatus }}</p>
 
         <p id="goal-help" class="sr-only">Swipe the date in one-month steps or choose a month to calculate the monthly extra needed once the date settles. This month uses a full one-time payoff and no monthly extra; other goals keep your one-time payment fixed.</p>
         <p id="goal-status" class="sr-only" role="status">{{ goalBusy ? 'Calculating monthly extra…' : goalStatus }}</p>
@@ -91,13 +107,10 @@ h2 { font-size: 16px; margin: 0; }
 .payment-toggle span { position: relative; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transform: translateX(3px); transition: transform 120ms ease; }
 .payment-toggle[aria-checked='true'] span { transform: translateX(17px); }
 .payment-toggle:disabled { cursor: default; opacity: .5; }
-.saving-card :deep(label) { display: block; padding: 0 34px; min-height: 18px; }
+.saving-card :deep(label) { display: block; padding: 0 48px; min-height: 18px; }
 .date-warning { font-size: 12px; line-height: 1.5; color: var(--text-secondary); margin: 8px 0 0; }
 .goal-feedback-slot { display: flex; align-items: center; justify-content: center; width: 20px; height: 18px; flex: 0 0 20px; }
-.goal-feedback { position: relative; }
-.goal-feedback summary { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--surface); color: var(--danger); font-weight: 700; cursor: pointer; list-style: none; }
-.goal-feedback summary::-webkit-details-marker { display: none; }
-.goal-feedback p { position: absolute; z-index: 5; top: 100%; left: 50%; transform: translateX(-70%); width: min(18rem, calc(100vw - 4rem)); margin: 6px 0 0; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-secondary); box-shadow: var(--shadow-modal); font-size: 12px; line-height: 1.5; }
+.goal-error { margin: 6px 0 2px; color: var(--danger); font-size: 12px; line-height: 1.5; text-align: center; }
 .goal-spinner { width: 14px; height: 14px; border: 2px solid var(--border-strong); border-top-color: var(--chart-line); border-radius: 50%; animation: goal-spin 800ms linear infinite; }
 @keyframes goal-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .goal-spinner { animation: none; } }
@@ -105,7 +118,6 @@ h2 { font-size: 16px; margin: 0; }
 @media (max-width: 39.99rem) {
   .scenario-form { grid-template-columns: minmax(0, 1fr); }
 }
-@media (min-width: 600px) { .goal-feedback p { left: 0; transform: none; } }
 @media (min-width: 64rem) {
   .scenario-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

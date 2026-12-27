@@ -25,7 +25,7 @@ export const vZeroOnFocus: ObjectDirective<HTMLInputElement> = {
       blur() {
         if (state.originalZero !== null && element.value.trim() === '') {
           element.value = state.originalZero
-          element.dispatchEvent(new Event('input', { bubbles: true }))
+          if (!state.pristine) element.dispatchEvent(new Event('input', { bubbles: true }))
         }
         state.originalZero = null
       },

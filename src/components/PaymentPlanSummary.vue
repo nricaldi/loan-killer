@@ -50,7 +50,7 @@ const targetPayoffChange = computed(() => {
 </script>
 
 <template>
-  <section class="payment-summary" aria-labelledby="payment-summary-heading" aria-live="polite" aria-atomic="true">
+  <section class="payment-summary" aria-labelledby="payment-summary-heading" :aria-live="detailsOnly ? undefined : 'polite'" :aria-atomic="detailsOnly ? undefined : 'true'">
     <div v-if="!detailsOnly" class="impact-highlight">
       <h3 id="payment-summary-heading"><template v-for="(part, index) in headingParts" :key="index"><strong v-if="part.bold">{{ part.text }}</strong><template v-else>{{ part.text }}</template></template></h3>
       <div v-if="savings" class="impact-grid has-savings">

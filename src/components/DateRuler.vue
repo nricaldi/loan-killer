@@ -5,12 +5,13 @@ import { formatDate } from '../format'
 import RulerStrip from './RulerStrip.vue'
 
 const props = defineProps<{ month: string; anchor: string; maxMonths: number; busy: boolean; status: string; disabled: boolean }>()
-const emit = defineEmits<{ goal: [month: string]; engage: [] }>()
+const emit = defineEmits<{ goal: [month: string]; engage: []; invalid: [message: string] }>()
 const ruler = ref<InstanceType<typeof RulerStrip> | null>(null)
 const input = ref<HTMLInputElement | null>(null)
 const editing = ref(false)
 const phase = ref<'idle' | 'moving' | 'pending'>('idle')
 const draft = ref<string | null>(null)
+let suppressedChangeMonths: Set<string> | null = null
 function index(month: string) {
   if (!month || !parseDate(`${month}-01`)) return Math.min(120, props.maxMonths)
   return Math.max(0, Math.min(props.maxMonths, (Number(month.slice(0, 4)) - Number(props.anchor.slice(0, 4))) * 12 + Number(month.slice(5, 7)) - Number(props.anchor.slice(5, 7))))
@@ -58,12 +59,33 @@ function commit(value: number) {
   phase.value = 'pending'
   emit('goal', draft.value)
 }
-function manual(event: Event) {
-  const month = (event.target as HTMLInputElement).value
-  if (!month || !parseDate(`${month}-01`)) return
-  if (month < props.anchor.slice(0, 7) || month > monthAt(props.maxMonths)) { void reset(); return }
+function manualValue(month: string) {
+  if (!month || !parseDate(`${month}-01`)) return false
+  if (month === draft.value && phase.value === 'pending') return true
+  const minMonth = props.anchor.slice(0, 7)
+  const maxMonth = monthAt(props.maxMonths)
+  if (month < minMonth) {
+    emit('invalid', 'Choose this month or later.')
+    void reset()
+    return true
+  }
+  if (month > maxMonth) {
+    emit('invalid', `Choose a month on or before ${formatDate(`${maxMonth}-01`, true)}.`)
+    void reset()
+    return true
+  }
   ruler.value?.cancel()
   commit(index(month))
+  return true
+}
+function manual(event: Event) {
+  const month = (event.target as HTMLInputElement).value
+  if (suppressedChangeMonths !== null) {
+    const ignored = suppressedChangeMonths
+    suppressedChangeMonths = null
+    if (ignored.has(month)) return
+  }
+  manualValue(month)
 }
 function openEditor() {
   if (props.disabled || editing.value || ruler.value?.moving) return
@@ -71,8 +93,18 @@ function openEditor() {
   input.value?.focus()
 }
 function focus() {
+  suppressedChangeMonths = null
   editing.value = true
   engage()
+}
+function blur() {
+  editing.value = false
+  const entered = input.value?.value ?? ''
+  if (entered && entered !== props.month && entered !== draft.value && manualValue(entered)) {
+    suppressedChangeMonths = new Set([entered, input.value?.value ?? ''])
+    return
+  }
+  interaction(false)
 }
 function forward(event: PointerEvent, action: 'start' | 'move' | 'finish' | 'cancelGesture') {
   if ((event.target as HTMLElement).closest('button, .number-strip, .date-feedback')) return
@@ -92,16 +124,16 @@ defineExpose({ reset })
   <div class="date-ruler" @pointerdown="forward($event, 'start')" @pointermove="forward($event, 'move')" @pointerup="forward($event, 'finish')" @pointercancel="forward($event, 'cancelGesture')">
     <div class="date-label"><label for="payoff-goal-month">Debt-free by</label><span class="date-feedback"><slot /></span></div>
     <div class="month-navigation">
-      <button type="button" aria-label="Pay off one month earlier" :disabled="disabled || !displayMonth || displayIndex === 0" @click="ruler?.nudge(-1)">‹</button>
-      <div class="month-window" :class="{ editing }" @click="openEditor"><span v-if="!displayMonth" class="sliding-month" aria-hidden="true">Choose month</span><span v-for="item in slidingMonths" v-show="!!displayMonth" :key="item.value" class="sliding-month" :style="{ transform: `translate3d(${item.distance * 100}%, 0, 0)` }" aria-hidden="true">{{ longMonth(item.value) }}</span><input id="payoff-goal-month" ref="input" type="month" :value="displayMonth" :min="anchor.slice(0, 7)" :max="monthAt(maxMonths)" :disabled="disabled" aria-describedby="goal-help goal-status" @focus="focus" @blur="editing = false; interaction(false)" @change="manual" /></div>
-      <button type="button" aria-label="Pay off one month later" :disabled="disabled || !displayMonth || displayIndex >= maxMonths" @click="ruler?.nudge(1)">›</button>
+      <button type="button" aria-label="Pay off one month earlier" :disabled="disabled || displayIndex === 0" @click="ruler?.nudge(-1)">‹</button>
+      <div class="month-window" :class="{ editing }" @click="openEditor"><span v-if="!displayMonth" class="sliding-month" aria-hidden="true">Choose month</span><span v-for="item in slidingMonths" v-show="!!displayMonth" :key="item.value" class="sliding-month" :style="{ transform: `translate3d(${item.distance * 100}%, 0, 0)` }" aria-hidden="true">{{ longMonth(item.value) }}</span><input id="payoff-goal-month" ref="input" type="month" :value="displayMonth" :min="anchor.slice(0, 7)" :max="monthAt(maxMonths)" :disabled="disabled" aria-describedby="goal-help goal-status" @focus="focus" @blur="blur" @change="manual" /></div>
+      <button type="button" aria-label="Pay off one month later" :disabled="disabled || displayIndex >= maxMonths" @click="ruler?.nudge(1)">›</button>
     </div>
     <RulerStrip ref="ruler" compact :value="source" :max="maxMonths" :step="1" label="Debt-free date ruler" :format="value => formatDate(`${monthAt(value)}-01`, true)" :disabled="disabled" settled-only aria-describedby="goal-help goal-status" @preview="preview" @change="commit" @interaction="interaction" />
   </div>
 </template>
 
 <style scoped>
-.date-ruler { touch-action: pinch-zoom; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; text-align: center; }
+.date-ruler { touch-action: pan-y pinch-zoom; position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; text-align: center; }
 .date-label { position: relative; z-index: 2; pointer-events: none; display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 18px; }
 .date-feedback { pointer-events: auto; position: absolute; top: 0; left: calc(50% + 48px); }
 label { font-size: 12px; font-weight: 650; color: var(--text-secondary); }

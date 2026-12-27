@@ -71,6 +71,9 @@ h2 { font-size: 1.2rem; font-weight: 600; letter-spacing: -0.025em; line-height:
 .primary-button { border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0.85rem var(--space-4); background: var(--surface-muted); color: var(--text); font-size: var(--font-sm); font-weight: 650; min-height: 2.75rem; }
 .primary-button:hover { background: #e8e8e8; border-color: #b8b8b8; }
 .text-button { padding: var(--space-2) 0; border: 0; background: transparent; color: var(--text-muted); font-size: var(--font-xs); text-decoration: underline; text-underline-offset: 0.2em; }
+@media (any-pointer: coarse), (max-width: 45.999rem) {
+  .text-button { display: inline-flex; align-items: center; min-height: var(--size-touch-target); }
+}
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .skip-link { position: fixed; left: var(--space-4); top: var(--space-4); z-index: 10; padding: var(--space-3) var(--space-4); background: var(--surface); color: var(--text-link); border: 1px solid var(--focus); border-radius: var(--radius-sm); clip-path: inset(50%); }
 .skip-link:focus { clip-path: none; }

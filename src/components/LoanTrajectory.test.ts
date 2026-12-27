@@ -79,22 +79,29 @@ describe('unpaid balance projection', () => {
     expect(wrapper.get('.repayment-track').attributes('aria-label')).toContain(baselineTotal)
     expect(wrapper.get('desc').text()).toContain(baselineDate)
     expect(wrapper.get('[data-testid="total-payments"]').text()).not.toBe(baselineTotal)
+    expect(wrapper.get('[data-testid="baseline-total"]').text()).toBe(`vs ${baselineTotal} on minimums`)
     expect(wrapper.get('[data-testid="payoff-date"]').text()).not.toBe(baselineDate)
     expect(wrapper.get('[data-testid="plan-interest-saved"]').text()).toContain('saved')
     expect(wrapper.get('[data-testid="plan-time-saved"]').text()).toContain('sooner')
     expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,000.00')
+    expect(wrapper.find('.segment-labels > .idle').exists()).toBe(false)
+    expect(wrapper.get('.visual-outlook').attributes('aria-live')).toBeUndefined()
     await wrapper.setProps({ comparison: null })
     expect(wrapper.get('[data-testid="total-payments"]').text()).toBe(baselineTotal)
     expect(wrapper.find('[data-testid="baseline-total"]').exists()).toBe(false)
+    expect(wrapper.find('.segment-labels > .idle').exists()).toBe(true)
     wrapper.unmount()
   })
 
-  it('shows an achievable preview without inventing savings against unpaid minimums', async () => {
+  it('bounds the chart horizon around a paid-off comparison instead of crushing it into 50 years', () => {
     const records = [{ ...loans[0]!, principalCents: 100000, monthlyPaymentCents: 0 }]
     const portfolio = projectPortfolio(records)!
     const result = comparePaymentScenarios(records, { loanId: records[0]!.id, date: records[0]!.balanceDate, oneTimeCents: 0, extraMonthlyCents: 10000 })
     const plan = result.scenarios.find(({ id }) => id === 'monthly')!.portfolio
     const wrapper = mount(LoanTrajectory, { props: { portfolio, comparison: { portfolio: plan, label: 'Monthly' } } })
+    const chart = wrapper.getComponent(BalanceChart)
+    expect(chart.props('endPoint')!.date).toBe('2027-10-21')
+    expect(wrapper.get('.horizon-note').text()).toBe('Showing the first 1 year. A line ending above zero still has a balance.')
     expect(wrapper.get('[data-testid="total-payments"]').text()).toBe('$1,000.00')
     expect(wrapper.get('.repayment-track').attributes('aria-label')).toContain('Baseline savings unavailable')
     expect(wrapper.get('desc').text()).toContain('No payoff date is estimated')
@@ -128,15 +135,24 @@ describe('unpaid balance projection', () => {
     wrapper.unmount()
   })
 
-  it('shows additional cost rather than a saved segment for a negative rounding difference', () => {
+  it('shows additional cost on the segmented bar rather than a saved segment for negative savings', () => {
     const records = [{ ...loans[0]!, principalCents: 100000, accruedInterestCents: 2500, annualRatePercent: 12, monthlyPaymentCents: 30000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }]
     const portfolio = projectPortfolio(records)!
     const result = comparePaymentScenarios(records, { loanId: records[0]!.id, date: '2025-01-04', oneTimeCents: 1, extraMonthlyCents: 0 })
     const plan = result.scenarios.find(({ id }) => id === 'one-time')!.portfolio
     const wrapper = mount(LoanTrajectory, { props: { portfolio, comparison: { portfolio: plan, label: 'One-time' } } })
+    const width = (selector: string) => Number.parseFloat(wrapper.get(selector).attributes('style')!.replace('width:', ''))
+    expect(wrapper.get('.segment-labels').text()).toContain('Baseline future interest')
     expect(wrapper.get('.segment-labels').text()).toContain('Extra cost')
     expect(wrapper.get('[data-testid="plan-interest-saved"]').text()).toContain('$0.01')
+    expect(portfolio.projection.status).toBe('paid-off')
+    if (portfolio.projection.status === 'paid-off') {
+      const baselineFutureInterest = portfolio.projection.totalPaymentsCents - (portfolio.principalCents + portfolio.accruedInterestCents)
+      expect(wrapper.get('[data-testid="remaining-interest"]').text()).toBe(`$${(baselineFutureInterest / 100).toFixed(2)}`)
+    }
     expect(wrapper.get('.saved-segment').attributes('style')).toContain('width: 0%')
+    expect(width('.extra-cost-segment')).toBeGreaterThan(0)
+    expect(width('.debt-segment') + width('.interest-segment') + width('.extra-cost-segment')).toBeCloseTo(100, 8)
     wrapper.unmount()
   })
 

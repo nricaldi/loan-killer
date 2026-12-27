@@ -67,7 +67,10 @@ function cancelMotion() {
 function releaseCapture() {
   const id = drag?.id
   drag = null
-  if (id !== undefined && strip.value?.hasPointerCapture(id)) strip.value.releasePointerCapture(id)
+  if (id === undefined) return
+  try {
+    if (strip.value?.hasPointerCapture(id)) strip.value.releasePointerCapture(id)
+  } catch { /* Ignore already-released or detached pointers. */ }
 }
 function stop() {
   const wasMoving = moving.value
@@ -117,10 +120,16 @@ function move(event: PointerEvent) {
   const dx = drag.x - event.clientX
   const dy = event.clientY - drag.y
   if (!drag.locked) {
-    if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return
+    if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return
+    if (Math.abs(dy) >= Math.abs(dx)) {
+      drag = null
+      if (moving.value) settle()
+      else emit('interaction', false)
+      return
+    }
     drag.locked = true
     moving.value = true
-    strip.value?.setPointerCapture(event.pointerId)
+    try { strip.value?.setPointerCapture(event.pointerId) } catch { /* Ignore synthetic or canceled pointers. */ }
   }
   if (event.cancelable) event.preventDefault()
   const now = performance.now()
@@ -130,6 +139,7 @@ function move(event: PointerEvent) {
   publish()
 }
 function settle(velocity = 0) {
+  cancelMotion()
   const from = position.value
   const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   const target = snapped(from + (reduced ? 0 : Math.max(-.04, Math.min(.04, velocity / props.step)) * props.step * 180))
@@ -154,7 +164,7 @@ function settle(velocity = 0) {
   frame = requestAnimationFrame(animate)
 }
 function finish(event?: PointerEvent) {
-  if (event && drag && drag.id !== event.pointerId) return
+  if (!drag || (event && drag.id !== event.pointerId)) return
   const current = drag
   releaseCapture()
   if (current?.locked) {
@@ -172,8 +182,11 @@ function cancelGesture() {
   if (!drag) return
   releaseCapture()
   cancelMotion()
-  if (moving.value) { position.value = snapped(position.value); publish(true) }
-  idleValue.value = snapped(position.value)
+  if (moving.value) {
+    position.value = snapped(position.value)
+    publish(true)
+    idleValue.value = position.value
+  }
   moving.value = false
   emit('interaction', false)
 }
@@ -218,7 +231,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.number-strip { position: relative; height: 54px; margin-top: 0; overflow: hidden; border-radius: 4px; cursor: grab; touch-action: pinch-zoom; user-select: none; -webkit-user-select: none; overscroll-behavior-x: contain; }
+.number-strip { position: relative; height: 54px; margin-top: 0; overflow: hidden; border-radius: 4px; cursor: grab; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; overscroll-behavior-x: contain; }
 .number-strip.compact::before, .number-strip.compact::after { display: none; }
 .number-strip.compact { height: 44px; background: transparent; }
 .number-strip:active { cursor: grabbing; }

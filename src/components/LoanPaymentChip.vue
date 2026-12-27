@@ -11,6 +11,7 @@ import { paymentWarning } from '../domain/paymentWarning'
 const props = defineProps<{ loan: LoanRecord; hidden?: boolean }>()
 const emit = defineEmits<{ payment: [cents: number] }>()
 const id = useId()
+const input = ref<HTMLInputElement | null>(null)
 const amount = ref((props.loan.monthlyPaymentCents / 100).toFixed(2))
 const cents = computed(() => parseMoney(amount.value))
 const invalid = computed(() => cents.value === null)
@@ -31,32 +32,52 @@ function useSuggestion() {
   emit('payment', amountCents)
 }
 
-function updatePayment(event: Event) {
+function updateDraft(event: Event) {
   if (!(event.target instanceof HTMLInputElement)) return
   amount.value = event.target.value
-  if (!invalid.value && cents.value !== null && cents.value !== props.loan.monthlyPaymentCents) {
+}
+
+function commitPayment() {
+  if (cents.value !== null && cents.value !== props.loan.monthlyPaymentCents) {
     emit('payment', cents.value)
   }
+}
+
+function commitOnEnter() {
+  if (invalid.value) return
+  if (document.activeElement === input.value) input.value?.blur()
+  else commitPayment()
+}
+
+function cancelDraft() {
+  const saved = (props.loan.monthlyPaymentCents / 100).toFixed(2)
+  amount.value = saved
+  if (input.value) input.value.value = saved
+  input.value?.blur()
 }
 </script>
 
 <template>
   <div class="loan-chip" :class="{ hidden, 'has-large-payment': amount.length >= 8 }" :data-chip-id="loan.id">
     <div class="chip-name" :title="loan.name">
-      <span class="loan-name">{{ loan.name }}</span>
+      <div class="chip-title">
+        <span class="loan-name">{{ loan.name }}</span>
+        <span v-if="hidden" class="hidden-badge">Hidden</span>
+      </div>
       <span class="chip-facts"><span class="chip-balance"><strong>{{ money(loan.principalCents + loan.accruedInterestCents) }}</strong></span><span class="chip-rate">{{ loan.annualRatePercent }}%</span></span>
       <span v-if="loan.fromExample" class="sr-only">From example</span>
     </div>
     <slot name="actions" />
     <div class="chip-payment" :class="{ 'large-payment': amount.length >= 8 }">
       <label class="sr-only" :for="`${id}-payment`">Min. / month</label>
-      <div class="payment-input"><span aria-hidden="true">$</span><input :id="`${id}-payment`" v-zero-on-focus :value="amount" type="text" inputmode="decimal" :aria-label="`Monthly minimum for ${loan.name}`" :class="{ 'payment-warning': minimumWarning }" :aria-invalid="invalid" :aria-describedby="invalid ? `${id}-error` : minimumWarning ? `${id}-warning` : 'loan-payment-help'" @input="updatePayment" /><span class="per-month" aria-hidden="true">/mo</span></div>
+      <div class="payment-input"><span aria-hidden="true">$</span><input :id="`${id}-payment`" ref="input" v-zero-on-focus :value="amount" type="text" inputmode="decimal" :aria-label="`Monthly minimum for ${loan.name}`" :class="{ 'payment-warning': minimumWarning }" :aria-invalid="invalid" :aria-describedby="invalid ? `${id}-error` : minimumWarning ? `${id}-warning` : 'loan-payment-help'" @input="updateDraft" @blur="commitPayment" @keydown.enter.prevent="commitOnEnter" @keydown.escape.prevent="cancelDraft" /><span class="per-month" aria-hidden="true">/mo</span></div>
     </div>
     <p v-if="invalid" :id="`${id}-error`" class="field-error" role="status">Use $0–$10,000,000, up to 2 decimals. Estimate uses the last valid minimum.</p>
     <div v-if="minimumWarning" :id="`${id}-warning`" class="minimum-warning">
       <span>{{ minimumWarning.title }}</span>
       <button v-if="suggestion" class="suggest-payment" type="button" :aria-label="`Use ${money(suggestion.amountCents)} per month for ${loan.name}${suggestion.tenYear ? ', a 10-year payoff estimate' : ''}`" @click="useSuggestion">{{ suggestion.tenYear ? '10-year plan:' : 'Try' }} {{ money(suggestion.amountCents) }}/mo</button>
       <span v-else>Check the balance and payment dates.</span>
+      <p class="minimum-warning-detail">{{ minimumWarning.detail }}</p>
     </div>
     <slot />
   </div>
@@ -67,7 +88,9 @@ function updatePayment(event: Event) {
 .loan-chip.hidden { opacity: 0.85; }
 .loan-chip.hidden:focus-within, .loan-chip.hidden:hover { opacity: 1; }
 .chip-name { grid-column: 1; grid-row: 1; min-width: 0; min-height: var(--size-touch-target); padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; }
+.chip-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .loan-name { display: block; white-space: normal; overflow-wrap: anywhere; font-size: var(--font-sm); font-weight: 600; color: var(--text-link); }
+.hidden-badge { display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--surface-muted); color: var(--text-secondary); font-size: 0.6875rem; font-weight: 600; line-height: 1.2; }
 .chip-facts { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--space-2); margin-top: var(--space-1); }
 .chip-balance strong { font-size: var(--font-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
 .chip-rate { font-size: var(--font-xs); color: var(--text-secondary); }
@@ -82,7 +105,11 @@ input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger);
 .loan-chip :slotted(.allocation-tags) { grid-column: 2; grid-row: 2; }
 .loan-chip :slotted(.remove-confirmation), .minimum-warning, .field-error { grid-column: 1 / -1; }
 .minimum-warning { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--space-2); color: var(--danger); font-size: var(--font-xs); }
+.minimum-warning-detail { flex: 1 0 100%; margin: var(--space-1) 0 0; color: var(--text-secondary); line-height: 1.5; }
 .suggest-payment { min-height: 2rem; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); text-decoration: underline; text-underline-offset: 0.2em; }
+@media (any-pointer: coarse), (max-width: 45.999rem) {
+  .suggest-payment { min-height: var(--size-touch-target); display: inline-flex; align-items: center; }
+}
 .field-error { margin: 0; color: var(--danger); font-size: var(--font-xs); line-height: 1.5; }
 .chip-payment.large-payment { grid-column: 1 / -1; grid-row: 2; width: min(16rem, 100%); }
 .has-large-payment :slotted(.allocation-tags) { grid-column: 1 / -1; grid-row: 3; max-width: 100%; }

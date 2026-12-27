@@ -74,6 +74,29 @@ describe('payoff comparison chart', () => {
     expect(wrapper.get('.comparison-endpoint').attributes('style')).toContain('left: 100%')
     wrapper.unmount()
   })
+
+  it('computes the X-axis midpoint chronologically instead of by schedule point index', () => {
+    const uneven = {
+      status: 'paid-off' as const,
+      payoffDate: '2029-01-01',
+      paymentCount: 5,
+      futureInterestCents: 0,
+      remainingInterestCents: 0,
+      totalPaymentsCents: 100_000,
+      schedule: [
+        { kind: 'scheduled' as const, date: '2025-02-01', paymentCents: 20_000, newInterestCents: 0, interestPaidCents: 0, principalPaidCents: 20_000, principalCents: 80_000, accruedInterestCents: 0, balanceCents: 80_000 },
+        { kind: 'scheduled' as const, date: '2025-03-01', paymentCents: 20_000, newInterestCents: 0, interestPaidCents: 0, principalPaidCents: 20_000, principalCents: 60_000, accruedInterestCents: 0, balanceCents: 60_000 },
+        { kind: 'scheduled' as const, date: '2025-04-01', paymentCents: 20_000, newInterestCents: 0, interestPaidCents: 0, principalPaidCents: 20_000, principalCents: 40_000, accruedInterestCents: 0, balanceCents: 40_000 },
+        { kind: 'scheduled' as const, date: '2025-05-01', paymentCents: 20_000, newInterestCents: 0, interestPaidCents: 0, principalPaidCents: 20_000, principalCents: 20_000, accruedInterestCents: 0, balanceCents: 20_000 },
+        { kind: 'scheduled' as const, date: '2029-01-01', paymentCents: 20_000, newInterestCents: 0, interestPaidCents: 0, principalPaidCents: 20_000, principalCents: 0, accruedInterestCents: 0, balanceCents: 0 },
+      ],
+    }
+    const wrapper = mount(BalanceChart, {
+      props: { balanceDate: '2025-01-01', initialBalanceCents: 100_000, projection: uneven },
+    })
+    expect(wrapper.get('.midpoint-label').text()).toBe('Jan 2027')
+    wrapper.unmount()
+  })
 })
 
 describe('incomplete comparison curves', () => {

@@ -116,4 +116,33 @@ describe('settled payoff-date ruler', () => {
     expect(displacements[0]).toBe(displacements[1])
     expect(displacements[0]).toBeGreaterThan(1)
   })
+
+  it('commits typed months even when blur fires before change and emits out-of-range feedback', async () => {
+    const wrapper = render()
+    const input = wrapper.get<HTMLInputElement>('#payoff-goal-month')
+    await input.trigger('focus')
+    input.element.value = '2028-06'
+    await input.trigger('blur')
+    await input.trigger('change')
+    expect(wrapper.emitted('goal')).toEqual([['2028-06']])
+    await input.trigger('focus')
+    input.element.value = '2020-01'
+    await input.trigger('blur')
+    await input.trigger('change')
+    expect(wrapper.emitted('invalid')).toHaveLength(1)
+    expect(wrapper.emitted('invalid')?.at(-1)?.[0]).toContain('this month or later')
+    expect(wrapper.emitted('goal')).toEqual([['2028-06']])
+    expect(input.element.value).toBe('2030-01')
+  })
+
+  it('keeps stepper buttons enabled when baseline has no payoff date', async () => {
+    const wrapper = mount(DateRuler, { props: { month: '', anchor: '2026-11-15', maxMonths: 600, busy: false, status: '', disabled: false } })
+    wrappers.push(wrapper)
+    const earlier = wrapper.get<HTMLButtonElement>('[aria-label="Pay off one month earlier"]')
+    const later = wrapper.get<HTMLButtonElement>('[aria-label="Pay off one month later"]')
+    expect(earlier.element.disabled).toBe(false)
+    expect(later.element.disabled).toBe(false)
+    await earlier.trigger('click')
+    expect(wrapper.emitted('goal')).toEqual([['2036-10']])
+  })
 })
