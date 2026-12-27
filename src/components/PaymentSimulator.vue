@@ -61,7 +61,28 @@ const chartLabel = computed(() => {
 
 watch([() => props.loans, amount, monthlyAmount], ([loans], [previousLoans]) => {
   if (loans !== previousLoans || !applyingGoal) cancelGoal()
-  if (loans !== previousLoans) { recommendations.value = null; fullPayoffMode.value = false; fullPayoff.value = null; preFullPayoff = null }
+  if (loans !== previousLoans) {
+    recommendations.value = null
+    if (!loans.length) {
+      fullPayoffMode.value = false
+      fullPayoff.value = null
+      preFullPayoff = null
+    } else if (fullPayoffMode.value && preFullPayoff !== null) {
+      try {
+        const date = today()
+        if (!oneTimePaymentAvailability(loans, date)) {
+          const quote = payoffToday(loans, date)
+          const lump = cards.value.find(card => card.kind === 'one-time')!
+          const nextAmount = (quote.totalCents / 100).toFixed(2)
+          if (lump.amount !== nextAmount) lump.amount = nextAmount
+        }
+      } catch {
+        fullPayoffMode.value = false
+        fullPayoff.value = null
+        preFullPayoff = null
+      }
+    }
+  }
   void compare(false)
 })
 watch([result, selected, fullPayoff], () => emit('preview', fullPayoff.value?.portfolio ?? selectedPlan.value?.portfolio ?? null, fullPayoff.value ? 'With full payoff today' : chartLabel.value))
@@ -288,14 +309,22 @@ async function compare(focusErrors = true) {
     return
   }
   if (fullPayoffMode.value) {
-    const quote = payoffToday(props.loans, paymentDate.value)
-    if (oneTimeCents >= quote.totalCents) {
-      fullPayoff.value = { ...quote, requestedOneTimeCents: oneTimeCents, requestedMonthlyCents: extraMonthlyCents }
-      recommendations.value = null
-      selected.value = 'one-time'
-      return
+    try {
+      const quote = payoffToday(props.loans, paymentDate.value)
+      if (oneTimeCents >= quote.totalCents) {
+        fullPayoff.value = { ...quote, requestedOneTimeCents: oneTimeCents, requestedMonthlyCents: extraMonthlyCents }
+        recommendations.value = null
+        selected.value = 'one-time'
+        return
+      }
+    } catch {
+      fullPayoffMode.value = false
+      preFullPayoff = null
     }
-    if (cards.value.find(card => card.kind === 'one-time')!.enabled) fullPayoffMode.value = false
+    if (cards.value.find(card => card.kind === 'one-time')!.enabled) {
+      fullPayoffMode.value = false
+      preFullPayoff = null
+    }
   }
   fullPayoff.value = null
   if (oneTimeCents === 0 && extraMonthlyCents === 0) {

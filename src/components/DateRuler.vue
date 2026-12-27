@@ -11,6 +11,7 @@ const input = ref<HTMLInputElement | null>(null)
 const editing = ref(false)
 const phase = ref<'idle' | 'moving' | 'pending'>('idle')
 const draft = ref<string | null>(null)
+let suppressedChangeMonth: string | null = null
 function index(month: string) {
   if (!month || !parseDate(`${month}-01`)) return Math.min(120, props.maxMonths)
   return Math.max(0, Math.min(props.maxMonths, (Number(month.slice(0, 4)) - Number(props.anchor.slice(0, 4))) * 12 + Number(month.slice(5, 7)) - Number(props.anchor.slice(5, 7))))
@@ -79,6 +80,11 @@ function manualValue(month: string) {
 }
 function manual(event: Event) {
   const month = (event.target as HTMLInputElement).value
+  if (suppressedChangeMonth !== null) {
+    const ignored = suppressedChangeMonth
+    suppressedChangeMonth = null
+    if (month === ignored) return
+  }
   manualValue(month)
 }
 function openEditor() {
@@ -87,13 +93,17 @@ function openEditor() {
   input.value?.focus()
 }
 function focus() {
+  suppressedChangeMonth = null
   editing.value = true
   engage()
 }
 function blur() {
   editing.value = false
   const entered = input.value?.value ?? ''
-  if (entered && entered !== props.month && entered !== draft.value && manualValue(entered)) return
+  if (entered && entered !== props.month && entered !== draft.value && manualValue(entered)) {
+    suppressedChangeMonth = input.value?.value ?? null
+    return
+  }
   interaction(false)
 }
 function forward(event: PointerEvent, action: 'start' | 'move' | 'finish' | 'cancelGesture') {

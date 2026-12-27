@@ -159,7 +159,7 @@ function updateMinimum(id: string, cents: number) {
   if (!Number.isSafeInteger(cents) || cents < 0 || cents > 1_000_000_000) return
   const loan = savedLoans.value.find((loan) => loan.id === id)
   if (!loan || loan.monthlyPaymentCents === cents) return
-  setLoans(savedLoans.value.map((item) => item.id === id ? { ...item, monthlyPaymentCents: cents } : item))
+  setLoans(savedLoans.value.map((item) => item.id === id ? { ...item, monthlyPaymentCents: cents, fromExample: false } : item))
   lastAction.value = `Updated the monthly minimum for ${loan.name}.`
 }
 
@@ -238,7 +238,7 @@ function removeLoan(id: string) {
             <template #journey>
               <PaymentSimulator v-slot="{ controls }" :loans="selectedLoans" @preview="updatePreview" @allocations="allocations = $event">
                 <LoanTrajectory v-if="visiblePortfolio" :portfolio="visiblePortfolio" :comparison="preview"><PaymentControls v-bind="controls" /></LoanTrajectory>
-                <div v-else><p class="hidden-empty" role="status">All loans are hidden. Open an eye above to include a loan.</p><PaymentControls v-bind="controls" /></div>
+                <div v-else><p class="hidden-empty">All loans are hidden. Open an eye above to include a loan.</p><PaymentControls v-bind="controls" /></div>
               </PaymentSimulator>
             </template>
           </LoanOverview>

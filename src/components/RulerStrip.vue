@@ -123,7 +123,8 @@ function move(event: PointerEvent) {
     if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return
     if (Math.abs(dy) >= Math.abs(dx)) {
       drag = null
-      emit('interaction', false)
+      if (moving.value) settle()
+      else emit('interaction', false)
       return
     }
     drag.locked = true

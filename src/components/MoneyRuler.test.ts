@@ -142,6 +142,19 @@ describe('payment number ruler', () => {
     await fire('pointerup', 48, 130)
     await vi.advanceTimersByTimeAsync(240)
     expect(wrapper.get('input').element.value).toBe('55')
+    // Starting a vertical scroll mid-fling settles the interrupted fling instead of leaving moving stuck.
+    await fire('pointerdown', 150, 20)
+    await vi.advanceTimersByTimeAsync(16)
+    await fire('pointermove', 48, 20)
+    await fire('pointerup', 48, 20)
+    await vi.advanceTimersByTimeAsync(32)
+    await fire('pointerdown', 150, 20)
+    await vi.advanceTimersByTimeAsync(16)
+    await fire('pointermove', 148, 80)
+    await fire('pointerup', 148, 80)
+    await vi.advanceTimersByTimeAsync(240)
+    expect(Number(wrapper.get('input').element.value) % 5).toBe(0)
+    expect(wrapper.get('[role="slider"]').attributes('aria-valuenow')).toBe(wrapper.get('input').element.value)
   })
 
   it('stops momentum for manual/date updates and pointer cancellation', async () => {

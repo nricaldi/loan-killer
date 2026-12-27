@@ -142,8 +142,14 @@ describe('unpaid balance projection', () => {
     const plan = result.scenarios.find(({ id }) => id === 'one-time')!.portfolio
     const wrapper = mount(LoanTrajectory, { props: { portfolio, comparison: { portfolio: plan, label: 'One-time' } } })
     const width = (selector: string) => Number.parseFloat(wrapper.get(selector).attributes('style')!.replace('width:', ''))
+    expect(wrapper.get('.segment-labels').text()).toContain('Baseline future interest')
     expect(wrapper.get('.segment-labels').text()).toContain('Extra cost')
     expect(wrapper.get('[data-testid="plan-interest-saved"]').text()).toContain('$0.01')
+    expect(portfolio.projection.status).toBe('paid-off')
+    if (portfolio.projection.status === 'paid-off') {
+      const baselineFutureInterest = portfolio.projection.totalPaymentsCents - (portfolio.principalCents + portfolio.accruedInterestCents)
+      expect(wrapper.get('[data-testid="remaining-interest"]').text()).toBe(`$${(baselineFutureInterest / 100).toFixed(2)}`)
+    }
     expect(wrapper.get('.saved-segment').attributes('style')).toContain('width: 0%')
     expect(width('.extra-cost-segment')).toBeGreaterThan(0)
     expect(width('.debt-segment') + width('.interest-segment') + width('.extra-cost-segment')).toBeCloseTo(100, 8)

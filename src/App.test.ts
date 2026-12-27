@@ -164,10 +164,14 @@ describe('loan management', () => {
     expect(wrapper.find('[aria-invalid="true"]').exists()).toBe(false)
   })
 
-  it('rejects past and out-of-range next payment dates instead of silently rebasing them', async () => {
+  it('rejects past and out-of-range next payment dates and keeps timing disclosure open while fixing', async () => {
     await enterLoan({ '#next-payment-date': '2024-02-05' })
     expect(wrapper.find('dialog').exists()).toBe(true)
+    expect(wrapper.get('.timing-details').attributes('open')).toBeDefined()
     expect(wrapper.get('#next-date-error').text()).toContain('on or after')
+    await wrapper.get('#next-payment-date').setValue('2025-02-05')
+    expect(wrapper.find('#next-date-error').exists()).toBe(false)
+    expect(wrapper.get('.timing-details').attributes('open')).toBeDefined()
     await wrapper.get('#next-payment-date').setValue('0001-01-01')
     await wrapper.get('form').trigger('submit')
     expect(wrapper.get('#next-date-error').text()).toContain('1900 and 2100')
@@ -227,6 +231,16 @@ describe('loan management', () => {
     expect(wrapper.text()).not.toContain('From example')
     await editLoan('My actual loan')
     expect(wrapper.get('#loan-details-heading').text()).not.toContain('Example')
+    await wrapper.get('.close-button').trigger('click')
+    // Also clears fromExample when an example loan's minimum is changed inline.
+    await wrapper.get('[aria-label="Remove My actual loan"]').trigger('click')
+    await wrapper.get('.remove-button').trigger('click')
+    await wrapper.get('.try-example-button').trigger('click')
+    expect(wrapper.text()).toContain('From example')
+    const minimum = wrapper.get('[aria-label="Monthly minimum for My federal student loan"]')
+    await minimum.setValue('250')
+    await minimum.trigger('blur')
+    expect(wrapper.text()).not.toContain('From example')
   })
 
   it('persists confirmed removal and restores loans added afterwards', async () => {
@@ -630,6 +644,7 @@ describe('guided payoff flow', () => {
     expect(wrapper.get('#loans-heading').text()).toContain('1 of 2 included')
     await wrapper.get('[aria-label="Hide Direct Loan 02"]').trigger('click')
     expect(wrapper.get('.hidden-empty').text()).toContain('All loans are hidden')
+    expect(wrapper.get('.hidden-empty').attributes('role')).toBeUndefined()
     expect(statusRegion()).toContain('All 2 loans are hidden')
     expect(wrapper.findAll('.loan-chip')).toHaveLength(2)
     await wrapper.get('.show-all-button').trigger('click')

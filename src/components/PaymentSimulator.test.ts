@@ -444,6 +444,25 @@ describe('guided payment exploration', () => {
     expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2026-01')
   })
 
+  it('recomputes full payoff across loan edits and retains pre-payoff inputs for later escape', async () => {
+    render([loan, other])
+    await oneTime('100')
+    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await vi.runAllTimersAsync()
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1525.00')
+    expect(wrapper.get('.payment-summary').text()).toContain('all included loans today')
+    // Loan balance changes (e.g. saved edit or midnight interest accrual): full payoff updates portfolio-wide.
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 110000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1625.00')
+    expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,625.00 across all included loans today')
+    // Escaping to a later month still restores the original $100 one-time amount.
+    await wrapper.get('#payoff-goal-month').setValue('2025-04')
+    await vi.runAllTimersAsync()
+    expect(wrapper.get('.payment-summary').text()).not.toContain('all included loans today')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
+  })
+
   it('does not cancel an active goal when focusing and blurring a zero MoneyRuler', async () => {
     render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
     await wrapper.get('#payoff-goal-month').setValue('2026-01')

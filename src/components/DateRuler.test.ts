@@ -127,8 +127,10 @@ describe('settled payoff-date ruler', () => {
     expect(wrapper.emitted('goal')).toEqual([['2028-06']])
     await input.trigger('focus')
     input.element.value = '2020-01'
+    await input.trigger('blur')
     await input.trigger('change')
     expect(wrapper.emitted('invalid')?.at(-1)?.[0]).toContain('this month or later')
+    expect(wrapper.emitted('goal')).toEqual([['2028-06']])
     expect(input.element.value).toBe('2030-01')
   })
 

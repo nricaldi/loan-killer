@@ -42,6 +42,7 @@ const initialValues: LoanFormValues = props.initialLoan ? {
 } : emptyValues()
 const values = reactive<LoanFormValues>(initialValues)
 const errors = ref<FormErrors>({})
+const timingOpen = ref(false)
 const form = ref<HTMLFormElement | null>(null)
 const savedValues = ref<string | null>(props.initialLoan ? JSON.stringify(values) : null)
 const exampleLoaded = ref(props.fromExample ?? false)
@@ -88,6 +89,7 @@ async function submit(addAnother = false) {
   const result = validateLoanForm(formValuesForValidation(date))
   errors.value = result.errors
   if (!result.loan) {
+    if (result.errors.nextPaymentDate || result.errors.balanceDate) timingOpen.value = true
     await nextTick()
     form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
     return
@@ -100,6 +102,7 @@ async function submit(addAnother = false) {
     emit('submit', loanToSave, isExample, true)
     Object.assign(values, emptyValues())
     errors.value = {}
+    timingOpen.value = false
     savedValues.value = null
     exampleLoaded.value = false
     await nextTick()
@@ -255,7 +258,7 @@ function useExample() {
         </div>
       </div>
 
-      <details class="timing-details" :open="!!errors.nextPaymentDate || !!errors.balanceDate">
+      <details class="timing-details" :open="timingOpen" @toggle="timingOpen = ($event.target as HTMLDetailsElement).open">
         <summary>Payment timing (optional)</summary>
         <div class="field date-field">
           <label for="next-payment-date">Next payment</label>
