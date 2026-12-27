@@ -109,12 +109,12 @@ const announcement = computed(() => {
     const allHidden = loans.value.length === 1 ? 'Your loan is hidden.' : `All ${loans.value.length} loans are hidden.`
     return `${lastAction.value} ${allHidden} Include a loan to see your estimate.`.trim()
   }
-  if (preferActionAnnouncement.value) {
-    if (announcementSuppressed.value) return ''
-    if (actionAnnouncement.value) {
-      const scenarioLabel = preview.value ? `${preview.value.label}.` : ''
-      return [scenarioLabel, actionAnnouncement.value].filter(Boolean).join(' ')
-    }
+  if (announcementSuppressed.value) {
+    return preferActionAnnouncement.value ? '' : lastAction.value
+  }
+  if (preferActionAnnouncement.value && actionAnnouncement.value) {
+    const scenarioLabel = preview.value ? `${preview.value.label}.` : ''
+    return [scenarioLabel, actionAnnouncement.value].filter(Boolean).join(' ')
   }
   const active = preview.value?.portfolio ?? visiblePortfolio.value
   const { projection } = active

@@ -228,6 +228,15 @@ function matchesLastSettledAmounts() {
     && enteredMonthlyCents.value === lastValidRequest.value.extraMonthlyCents
 }
 
+function restoreComparisonAfterGoalAbort() {
+  if (!props.loans.length || hasInvalidDraft.value || unavailable.value) return
+  const sameAmounts = matchesLastSettledAmounts()
+  if (sameAmounts && lastValidRequest.value?.payoffBy) {
+    goalMonth.value = lastValidRequest.value.payoffBy.slice(0, 7)
+  }
+  void compare(false, sameAmounts, false, 'immediate')
+}
+
 function updateAmount(id: number, value: string, source: MoneyChangeSource) {
   const card = cards.value.find(card => card.id === id)
   if (!card) return
@@ -242,9 +251,7 @@ function updateAmount(id: number, value: string, source: MoneyChangeSource) {
   const changed = total(card.kind) !== before
   if (wasGoalBusy || changed) cancelGoal()
   if (card.kind === 'one-time' && changed) preFullPayoff = null
-  if (wasGoalBusy && !changed && !hasInvalidDraft.value) {
-    void compare(false, matchesLastSettledAmounts(), false, 'immediate')
-  }
+  if (wasGoalBusy && !changed) restoreComparisonAfterGoalAbort()
 }
 
 function handleDragging(active: boolean) {
@@ -269,9 +276,7 @@ function toggleAmount(id: number) {
   card.enabled = !card.enabled
   const changed = total(card.kind) !== before
   if (wasGoalBusy || changed) cancelGoal()
-  if (wasGoalBusy && !changed && !hasInvalidDraft.value) {
-    void compare(false, matchesLastSettledAmounts(), false, 'immediate')
-  }
+  if (wasGoalBusy && !changed) restoreComparisonAfterGoalAbort()
 }
 
 function resetExtras() {
@@ -291,9 +296,7 @@ function setGoalError(message: string) {
   const wasGoalBusy = goalBusy.value
   cancelGoal(false)
   goalStatus.value = message
-  if (wasGoalBusy && !hasInvalidDraft.value) {
-    void compare(false, matchesLastSettledAmounts(), false, 'immediate')
-  }
+  if (wasGoalBusy) restoreComparisonAfterGoalAbort()
 }
 
 const canReset = computed(() =>
@@ -354,9 +357,7 @@ function setGoal(month: string) {
   const wasGoalBusy = goalBusy.value
   cancelGoal()
   const restoreComparisonIfCanceled = () => {
-    if (wasGoalBusy && props.loans.length && !hasInvalidDraft.value && !unavailable.value) {
-      void compare(false, matchesLastSettledAmounts(), false, 'immediate')
-    }
+    if (wasGoalBusy) restoreComparisonAfterGoalAbort()
   }
   if (!month || !props.loans.length) { restoreComparisonIfCanceled(); return }
   try { goalMonthEnd(month) } catch { goalStatus.value = 'Choose a valid payoff month.'; restoreComparisonIfCanceled(); return }
@@ -391,7 +392,7 @@ function setGoal(month: string) {
     if (!message.result) {
       goalMonth.value = ''
       goalStatus.value = message.error ?? 'This date cannot be reached with the entered payment dates. Try a later month.'
-      if (!hasInvalidDraft.value) void compare(false, matchesLastSettledAmounts(), false, 'immediate')
+      restoreComparisonAfterGoalAbort()
       return
     }
     if (request.date !== today()) { setGoal(month); return }
