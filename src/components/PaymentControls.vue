@@ -3,7 +3,7 @@ import { nextTick, ref } from 'vue'
 import MoneyRuler from './MoneyRuler.vue'
 import DateRuler from './DateRuler.vue'
 
-defineProps<{
+const props = defineProps<{
   cards: { id: number; kind: 'monthly' | 'one-time'; amount: string; enabled: boolean }[]
   disabled: boolean
   balanceCents: number
@@ -51,7 +51,10 @@ async function chooseGoal(month: string) {
   stopMoney()
   // Commit a coasting amount before starting the date calculation.
   await nextTick()
-  if (intent === goalIntent) emit('goal', month)
+  if (intent !== goalIntent) return
+  emit('goal', month)
+  await nextTick()
+  if (intent === goalIntent && !props.goalBusy && props.goalStatus) void dateRuler.value?.reset()
 }
 function reset() {
   stopMoney()

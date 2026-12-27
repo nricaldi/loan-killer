@@ -84,7 +84,8 @@ const visiblePortfolio = computed(() => projectPortfolio(selectedLoans.value))
 const announcement = computed(() => {
   if (!portfolio.value) return `${lastAction.value} Enter a loan to see your estimate.`.trim()
   if (!visiblePortfolio.value) {
-    return `${lastAction.value} All ${loans.value.length} ${loans.value.length === 1 ? 'loan is' : 'loans are'} hidden. Include a loan to see your estimate.`.trim()
+    const allHidden = loans.value.length === 1 ? 'Your loan is hidden.' : `All ${loans.value.length} loans are hidden.`
+    return `${lastAction.value} ${allHidden} Include a loan to see your estimate.`.trim()
   }
   const active = preview.value?.portfolio ?? visiblePortfolio.value
   const { projection } = active
@@ -149,10 +150,14 @@ function showAllLoans() {
 }
 
 function toggleLoan(id: string) {
+  const loan = savedLoans.value.find(item => item.id === id)
+  const hiding = !hiddenLoanIds.value.includes(id)
   preview.value = null
   allocations.value = []
-  hiddenLoanIds.value = hiddenLoanIds.value.includes(id)
-    ? hiddenLoanIds.value.filter(item => item !== id) : [...hiddenLoanIds.value, id]
+  hiddenLoanIds.value = hiding
+    ? [...hiddenLoanIds.value, id]
+    : hiddenLoanIds.value.filter(item => item !== id)
+  if (loan) lastAction.value = `${hiding ? 'Hid' : 'Included'} ${loan.name}.`
 }
 
 function updateMinimum(id: string, cents: number) {

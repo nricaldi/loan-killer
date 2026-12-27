@@ -63,6 +63,7 @@ watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonth
   const loansChanged = loans !== previousLoans
   const loansOnlyChanged = loansChanged && nextAmount === previousAmount && nextMonthly === previousMonthly
   const previousRequest = loansChanged ? result.value?.request ?? null : null
+  const previousFullPayoff = loansChanged ? fullPayoff.value : null
   if (loansChanged || !applyingGoal) cancelGoal()
   if (loansChanged) {
     recommendations.value = null
@@ -96,7 +97,7 @@ watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonth
       }
     }
   }
-  void compare(false, loansOnlyChanged, loansChanged, previousRequest)
+  void compare(false, loansOnlyChanged, loansChanged, previousRequest, previousFullPayoff)
 })
 watch([result, selected, fullPayoff], () => emit('preview', fullPayoff.value?.portfolio ?? selectedPlan.value?.portfolio ?? null, fullPayoff.value ? 'With full payoff today' : chartLabel.value))
 const allocations = computed(() => {
@@ -185,12 +186,13 @@ function setGoal(month: string) {
   if (month < goalAnchor.value.slice(0, 7)) { goalStatus.value = 'Choose this month or later.'; return }
   const date = today()
   const isCurrentMonth = month === date.slice(0, 7)
-  const exitingFullPayoff = fullPayoffMode.value && preFullPayoff !== null && !isCurrentMonth
+  const lumpCard = cards.value.find(card => card.kind === 'one-time')!
+  const exitingFullPayoff = fullPayoffMode.value && lumpCard.enabled && preFullPayoff !== null && !isCurrentMonth
   const snapshot = exitingFullPayoff ? preFullPayoff : null
   const oneTimeCents = isCurrentMonth
     ? 0
     : snapshot
-      ? (snapshot.oneTimeEnabled ? parseExtraAmount(snapshot.oneTimeAmount) : 0)
+      ? ((snapshot.oneTimeEnabled ? parseExtraAmount(snapshot.oneTimeAmount) : 0) ?? 0)
       : parseMoney(amount.value)
   if (oneTimeCents === null) { goalStatus.value = 'Check the one-time payment amount first.'; return }
   if (unavailable.value) { goalStatus.value = unavailable.value; return }
@@ -219,9 +221,9 @@ function setGoal(month: string) {
     const enteringFullPayoff = message.result.oneTimeCents !== undefined
     if (enteringFullPayoff && !wasFullPayoff) {
       preFullPayoff = {
-        oneTimeAmount: lump.amount,
+        oneTimeAmount: parseExtraAmount(lump.amount) !== null ? lump.amount : '0',
         oneTimeEnabled: lump.enabled,
-        monthlyAmount: monthly.amount,
+        monthlyAmount: parseExtraAmount(monthly.amount) !== null ? monthly.amount : '0',
         monthlyEnabled: monthly.enabled,
       }
     }
@@ -234,6 +236,9 @@ function setGoal(month: string) {
     } else if (snapshot) {
       lump.enabled = snapshot.oneTimeEnabled
       lump.amount = snapshot.oneTimeAmount
+      preFullPayoff = null
+    } else if (wasFullPayoff && preFullPayoff) {
+      lump.amount = preFullPayoff.oneTimeAmount
       preFullPayoff = null
     }
     const lumpUnchanged = previousLumpEnabled === lump.enabled && previousLumpAmount === parseExtraAmount(lump.amount)
@@ -303,6 +308,7 @@ async function compare(
   preserveSelection = false,
   loansChanged = false,
   previousRequest: { oneTimeCents: number; extraMonthlyCents: number } | null = null,
+  previousFullPayoff: (ReturnType<typeof payoffToday> & { requestedOneTimeCents: number; requestedMonthlyCents: number }) | null = null,
 ) {
   if (!props.loans.length) { recommendations.value = null; fullPayoff.value = null; errors.value = {}; return }
   paymentDate.value = today()
@@ -314,11 +320,14 @@ async function compare(
   if ((oneTimeCents || extraMonthlyCents) && unavailable.value) errors.value.general = unavailable.value
   if (Object.keys(errors.value).length || oneTimeCents === null || extraMonthlyCents === null) {
     if (loansChanged && fullPayoffMode.value) {
-      if (oneTimeCents !== null && !unavailable.value) {
+      const effectiveOneTime = oneTimeCents !== null && preFullPayoff !== null
+        ? oneTimeCents
+        : (previousFullPayoff?.requestedOneTimeCents ?? null)
+      if (effectiveOneTime !== null && !unavailable.value) {
         try {
           const quote = payoffToday(props.loans, paymentDate.value)
-          if (oneTimeCents >= quote.totalCents) {
-            fullPayoff.value = { ...quote, requestedOneTimeCents: oneTimeCents, requestedMonthlyCents: fullPayoff.value?.requestedMonthlyCents ?? 0 }
+          if (effectiveOneTime >= quote.totalCents) {
+            fullPayoff.value = { ...quote, requestedOneTimeCents: effectiveOneTime, requestedMonthlyCents: previousFullPayoff?.requestedMonthlyCents ?? 0 }
             recommendations.value = null
             selected.value = 'one-time'
           } else {
@@ -333,8 +342,8 @@ async function compare(
         fullPayoff.value = null
       }
     } else if (loansChanged && previousRequest && !unavailable.value) {
-      const fallbackOneTime = oneTimeCents ?? previousRequest.oneTimeCents
-      const fallbackMonthly = extraMonthlyCents ?? previousRequest.extraMonthlyCents
+      const fallbackOneTime = previousRequest.oneTimeCents
+      const fallbackMonthly = previousRequest.extraMonthlyCents
       if (fallbackOneTime > 0 || fallbackMonthly > 0) {
         recommendations.value = recommendPayments(props.loans, {
           oneTimeCents: fallbackOneTime,

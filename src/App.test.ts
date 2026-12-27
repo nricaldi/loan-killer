@@ -650,6 +650,12 @@ describe('guided payoff flow', () => {
     await wrapper.get('.show-all-button').trigger('click')
     expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,525.00')
     expect(wrapper.find('.show-all-button').exists()).toBe(false)
+    expect(statusRegion()).toContain('Included all loans.')
+    // Hiding a loan after Show all replaces lastAction cleanly without contradictory wording.
+    await wrapper.get('[aria-label="Hide Direct Loan 01"]').trigger('click')
+    expect(statusRegion()).toContain('Hid Direct Loan 01.')
+    expect(statusRegion()).not.toContain('Included all loans.')
+    await wrapper.get('.show-all-button').trigger('click')
     expect(localStorage.getItem(LOAN_STORAGE_KEY)).toBe(saved)
     expect(localStorage.getItem('loan-killer.hidden-loans')).toBeNull()
   })
