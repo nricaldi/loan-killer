@@ -456,11 +456,36 @@ describe('guided payment exploration', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1625.00')
     expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,625.00 across all included loans today')
+    // Even with invalid monthly draft text, a loan edit refreshes the full-payoff quote while keeping the error.
+    await monthly('bad')
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 120000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,725.00 across all included loans today')
+    expect(wrapper.get('#extra-monthly-amount').attributes('aria-invalid')).toBe('true')
+    await monthly('0')
+    // Hiding all loans clears the displayed quote but retains full-payoff mode & snapshot when loans return.
+    await wrapper.setProps({ loans: [] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 120000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,725.00 across all included loans today')
     // Escaping to a later month still restores the original $100 one-time amount.
     await wrapper.get('#payoff-goal-month').setValue('2025-04')
     await vi.runAllTimersAsync()
     expect(wrapper.get('.payment-summary').text()).not.toContain('all included loans today')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
+  })
+
+  it('preserves an explicitly selected single-tool plan across loan-only refreshes', async () => {
+    render([loan, other])
+    await oneTime('300')
+    await monthly('100')
+    await wrapper.get('[data-scenario-id="monthly"] button').trigger('click')
+    expect(wrapper.get('.payment-summary h3').text()).toBe('With $100.00 extra each month')
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 110000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.payment-summary h3').text()).toBe('With $100.00 extra each month')
   })
 
   it('does not cancel an active goal when focusing and blurring a zero MoneyRuler', async () => {

@@ -139,6 +139,7 @@ function move(event: PointerEvent) {
   publish()
 }
 function settle(velocity = 0) {
+  cancelMotion()
   const from = position.value
   const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
   const target = snapped(from + (reduced ? 0 : Math.max(-.04, Math.min(.04, velocity / props.step)) * props.step * 180))
@@ -163,7 +164,7 @@ function settle(velocity = 0) {
   frame = requestAnimationFrame(animate)
 }
 function finish(event?: PointerEvent) {
-  if (event && drag && drag.id !== event.pointerId) return
+  if (!drag || (event && drag.id !== event.pointerId)) return
   const current = drag
   releaseCapture()
   if (current?.locked) {

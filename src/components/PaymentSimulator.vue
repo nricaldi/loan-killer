@@ -59,22 +59,22 @@ const chartLabel = computed(() => {
   return label
 })
 
-watch([() => props.loans, amount, monthlyAmount], ([loans], [previousLoans]) => {
-  if (loans !== previousLoans || !applyingGoal) cancelGoal()
-  if (loans !== previousLoans) {
+watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonthly], [previousLoans, previousAmount, previousMonthly]) => {
+  const loansChanged = loans !== previousLoans
+  const loansOnlyChanged = loansChanged && nextAmount === previousAmount && nextMonthly === previousMonthly
+  if (loansChanged || !applyingGoal) cancelGoal()
+  if (loansChanged) {
     recommendations.value = null
     if (!loans.length) {
-      fullPayoffMode.value = false
       fullPayoff.value = null
-      preFullPayoff = null
     } else if (fullPayoffMode.value && preFullPayoff !== null) {
       try {
         const date = today()
         if (!oneTimePaymentAvailability(loans, date)) {
           const quote = payoffToday(loans, date)
           const lump = cards.value.find(card => card.kind === 'one-time')!
-          const nextAmount = (quote.totalCents / 100).toFixed(2)
-          if (lump.amount !== nextAmount) lump.amount = nextAmount
+          const nextAmountValue = (quote.totalCents / 100).toFixed(2)
+          if (lump.amount !== nextAmountValue) lump.amount = nextAmountValue
         }
       } catch {
         fullPayoffMode.value = false
@@ -83,7 +83,7 @@ watch([() => props.loans, amount, monthlyAmount], ([loans], [previousLoans]) => 
       }
     }
   }
-  void compare(false)
+  void compare(false, loansOnlyChanged, loansChanged)
 })
 watch([result, selected, fullPayoff], () => emit('preview', fullPayoff.value?.portfolio ?? selectedPlan.value?.portfolio ?? null, fullPayoff.value ? 'With full payoff today' : chartLabel.value))
 const allocations = computed(() => {
@@ -285,8 +285,8 @@ const controlBindings = computed(() => ({
   onAmount: updateAmount, onToggle: toggleAmount, onGoal: setGoal, onGoalError: setGoalError, onReset: resetExtras, onSubmit: () => { void compare() },
 }))
 onBeforeUnmount(() => { cancelGoal(); goalWorker?.terminate(); goalWorker = undefined })
-async function compare(focusErrors = true) {
-  if (!props.loans.length) { recommendations.value = null; errors.value = {}; return }
+async function compare(focusErrors = true, preserveSelection = false, loansChanged = false) {
+  if (!props.loans.length) { recommendations.value = null; fullPayoff.value = null; errors.value = {}; return }
   paymentDate.value = today()
   const oneTimeCents = parseMoney(amount.value)
   const extraMonthlyCents = enteredMonthlyCents.value
@@ -295,6 +295,26 @@ async function compare(focusErrors = true) {
   if (extraMonthlyCents === null) errors.value.monthly = 'Enter $0–$10,000,000 with up to two decimal places.'
   if ((oneTimeCents || extraMonthlyCents) && unavailable.value) errors.value.general = unavailable.value
   if (Object.keys(errors.value).length || oneTimeCents === null || extraMonthlyCents === null) {
+    if (loansChanged && fullPayoffMode.value) {
+      if (oneTimeCents !== null && !unavailable.value) {
+        try {
+          const quote = payoffToday(props.loans, paymentDate.value)
+          if (oneTimeCents >= quote.totalCents) {
+            fullPayoff.value = { ...quote, requestedOneTimeCents: oneTimeCents, requestedMonthlyCents: fullPayoff.value?.requestedMonthlyCents ?? 0 }
+            recommendations.value = null
+            selected.value = 'one-time'
+          } else {
+            fullPayoff.value = null
+          }
+        } catch {
+          fullPayoffMode.value = false
+          fullPayoff.value = null
+          preFullPayoff = null
+        }
+      } else {
+        fullPayoff.value = null
+      }
+    }
     if (!focusErrors) return
     await nextTick()
     await nextTick()
@@ -332,7 +352,9 @@ async function compare(focusErrors = true) {
     return
   }
   recommendations.value = recommendPayments(props.loans, { oneTimeCents, extraMonthlyCents, date: paymentDate.value, payoffBy: goalMonth.value ? goalMonthEnd(goalMonth.value) : undefined, rollFreedMinimums: false })
-  selected.value = extraMonthlyCents > 0 ? oneTimeCents > 0 ? 'combined' : 'monthly' : 'one-time'
+  if (!preserveSelection || !recommendations.value.plans[selected.value]) {
+    selected.value = extraMonthlyCents > 0 ? oneTimeCents > 0 ? 'combined' : 'monthly' : 'one-time'
+  }
 }
 
 </script>
