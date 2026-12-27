@@ -31,14 +31,24 @@ describe('editable loan chip', () => {
     wrapper.unmount()
   })
 
-  it('reverts draft edits cleanly on Escape', async () => {
-    const wrapper = mount(LoanPaymentChip, { props: { loan } })
+  it('reverts draft edits cleanly on Escape, including after committing from zero', async () => {
+    const wrapper = mount(LoanPaymentChip, { props: { loan }, attachTo: document.body })
     await wrapper.get('input').setValue('bad')
     expect(wrapper.get('input').attributes('aria-invalid')).toBe('true')
     await wrapper.get('input').trigger('keydown', { key: 'Escape' })
     expect(wrapper.get<HTMLInputElement>('input').element.value).toBe('300.00')
     expect(wrapper.get('input').attributes('aria-invalid')).toBe('false')
     expect(wrapper.emitted('payment')).toBeUndefined()
+    await wrapper.setProps({ loan: { ...loan, monthlyPaymentCents: 0 } })
+    const field = wrapper.get<HTMLInputElement>('input')
+    field.element.focus()
+    await field.setValue('500')
+    await field.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('payment')).toEqual([[50000]])
+    await wrapper.setProps({ loan: { ...loan, monthlyPaymentCents: 50000 } })
+    await field.setValue('')
+    await field.trigger('keydown', { key: 'Escape' })
+    expect(field.element.value).toBe('500.00')
     wrapper.unmount()
   })
 

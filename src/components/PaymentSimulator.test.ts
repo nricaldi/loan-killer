@@ -604,14 +604,26 @@ describe('guided payment exploration', () => {
     await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed' }, other] })
     await wrapper.vm.$nextTick()
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2000.00')
-    // S16: After full payoff, invalid monthly + disabling Pay once + loan rename keeps the last valid full-payoff comparison.
+    // S16 & S17: After full payoff, invalid monthly + balance increase refreshes quote & stored request,
+    // so disabling Pay once and renaming keeps the refreshed payoff quote.
     await wrapper.get('#payoff-goal-month').setValue('2025-01')
     await vi.runAllTimersAsync()
     await monthly('bad')
-    await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
-    await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed 3' }, other] })
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 150000 }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,525.00 across all included loans today')
+    expect(wrapper.get('.payment-summary').text()).toContain('Pay $2,025.00 across all included loans today')
+    await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
+    await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed 3', principalCents: 150000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.payment-summary').text()).toContain('Pay $2,025.00 across all included loans today')
+    // S18: Name-only loan edit preserves active goal deadline.
+    await wrapper.get('.reset-extras').trigger('click')
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }] })
+    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await vi.runAllTimersAsync()
+    await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed goal loan', principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2026-01')
   })
 
   it('does not cancel an active goal when focusing and blurring a zero MoneyRuler', async () => {

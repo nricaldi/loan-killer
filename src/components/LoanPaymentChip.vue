@@ -44,7 +44,9 @@ function commitPayment() {
 }
 
 function cancelDraft() {
-  amount.value = (props.loan.monthlyPaymentCents / 100).toFixed(2)
+  const saved = (props.loan.monthlyPaymentCents / 100).toFixed(2)
+  amount.value = saved
+  if (input.value) input.value.value = saved
   input.value?.blur()
 }
 </script>

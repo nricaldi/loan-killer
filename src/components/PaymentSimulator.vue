@@ -60,10 +60,27 @@ const chartLabel = computed(() => {
   return label
 })
 
+function sameLoanTerms(left: readonly LoanRecord[], right: readonly LoanRecord[]) {
+  if (left.length !== right.length) return false
+  const byId = new Map(right.map(loan => [loan.id, loan]))
+  return left.every((loan) => {
+    const other = byId.get(loan.id)
+    return !!other
+      && loan.type === other.type
+      && loan.principalCents === other.principalCents
+      && loan.accruedInterestCents === other.accruedInterestCents
+      && loan.annualRatePercent === other.annualRatePercent
+      && loan.monthlyPaymentCents === other.monthlyPaymentCents
+      && loan.balanceDate === other.balanceDate
+      && loan.nextPaymentDate === other.nextPaymentDate
+  })
+}
+
 watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonthly], [previousLoans, previousAmount, previousMonthly]) => {
   const loansChanged = loans !== previousLoans
+  const termsChanged = loansChanged && !sameLoanTerms(loans, previousLoans)
   const loansOnlyChanged = loansChanged && nextAmount === previousAmount && nextMonthly === previousMonthly
-  if (loansChanged || !applyingGoal) cancelGoal()
+  if (termsChanged || (!loansChanged && !applyingGoal)) cancelGoal()
   if (loansChanged) {
     recommendations.value = null
     if (!loans.length) {
@@ -367,10 +384,14 @@ async function compare(focusErrors = true, preserveSelection = false, loansChang
   if (Object.keys(errors.value).length || oneTimeCents === null || extraMonthlyCents === null) {
     if (loansChanged && !unavailable.value && lastValidRequest.value) {
       const lumpEnabled = cards.value.find(card => card.kind === 'one-time')!.enabled
-      const effectiveOneTime = lastValidRequest.value.usedFullPayoff && lumpEnabled && oneTimeCents !== null && fullPayoffMode.value && preFullPayoff !== null
+      const refreshedAutoQuote = lastValidRequest.value.usedFullPayoff && lumpEnabled && oneTimeCents !== null && fullPayoffMode.value && preFullPayoff !== null
+      const effectiveOneTime = refreshedAutoQuote
         ? oneTimeCents
         : lastValidRequest.value.oneTimeCents
       applyComparison(effectiveOneTime, lastValidRequest.value.extraMonthlyCents, preserveSelection, false, lastValidRequest.value.usedFullPayoff)
+      if (refreshedAutoQuote && fullPayoff.value) {
+        lastValidRequest.value = { ...lastValidRequest.value, oneTimeCents: effectiveOneTime }
+      }
     } else if (loansChanged) {
       fullPayoff.value = null
     }
