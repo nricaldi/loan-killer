@@ -1,4 +1,4 @@
-import { mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.vue'
 import { encodeLoans, LOAN_STORAGE_KEY } from './storage/loanStorage'
@@ -754,12 +754,50 @@ describe('guided payoff flow', () => {
     await wrapper.get('#extra-payment-amount').setValue('100')
     await settleExtras()
     expect(wrapper.get('.allocation-tags').text()).toContain('$100.00 today')
-    expect(wrapper.get('.allocation-tags').text()).toContain('+$50.00/mo')
+    expect(wrapper.get('.allocation-tags').text()).toContain('+$50.00 first extra')
     await wrapper.get('#extra-monthly-amount').setValue('0')
     await settleExtras()
-    expect(wrapper.get('.allocation-tags').text()).not.toContain('/mo')
+    expect(wrapper.get('.allocation-tags').text()).not.toContain('first extra')
     await wrapper.get('#extra-payment-amount').setValue('0')
     await settleExtras()
     expect(wrapper.find('.allocation-tags').exists()).toBe(false)
+  })
+
+  it('navigates from hero recipient and Review minimums to Loans, commits minimums on tab leave, and keeps one Add loan button', async () => {
+    await enterLoan({ '#monthly-payment': '0', '#annual-rate': '12' })
+    await addSecondLoan()
+    // Single + Add loan in header (no duplicate inside LoanList)
+    expect(wrapper.findAll('.add-button')).toHaveLength(1)
+    expect(wrapper.get('.site-header .add-button').text()).toContain('+ Add loan')
+
+    // Idle hero shows warning count in Review minimums footer and navigates to warning loan heading (not numeric input)
+    expect(wrapper.get('.footer-action-button').text()).toContain('1 needs attention')
+    await wrapper.get('.footer-action-button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#tab-loans').attributes('aria-selected')).toBe('true')
+    const focused = document.activeElement as HTMLElement | null
+    expect(focused?.hasAttribute('data-loan-heading')).toBe(true)
+    expect(focused?.tagName).not.toBe('INPUT')
+
+    // Start a pending removal and edit a minimum, then switch back to Plan: commits valid edit & dismisses removal
+    const minimum = wrapper.get<HTMLInputElement>('[aria-label="Monthly minimum for Direct Loan 01"]')
+    minimum.element.focus()
+    await minimum.setValue('200')
+    await wrapper.get('[aria-label="Remove Direct Loan 02"]').trigger('click')
+    expect(wrapper.find('.remove-confirmation').exists()).toBe(true)
+    await wrapper.get('#tab-plan').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#tab-plan').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('.remove-confirmation').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="monthly-minimum"]').text()).toBe('$450.00')
+
+    // Active recommendation View loan link jumps to the exact target loan card heading
+    await wrapper.get('#extra-payment-amount').setValue('150')
+    await settleExtras()
+    expect(wrapper.get('main > p.sr-only[role="status"]').text()).toContain('Send $150.00 to Direct Loan 01 today')
+    await wrapper.get('.view-loan-button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#tab-loans').attributes('aria-selected')).toBe('true')
+    expect((document.activeElement as HTMLElement | null)?.hasAttribute('data-loan-heading')).toBe(true)
   })
 })

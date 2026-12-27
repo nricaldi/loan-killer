@@ -3,26 +3,34 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import LoanForm from './components/LoanForm.vue'
 import LoanList from './components/LoanList.vue'
 import LoanModal from './components/LoanModal.vue'
-import LoanOverview from './components/LoanOverview.vue'
+import LoanOverview, { type WorkspaceTab } from './components/LoanOverview.vue'
 import LoanStorageNotice from './components/LoanStorageNotice.vue'
 import PaymentSimulator from './components/PaymentSimulator.vue'
 import { useLoanStorage } from './composables/useLoanStorage'
-import { today } from './domain/dates'
 import { currentLoan } from './domain/currentLoan'
-import { createExampleLoan } from './domain/loanForm'
+import { today } from './domain/dates'
 import type { Loan } from './domain/loan'
+import { createExampleLoan } from './domain/loanForm'
+import { paymentWarning } from './domain/paymentWarning'
 import { projectPortfolio, type LoanRecord, type PortfolioProjection } from './domain/portfolio'
 import { formatDate, money } from './format'
+import { computeDuplicateOrdinals, type CanonicalLoanAllocation } from './presenters/actionPlan'
 
 const { loans: savedLoans, issue: storageIssue, requiresReplacement, setLoans, retrySaving, replaceSavedCopy } = useLoanStorage()
 const currentDate = ref(today())
 const loans = computed(() => savedLoans.value.map(loan => currentLoan(loan, currentDate.value)))
+const portfolioViewRevision = ref(0)
+
 function refreshDate() {
   const date = today()
   if (currentDate.value === date) return
   currentDate.value = date
+  portfolioViewRevision.value++
 }
+
 let dateTimer: ReturnType<typeof setInterval> | undefined
+let highlightTimer: ReturnType<typeof setTimeout> | undefined
+
 onMounted(() => {
   window.addEventListener('focus', refreshDate)
   document.addEventListener('visibilitychange', refreshDate)
@@ -32,7 +40,9 @@ onUnmounted(() => {
   window.removeEventListener('focus', refreshDate)
   document.removeEventListener('visibilitychange', refreshDate)
   clearInterval(dateTimer)
+  clearTimeout(highlightTimer)
 })
+
 const HIDDEN_LOANS_STORAGE_KEY = 'loan-killer.hidden-loans'
 
 function loadHiddenLoanIds(validIds: Set<string>): string[] {
@@ -58,7 +68,15 @@ function saveHiddenLoanIds(ids: readonly string[]) {
 
 const editingId = ref<string | null>(null)
 const hiddenLoanIds = ref<string[]>(loadHiddenLoanIds(new Set(savedLoans.value.map(loan => loan.id))))
-const allocations = ref<{ loanId: string; monthlyCents: number; oneTimeCents: number }[]>([])
+const allocations = ref<CanonicalLoanAllocation[]>([])
+const activeTab = ref<WorkspaceTab>('plan')
+const highlightedLoanId = ref<string | null>(null)
+const actionAnnouncement = ref('')
+const preferActionAnnouncement = ref(false)
+
+const overviewRef = ref<InstanceType<typeof LoanOverview> | null>(null)
+const simulatorRef = ref<InstanceType<typeof PaymentSimulator> | null>(null)
+const loanListRef = ref<InstanceType<typeof LoanList> | null>(null)
 
 watch(() => savedLoans.value.map(loan => loan.id), (ids) => {
   const valid = new Set(ids)
@@ -66,24 +84,33 @@ watch(() => savedLoans.value.map(loan => loan.id), (ids) => {
   if (pruned.length !== hiddenLoanIds.value.length) hiddenLoanIds.value = pruned
 })
 watch(hiddenLoanIds, (ids) => { saveHiddenLoanIds(ids) })
+
 const editorOpen = ref(false)
 const addButton = ref<HTMLButtonElement | null>(null)
 let editorTrigger: HTMLElement | null = null
 const lastAction = ref('')
-function focusResults() {
-  document.getElementById('repayment-heading')?.focus({ preventScroll: true })
-}
+
 const sortedLoans = computed(() => [...loans.value].sort((left, right) => left.name.localeCompare(right.name, 'en', { numeric: true, sensitivity: 'base' })))
 const selectedLoans = computed(() => sortedLoans.value.filter(loan => !hiddenLoanIds.value.includes(loan.id)))
 const portfolio = computed(() => projectPortfolio(sortedLoans.value))
 const preview = shallowRef<{ portfolio: PortfolioProjection; label: string } | null>(null)
 const editingLoan = computed(() => savedLoans.value.find((loan) => loan.id === editingId.value) ?? null)
 const visiblePortfolio = computed(() => projectPortfolio(selectedLoans.value))
+const ordinals = computed(() => computeDuplicateOrdinals(sortedLoans.value))
+
+const includedWarningLoans = computed(() =>
+  (visiblePortfolio.value?.loans ?? []).filter(({ projection }) => paymentWarning(projection) !== null),
+)
+
 const announcement = computed(() => {
   if (!portfolio.value) return `${lastAction.value} Enter a loan to see your estimate.`.trim()
   if (!visiblePortfolio.value) {
     const allHidden = loans.value.length === 1 ? 'Your loan is hidden.' : `All ${loans.value.length} loans are hidden.`
     return `${lastAction.value} ${allHidden} Include a loan to see your estimate.`.trim()
+  }
+  if (preferActionAnnouncement.value && actionAnnouncement.value) {
+    const scenarioLabel = preview.value ? `${preview.value.label}.` : ''
+    return [scenarioLabel, actionAnnouncement.value].filter(Boolean).join(' ')
   }
   const active = preview.value?.portfolio ?? visiblePortfolio.value
   const { projection } = active
@@ -107,6 +134,12 @@ const announcement = computed(() => {
   ].filter(Boolean).join(' ')
 })
 
+function updateActionAnnouncement(text: string) {
+  actionAnnouncement.value = text
+  if (text) preferActionAnnouncement.value = true
+  else preferActionAnnouncement.value = false
+}
+
 async function closeEditor() {
   editorOpen.value = false
   editingId.value = null
@@ -116,10 +149,14 @@ async function closeEditor() {
 }
 
 async function saveLoan(loan: Loan, fromExample: boolean, addAnother = false) {
+  const wasEmpty = savedLoans.value.length === 0
   const isNew = !editingLoan.value
   const record: LoanRecord = { ...loan, id: editingId.value ?? crypto.randomUUID(), fromExample }
   setLoans(isNew ? [...savedLoans.value, record] : savedLoans.value.map((item) => item.id === record.id ? record : item))
+  portfolioViewRevision.value++
+  preferActionAnnouncement.value = false
   lastAction.value = `${isNew ? 'Added' : 'Updated'} ${record.name}.`
+  if (wasEmpty) activeTab.value = 'plan'
 
   if (!addAnother) await closeEditor()
 }
@@ -137,13 +174,19 @@ function editLoan(id: string, event: MouseEvent) {
 }
 
 function loadExample() {
+  const wasEmpty = savedLoans.value.length === 0
   const record: LoanRecord = { ...createExampleLoan(currentDate.value), id: crypto.randomUUID(), fromExample: true }
   setLoans([...savedLoans.value, record])
+  portfolioViewRevision.value++
+  preferActionAnnouncement.value = false
   lastAction.value = `Added example loan ${record.name}.`
+  if (wasEmpty) activeTab.value = 'plan'
 }
 
 function showAllLoans() {
   hiddenLoanIds.value = []
+  portfolioViewRevision.value++
+  preferActionAnnouncement.value = false
   lastAction.value = 'Included all loans.'
 }
 
@@ -155,6 +198,8 @@ function toggleLoan(id: string) {
   hiddenLoanIds.value = hiding
     ? [...hiddenLoanIds.value, id]
     : hiddenLoanIds.value.filter(item => item !== id)
+  portfolioViewRevision.value++
+  preferActionAnnouncement.value = false
   if (loan) lastAction.value = `${hiding ? 'Hid' : 'Included'} ${loan.name}.`
 }
 
@@ -163,6 +208,8 @@ function updateMinimum(id: string, cents: number) {
   const loan = savedLoans.value.find((loan) => loan.id === id)
   if (!loan || loan.monthlyPaymentCents === cents) return
   setLoans(savedLoans.value.map((item) => item.id === id ? { ...item, monthlyPaymentCents: cents, fromExample: false } : item))
+  portfolioViewRevision.value++
+  preferActionAnnouncement.value = false
   lastAction.value = `Updated the monthly minimum for ${loan.name}.`
 }
 
@@ -174,6 +221,7 @@ async function recoverStorage(replace: boolean) {
   if (replace) replaceSavedCopy()
   else retrySaving()
   if (!storageIssue.value) {
+    preferActionAnnouncement.value = false
     lastAction.value = 'Saved in this browser.'
     await nextTick()
     addButton.value?.focus()
@@ -185,8 +233,28 @@ function removeLoan(id: string) {
   setLoans(savedLoans.value.filter((loan) => loan.id !== id))
   if (editingId.value === id) editingId.value = null
   hiddenLoanIds.value = hiddenLoanIds.value.filter(item => item !== id)
+  portfolioViewRevision.value++
+  preferActionAnnouncement.value = false
   lastAction.value = `Removed ${removed?.name ?? 'loan'} from the plan.`
+  if (savedLoans.value.length === 0) activeTab.value = 'plan'
   void nextTick(() => addButton.value?.focus())
+}
+
+function flashHighlight(loanId: string) {
+  highlightedLoanId.value = loanId
+  clearTimeout(highlightTimer)
+  highlightTimer = setTimeout(() => { highlightedLoanId.value = null }, 1600)
+}
+
+async function inspectLoan(loanId: string) {
+  flashHighlight(loanId)
+  await overviewRef.value?.navigateToLoan(loanId)
+}
+
+async function reviewMinimums() {
+  const firstWarning = includedWarningLoans.value[0]?.loan.id ?? null
+  if (firstWarning) flashHighlight(firstWarning)
+  await overviewRef.value?.navigateToMinimums(firstWarning)
 }
 </script>
 
@@ -202,6 +270,7 @@ function removeLoan(id: string) {
         </span>
         <span>loan<span class="brand-light">killer</span><span class="brand-period">.</span></span>
       </a>
+      <button v-if="portfolio" ref="addButton" class="add-button header-add" type="button" @click="addLoan">+ Add loan</button>
     </header>
 
     <LoanModal v-if="editorOpen" :editing="!!editingLoan" @close="closeEditor">
@@ -217,35 +286,48 @@ function removeLoan(id: string) {
       <h1 class="sr-only">Loan payoff dashboard</h1>
       <div class="workspace">
         <div v-if="portfolio" class="results-area">
-          <LoanOverview :portfolio="visiblePortfolio ?? portfolio" :comparison="preview">
+          <LoanOverview
+            ref="overviewRef"
+            :active-tab="activeTab"
+            :total-loan-count="portfolio.loans.length"
+            :included-loan-count="selectedLoans.length"
+            :warning-loan-count="includedWarningLoans.length"
+            :portfolio-revision="portfolioViewRevision"
+            @select-tab="activeTab = $event"
+            @before-leave-plan="simulatorRef?.stopMotion()"
+            @before-leave-loans="loanListRef?.prepareToHide()"
+          >
+            <template #plan>
+              <PaymentSimulator
+                ref="simulatorRef"
+                :loans="selectedLoans"
+                :all-loans="sortedLoans"
+                @preview="updatePreview"
+                @allocations="allocations = $event"
+                @announcement="updateActionAnnouncement"
+                @inspect-loan="inspectLoan"
+                @review-minimums="reviewMinimums"
+                @include-all="showAllLoans"
+              />
+            </template>
             <template #loans>
               <div class="loan-controls">
                 <LoanList
-                  v-if="portfolio"
+                  ref="loanListRef"
                   :loans="portfolio.loans"
                   :editing-id="editingId"
                   :hidden-loan-ids="hiddenLoanIds"
                   :allocations="allocations"
+                  :ordinals="ordinals"
+                  :highlighted-loan-id="highlightedLoanId"
                   @edit="editLoan"
                   @toggle="toggleLoan"
                   @show-all="showAllLoans"
                   @payment="updateMinimum"
                   @remove="removeLoan"
-                >
-                  <template #add><button ref="addButton" class="add-button small-add" type="button" @click="addLoan">+ Add loan</button></template>
-                  <template #navigation><a v-if="portfolio.loans.length >= 4 && visiblePortfolio" class="results-shortcut" href="#repayment-heading" @click="focusResults">View results ↓</a></template>
-                </LoanList>
+                />
                 <p id="loan-payment-help" class="sr-only">Use each eye button to hide or include a loan in the estimate. Minimum edits save automatically. Extra payments are hypothetical.</p>
               </div>
-            </template>
-            <template #journey>
-              <PaymentSimulator
-                :loans="selectedLoans"
-                :all-loans="sortedLoans"
-                @preview="updatePreview"
-                @allocations="allocations = $event"
-                @include-all="showAllLoans"
-              />
             </template>
           </LoanOverview>
         </div>
@@ -276,29 +358,29 @@ function removeLoan(id: string) {
 
 <style scoped>
 .app-shell { max-width: 78rem; margin: 0 auto; padding: 0 var(--space-8); }
-.site-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+.site-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: var(--space-3); color: var(--text); text-decoration: none; font-size: 1.5rem; letter-spacing: -0.055em; font-weight: 700; }
 .brand-icon { width: 2.5rem; height: 2.5rem; display: grid; place-items: center; background: var(--surface-muted); border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
 .brand-icon svg { width: 1.75rem; height: 1.75rem; }
 .brand-light { font-weight: 400; }
 .brand-period { color: var(--chart-line); }
+.header-add { min-height: var(--size-touch-target); padding: 0 var(--space-3); background: transparent; color: var(--text-link); border: 0; border-radius: var(--radius-sm); font: inherit; font-size: var(--font-sm); font-weight: 600; white-space: nowrap; }
+.header-add:hover { background: var(--surface-muted); }
 main { display: flex; flex-direction: column; gap: var(--space-5); padding-block: var(--space-5); }
 .workspace, .results-area { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
-.results-shortcut { display: none; }
-@media (max-width: 45.999rem) {
-  .results-shortcut { display: inline-flex; align-items: center; min-height: var(--size-touch-target); color: var(--text-link); font-size: var(--font-sm); text-underline-offset: .2em; }
-}
 .storage-status.needs-attention { order: -1; }
-.small-add { min-height: 36px; padding: 6px 10px; background: transparent; color: var(--text-link); border: 0; font: inherit; font-size: var(--font-sm); font-weight: 600; }
-@media (any-pointer: coarse), (max-width: 45.999rem) {
-  .small-add { min-height: var(--size-touch-target); }
-}
-.hidden-empty { padding: 24px; color: var(--text-secondary); }
 .loan-controls { min-width: 0; }
 .empty-state { padding: var(--space-9) var(--space-6); display: flex; flex-direction: column; align-items: center; text-align: center; }
 .empty-state h2 { font-size: clamp(1.5rem, 3vw, 2rem); }
 .empty-state > p:not(.eyebrow) { max-width: 30rem; color: var(--text-muted); font-size: var(--font-sm); line-height: 1.8; margin: var(--space-3) 0 var(--space-5); }
 .empty-state .text-button { margin-top: var(--space-3); }
 @media (max-width: 65rem) { .app-shell { padding-inline: var(--space-6); } }
-@media (max-width: 35rem) { .app-shell { padding-inline: var(--space-4); } .brand { font-size: 1.25rem; gap: var(--space-2); } .brand-icon { width: 2rem; height: 2rem; } .empty-state { padding: var(--space-7) var(--space-4); } }
+@media (max-width: 35rem) {
+  .app-shell { padding-inline: var(--space-4); }
+  .site-header { padding: var(--space-1) 0; }
+  main { padding-top: var(--space-3); }
+  .brand { font-size: 1.25rem; gap: var(--space-2); }
+  .brand-icon { width: 2rem; height: 2rem; }
+  .empty-state { padding: var(--space-7) var(--space-4); }
+}
 </style>
