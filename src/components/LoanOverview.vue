@@ -48,26 +48,11 @@ watch(() => props.activeTab, (tab) => {
 })
 
 function safeScrollTo(top: number) {
-  if (typeof window.scrollTo === 'function') {
-    try {
-      window.scrollTo({ top, behavior: 'auto' })
-    } catch {
-      /* Ignore unimplemented jsdom scrollTo. */
-    }
-  }
+  try { window.scrollTo({ top, behavior: 'auto' }) } catch { /* Ignore unimplemented jsdom scrollTo. */ }
 }
 
 function safeScrollIntoView(element: HTMLElement | null) {
-  if (!element || typeof element.scrollIntoView !== 'function') return
-  try {
-    element.scrollIntoView({ behavior: 'auto', block: 'start' })
-  } catch {
-    /* Ignore unimplemented jsdom scrollIntoView. */
-  }
-}
-
-function currentScrollY() {
-  return typeof window !== 'undefined' ? window.scrollY || 0 : 0
+  try { element?.scrollIntoView({ behavior: 'auto', block: 'start' }) } catch { /* Ignore unimplemented jsdom scrollIntoView. */ }
 }
 
 function scrollToActionCard() {
@@ -95,7 +80,7 @@ async function switchTab(nextTab: WorkspaceTab, options: { restoreScroll?: boole
   }
 
   const leaving = props.activeTab
-  scrollPositions[leaving] = currentScrollY()
+  scrollPositions[leaving] = window.scrollY || 0
 
   if (leaving === 'plan') {
     planRevisionAtLeave = props.portfolioRevision
@@ -145,12 +130,16 @@ function handleTabKeydown(event: KeyboardEvent) {
   }
 }
 
-async function navigateToLoan(loanId: string) {
+async function ensureLoansVisible() {
   if (!isDesktop.value && props.activeTab !== 'loans') {
     await switchTab('loans', { restoreScroll: false })
   } else {
     await nextTick()
   }
+}
+
+async function navigateToLoan(loanId: string) {
+  await ensureLoansVisible()
   const items = Array.from(loansPanel.value?.querySelectorAll<HTMLElement>('[data-loan-id]') ?? [])
   const card = items.find(el => el.dataset.loanId === loanId) ?? null
   const heading = card?.querySelector<HTMLElement>('[data-loan-heading]') ?? card
@@ -163,11 +152,7 @@ async function navigateToMinimums(firstWarningLoanId: string | null) {
     await navigateToLoan(firstWarningLoanId)
     return
   }
-  if (!isDesktop.value && props.activeTab !== 'loans') {
-    await switchTab('loans', { restoreScroll: false })
-  } else {
-    await nextTick()
-  }
+  await ensureLoansVisible()
   const heading = document.getElementById('loans-heading')
   safeScrollIntoView(heading)
   heading?.focus({ preventScroll: true })
@@ -215,7 +200,7 @@ function handleMediaChange(event: MediaQueryListEvent) {
 }
 
 onMounted(() => {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+  if (typeof window.matchMedia === 'function') {
     mediaQuery = window.matchMedia(DESKTOP_QUERY)
     isDesktop.value = mediaQuery.matches
     mediaQuery.addEventListener('change', handleMediaChange)

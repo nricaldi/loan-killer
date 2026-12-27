@@ -30,7 +30,6 @@ export interface ActionStepRow {
 
 export interface ActionImpactSummary {
   kind: 'savings' | 'plan-totals'
-  interestLabel?: string
   interestValue?: string
   interestTone?: 'savings' | 'warning' | 'neutral'
   timeText?: string
@@ -52,7 +51,7 @@ export interface ActionCardModel {
   kind: 'empty' | 'all-hidden' | 'invalid' | 'updating' | 'full-payoff' | 'incomplete' | 'active' | 'idle'
   eyebrow: string
   badge?: { text: string; tone: 'savings' | 'warning' | 'muted' }
-  subsetBanner?: { text: string; showBackToCombined: boolean }
+  subsetBanner?: string
   headline: string
   targetKey?: string
   primaryRecipient?: ActionRecipientItem
@@ -93,7 +92,6 @@ export interface ActionPlanInput {
   isUpdating: boolean
   disabledOneTimeCents: number
   disabledMonthlyCents: number
-  lastSettledSummary?: string
 }
 
 export interface ActionPlanOutput {
@@ -211,80 +209,66 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     }
   }
 
+  const idleResult = (hero: ActionCardModel, announcement = ''): ActionPlanOutput => ({
+    hero,
+    allocations: [],
+    ordinals,
+    announcement,
+  })
+
   // Tier 1: No loans
   if (allCount === 0) {
-    return {
-      hero: {
-        kind: 'empty',
-        eyebrow: 'YOUR PATH TO ZERO',
-        headline: 'Add a loan to get started',
-        notes: [],
-        footer: { kind: 'none', label: '' },
-      },
-      allocations: [],
-      ordinals,
-      announcement: '',
-    }
+    return idleResult({
+      kind: 'empty',
+      eyebrow: 'YOUR PATH TO ZERO',
+      headline: 'Add a loan to get started',
+      notes: [],
+      footer: { kind: 'none', label: '' },
+    })
   }
 
   // Tier 2: All loans hidden
   if (includedCount === 0 || !baselinePortfolio) {
     const headline = allCount === 1 ? 'Your loan is hidden' : `All ${allCount} loans are hidden`
     const footerLabel = allCount === 1 ? 'Include your loan' : `Include all ${allCount} loans`
-    return {
-      hero: {
-        kind: 'all-hidden',
-        eyebrow: `0 OF ${allCount} ${allCount === 1 ? 'LOAN' : 'LOANS'} INCLUDED`,
-        headline,
-        subline: 'Include at least one loan to see where extra payments should go.',
-        notes: [],
-        footer: { kind: 'include-all', label: footerLabel },
-      },
-      allocations: [],
-      ordinals,
-      announcement: `${headline}. Include a loan to see your recommendation.`,
-    }
+    return idleResult({
+      kind: 'all-hidden',
+      eyebrow: `0 OF ${allCount} ${allCount === 1 ? 'LOAN' : 'LOANS'} INCLUDED`,
+      headline,
+      subline: 'Include at least one loan to see where extra payments should go.',
+      notes: [],
+      footer: { kind: 'include-all', label: footerLabel },
+    }, `${headline}. Include a loan to see your recommendation.`)
   }
 
   // Tier 3: Invalid draft or unavailable payment date
   if (hasInvalidDraft || unavailableMessage) {
     const headline = unavailableMessage ? 'Update your loan payment dates' : 'Check your payment amounts'
     const detail = unavailableMessage ?? invalidMessage ?? 'Enter valid amounts between $0 and $10,000,000 to update your plan.'
-    return {
-      hero: {
-        kind: 'invalid',
-        eyebrow: `ACTION PAUSED · ${loanCountScope(includedCount, allCount)}`,
-        badge: { text: 'Needs attention', tone: 'warning' },
-        headline,
-        subline: detail,
-        notes: [],
-        footer: { kind: 'review-minimums', label: 'Review minimums', warningCount: warningLoanCount },
-      },
-      allocations: [],
-      ordinals,
-      announcement: '',
-    }
+    return idleResult({
+      kind: 'invalid',
+      eyebrow: `ACTION PAUSED · ${loanCountScope(includedCount, allCount)}`,
+      badge: { text: 'Needs attention', tone: 'warning' },
+      headline,
+      subline: detail,
+      notes: [],
+      footer: { kind: 'review-minimums', label: 'Review minimums', warningCount: warningLoanCount },
+    })
   }
 
   // Tier 4: Goal calculation or worker comparison in flight
   if (goalBusy || isUpdating) {
     const headline = goalBusy ? 'Calculating your plan…' : 'Updating your recommendation…'
-    const previousSummary = input.lastSettledSummary
-      ?? summarizePrevious(activeRecommendation, selected, fullPayoff, includedCount, hasHidden, ordinals)
-    return {
-      hero: {
-        kind: 'updating',
-        eyebrow: `UPDATING PLAN · ${loanCountScope(includedCount, allCount)}`,
-        badge: { text: goalBusy ? 'Calculating…' : 'Recalculating…', tone: 'muted' },
-        headline,
-        previousSummary,
-        notes: [],
-        footer: { kind: 'none', label: '' },
-      },
-      allocations: [],
-      ordinals,
-      announcement: '',
-    }
+    const previousSummary = summarizePrevious(activeRecommendation, selected, fullPayoff, includedCount, hasHidden, ordinals)
+    return idleResult({
+      kind: 'updating',
+      eyebrow: `UPDATING PLAN · ${loanCountScope(includedCount, allCount)}`,
+      badge: { text: goalBusy ? 'Calculating…' : 'Recalculating…', tone: 'muted' },
+      headline,
+      previousSummary,
+      notes: [],
+      footer: { kind: 'none', label: '' },
+    })
   }
 
   // Tier 5: Valid full-payoff quote (current-month goal OR budget-driven preview)
@@ -339,13 +323,22 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       const includesMonthly = monthlyExtraCents > 0
       const hasBothEntered = result.request.oneTimeCents > 0 && result.request.extraMonthlyCents > 0
       const subsetBanner = hasBothEntered && selected !== 'combined'
-        ? {
-            text: selected === 'one-time'
-              ? `Excluding your ${money(result.request.extraMonthlyCents)}/mo extra`
-              : `Excluding your ${money(result.request.oneTimeCents)} one-time payment`,
-            showBackToCombined: true,
-          }
+        ? (selected === 'one-time'
+            ? `Excluding your ${money(result.request.extraMonthlyCents)}/mo extra`
+            : `Excluding your ${money(result.request.oneTimeCents)} one-time payment`)
         : undefined
+
+      const unusedOneTimeNote = includesOneTime && result.oneTime.unusedCents > 0
+        ? `${money(result.oneTime.unusedCents)} left over — single-loan preview doesn’t split leftovers.`
+        : undefined
+      const oneTimeFullPayoffCta = unusedOneTimeNote && !includesMonthly
+        && includedCount > 1
+        && payoffTodayTotalCents !== null
+        && result.request.oneTimeCents >= payoffTodayTotalCents
+        ? `Preview paying off ${describeAllocationScope(includedCount, hasHidden)} today`
+        : undefined
+      const unusedMonthlyNote = (appliedCents: number) =>
+        `${money(monthlyExtraCents - appliedCents)} of your ${money(monthlyExtraCents)}/mo budget isn’t needed this month.`
 
       // Canonical allocations derived once
       const allocationMap = new Map<string, CanonicalLoanAllocation>()
@@ -376,18 +369,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         const subline = isInsufficient
           ? 'At least one included loan isn’t reducing its balance. Increase your extra monthly payment or review minimums in Loans.'
           : 'A balance remains after 1,200 monthly payments. Increase your monthly payment to reach a payoff date.'
-        const incompleteNotes: string[] = []
-        let incompletePreviewCta: string | undefined
-        if (includesOneTime && !includesMonthly && result.oneTime.unusedCents > 0) {
-          incompleteNotes.push(`${money(result.oneTime.unusedCents)} left over — single-loan preview doesn’t split leftovers.`)
-          if (
-            includedCount > 1
-            && payoffTodayTotalCents !== null
-            && result.request.oneTimeCents >= payoffTodayTotalCents
-          ) {
-            incompletePreviewCta = `Preview paying off ${describeAllocationScope(includedCount, hasHidden)} today`
-          }
-        }
         return {
           hero: {
             kind: 'incomplete',
@@ -396,8 +377,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
             subsetBanner,
             headline,
             subline,
-            notes: incompleteNotes,
-            previewFullPayoffCta: incompletePreviewCta,
+            notes: !includesMonthly && unusedOneTimeNote ? [unusedOneTimeNote] : [],
+            previewFullPayoffCta: oneTimeFullPayoffCta,
             footer: { kind: 'review-minimums', label: 'Review minimums', warningCount: warningLoanCount },
           },
           allocations,
@@ -433,16 +414,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         if (result.oneTime.balanceAfterExtraCents === 0) {
           paysOffBadge = `Pays off ${oneTimeRecipient.loanName} today`
         }
-        if (result.oneTime.unusedCents > 0) {
-          notes.push(`${money(result.oneTime.unusedCents)} left over — single-loan preview doesn’t split leftovers.`)
-          if (
-            includedCount > 1
-            && payoffTodayTotalCents !== null
-            && result.request.oneTimeCents >= payoffTodayTotalCents
-          ) {
-            previewFullPayoffCta = `Preview paying off ${describeAllocationScope(includedCount, hasHidden)} today`
-          }
-        }
+        if (unusedOneTimeNote) notes.push(unusedOneTimeNote)
+        previewFullPayoffCta = oneTimeFullPayoffCta
       } else if (!includesOneTime && includesMonthly) {
         eyebrow = hasHidden ? `MONTHLY EXTRA · ${loanCountScope(includedCount, allCount)}` : 'MONTHLY EXTRA'
         if (monthlyRecipients.length === 0) {
@@ -456,12 +429,12 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
             subline = `On ${firstDate} · ${money(monthlyExtraCents)}/mo extra budget. Target updates as loans pay off.`
           } else {
             headline = `Send ${money(first.amountCents)} extra to ${first.loanName} on ${firstDate}`
-            subline = `${money(monthlyExtraCents - first.amountCents)} of your ${money(monthlyExtraCents)}/mo budget isn’t needed this month.`
+            subline = unusedMonthlyNote(first.amountCents)
           }
         } else {
           headline = `Split your first ${money(firstMonthlySum)} extra on ${firstDate}`
           subline = firstMonthlySum < monthlyExtraCents
-            ? `${money(monthlyExtraCents - firstMonthlySum)} of your ${money(monthlyExtraCents)}/mo budget isn’t needed this month. Target updates as loans pay off.`
+            ? `${unusedMonthlyNote(firstMonthlySum)} Target updates as loans pay off.`
             : 'Target updates as loans pay off.'
           steps = [{
             label: `First monthly extra · ${firstDate}`,
@@ -472,45 +445,37 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       } else if (includesOneTime && includesMonthly && oneTimeRecipient) {
         eyebrow = hasHidden ? `COMBINED PLAN · ${loanCountScope(includedCount, allCount)}` : 'COMBINED PLAN'
         headline = 'Your two-part payment plan'
-        const todayNote = result.oneTime.unusedCents > 0
-          ? `${money(result.oneTime.unusedCents)} left over — single-loan preview doesn’t split leftovers.`
-          : undefined
         const todayStep: ActionStepRow = {
           label: 'Today',
           headline: `Send ${money(result.oneTime.appliedCents)} to ${oneTimeRecipient.loanName}`,
           paysOffBadge: result.oneTime.balanceAfterExtraCents === 0 ? 'Pays off' : undefined,
-          note: todayNote,
+          note: unusedOneTimeNote,
           recipients: [oneTimeRecipient],
         }
-        let monthlyStep: ActionStepRow
-        if (monthlyRecipients.length === 0) {
-          monthlyStep = {
-            label: `First monthly extra · ${firstDate}`,
-            headline: 'No monthly extra needed after today’s payment',
-            recipients: [],
-          }
-        } else if (monthlyRecipients.length === 1) {
-          const first = monthlyRecipients[0]!
-          const partialNote = first.amountCents < monthlyExtraCents
-            ? `${money(monthlyExtraCents - first.amountCents)} of your ${money(monthlyExtraCents)}/mo budget isn’t needed this month.`
-            : `${money(monthlyExtraCents)}/mo extra budget. Target updates as loans pay off.`
-          monthlyStep = {
-            label: `First monthly extra · ${firstDate}`,
-            headline: `Send ${money(first.amountCents)} to ${first.loanName}`,
-            note: partialNote,
-            recipients: [first],
-          }
-        } else {
-          const partialNote = firstMonthlySum < monthlyExtraCents
-            ? `${money(monthlyExtraCents - firstMonthlySum)} of your ${money(monthlyExtraCents)}/mo budget isn’t needed this month. Target updates as loans pay off.`
+        const monthlyNote = firstMonthlySum < monthlyExtraCents
+          ? `${unusedMonthlyNote(firstMonthlySum)} Target updates as loans pay off.`
+          : monthlyRecipients.length === 1
+            ? `${money(monthlyExtraCents)}/mo extra budget. Target updates as loans pay off.`
             : 'Target updates as loans pay off.'
-          monthlyStep = {
-            label: `First monthly extra · ${firstDate}`,
-            headline: `Split ${money(firstMonthlySum)} across ${monthlyRecipients.length} loans`,
-            note: partialNote,
-            recipients: monthlyRecipients,
-          }
-        }
+        const monthlyStep: ActionStepRow = monthlyRecipients.length === 0
+          ? {
+              label: `First monthly extra · ${firstDate}`,
+              headline: 'No monthly extra needed after today’s payment',
+              recipients: [],
+            }
+          : monthlyRecipients.length === 1
+            ? {
+                label: `First monthly extra · ${firstDate}`,
+                headline: `Send ${money(monthlyRecipients[0]!.amountCents)} to ${monthlyRecipients[0]!.loanName}`,
+                note: firstMonthlySum < monthlyExtraCents ? unusedMonthlyNote(firstMonthlySum) : monthlyNote,
+                recipients: [monthlyRecipients[0]!],
+              }
+            : {
+                label: `First monthly extra · ${firstDate}`,
+                headline: `Split ${money(firstMonthlySum)} across ${monthlyRecipients.length} loans`,
+                note: monthlyNote,
+                recipients: monthlyRecipients,
+              }
         steps = [todayStep, monthlyStep]
       }
 
@@ -526,7 +491,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         const isAdditional = savings.interestCents < 0
         impact = {
           kind: 'savings',
-          interestLabel: isAdditional ? 'Additional interest' : 'Interest saved',
           interestValue: money(Math.abs(savings.interestCents)),
           interestTone: savings.interestCents > 0 ? 'savings' : isAdditional ? 'warning' : 'neutral',
           timeText,

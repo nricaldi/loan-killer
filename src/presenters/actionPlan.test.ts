@@ -134,10 +134,7 @@ describe('actionPlan presenter', () => {
       activeRecommendation: rec,
       selected: 'one-time',
     }))
-    expect(out.hero.subsetBanner).toEqual({
-      text: 'Excluding your $100.00/mo extra',
-      showBackToCombined: true,
-    })
+    expect(out.hero.subsetBanner).toBe('Excluding your $100.00/mo extra')
   })
 
   it('scopes payoff claims when loans are hidden and preserves stable duplicate ordinals', () => {

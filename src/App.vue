@@ -57,15 +57,6 @@ function loadHiddenLoanIds(validIds: Set<string>): string[] {
   }
 }
 
-function saveHiddenLoanIds(ids: readonly string[]) {
-  try {
-    if (!ids.length) window.localStorage.removeItem(HIDDEN_LOANS_STORAGE_KEY)
-    else window.localStorage.setItem(HIDDEN_LOANS_STORAGE_KEY, JSON.stringify(ids))
-  } catch {
-    /* Ignore inaccessible storage for UI preference state. */
-  }
-}
-
 const editingId = ref<string | null>(null)
 const hiddenLoanIds = ref<string[]>(loadHiddenLoanIds(new Set(savedLoans.value.map(loan => loan.id))))
 const allocations = ref<CanonicalLoanAllocation[]>([])
@@ -84,7 +75,12 @@ watch(() => savedLoans.value.map(loan => loan.id), (ids) => {
   const pruned = hiddenLoanIds.value.filter(id => valid.has(id))
   if (pruned.length !== hiddenLoanIds.value.length) hiddenLoanIds.value = pruned
 })
-watch(hiddenLoanIds, (ids) => { saveHiddenLoanIds(ids) })
+watch(hiddenLoanIds, (ids) => {
+  try {
+    if (!ids.length) window.localStorage.removeItem(HIDDEN_LOANS_STORAGE_KEY)
+    else window.localStorage.setItem(HIDDEN_LOANS_STORAGE_KEY, JSON.stringify(ids))
+  } catch { /* Ignore inaccessible storage for UI preference state. */ }
+})
 
 const editorOpen = ref(false)
 const addButton = ref<HTMLButtonElement | null>(null)
@@ -152,14 +148,18 @@ async function closeEditor() {
   else addButton.value?.focus()
 }
 
+function recordPortfolioChange(message: string) {
+  portfolioViewRevision.value++
+  preferActionAnnouncement.value = false
+  if (message) lastAction.value = message
+}
+
 async function saveLoan(loan: Loan, fromExample: boolean, addAnother = false) {
   const wasEmpty = savedLoans.value.length === 0
   const isNew = !editingLoan.value
   const record: LoanRecord = { ...loan, id: editingId.value ?? crypto.randomUUID(), fromExample }
   setLoans(isNew ? [...savedLoans.value, record] : savedLoans.value.map((item) => item.id === record.id ? record : item))
-  portfolioViewRevision.value++
-  preferActionAnnouncement.value = false
-  lastAction.value = `${isNew ? 'Added' : 'Updated'} ${record.name}.`
+  recordPortfolioChange(`${isNew ? 'Added' : 'Updated'} ${record.name}.`)
   if (wasEmpty) activeTab.value = 'plan'
 
   if (!addAnother) await closeEditor()
@@ -181,17 +181,13 @@ function loadExample() {
   const wasEmpty = savedLoans.value.length === 0
   const record: LoanRecord = { ...createExampleLoan(currentDate.value), id: crypto.randomUUID(), fromExample: true }
   setLoans([...savedLoans.value, record])
-  portfolioViewRevision.value++
-  preferActionAnnouncement.value = false
-  lastAction.value = `Added example loan ${record.name}.`
+  recordPortfolioChange(`Added example loan ${record.name}.`)
   if (wasEmpty) activeTab.value = 'plan'
 }
 
 function showAllLoans() {
   hiddenLoanIds.value = []
-  portfolioViewRevision.value++
-  preferActionAnnouncement.value = false
-  lastAction.value = 'Included all loans.'
+  recordPortfolioChange('Included all loans.')
 }
 
 function toggleLoan(id: string) {
@@ -202,9 +198,7 @@ function toggleLoan(id: string) {
   hiddenLoanIds.value = hiding
     ? [...hiddenLoanIds.value, id]
     : hiddenLoanIds.value.filter(item => item !== id)
-  portfolioViewRevision.value++
-  preferActionAnnouncement.value = false
-  if (loan) lastAction.value = `${hiding ? 'Hid' : 'Included'} ${loan.name}.`
+  recordPortfolioChange(loan ? `${hiding ? 'Hid' : 'Included'} ${loan.name}.` : '')
 }
 
 function updateMinimum(id: string, cents: number) {
@@ -212,9 +206,7 @@ function updateMinimum(id: string, cents: number) {
   const loan = savedLoans.value.find((loan) => loan.id === id)
   if (!loan || loan.monthlyPaymentCents === cents) return
   setLoans(savedLoans.value.map((item) => item.id === id ? { ...item, monthlyPaymentCents: cents, fromExample: false } : item))
-  portfolioViewRevision.value++
-  preferActionAnnouncement.value = false
-  lastAction.value = `Updated the monthly minimum for ${loan.name}.`
+  recordPortfolioChange(`Updated the monthly minimum for ${loan.name}.`)
 }
 
 function updatePreview(portfolio: PortfolioProjection | null, label: string) {
@@ -237,9 +229,7 @@ function removeLoan(id: string) {
   setLoans(savedLoans.value.filter((loan) => loan.id !== id))
   if (editingId.value === id) editingId.value = null
   hiddenLoanIds.value = hiddenLoanIds.value.filter(item => item !== id)
-  portfolioViewRevision.value++
-  preferActionAnnouncement.value = false
-  lastAction.value = `Removed ${removed?.name ?? 'loan'} from the plan.`
+  recordPortfolioChange(`Removed ${removed?.name ?? 'loan'} from the plan.`)
   if (savedLoans.value.length === 0) activeTab.value = 'plan'
   void nextTick(() => addButton.value?.focus())
 }

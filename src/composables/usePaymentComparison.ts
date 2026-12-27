@@ -64,11 +64,9 @@ export function usePaymentComparison(options: UsePaymentComparisonOptions = {}) 
     if (requestGeneration !== generation) return
     try {
       const recommendations = recommendPayments(job.loans, job.request)
-      if (requestGeneration !== generation) return
       isUpdating.value = false
       job.onSuccess(recommendations)
     } catch (error) {
-      if (requestGeneration !== generation) return
       isUpdating.value = false
       job.onError?.(error instanceof Error ? error.message : 'Could not calculate this recommendation.')
     }
@@ -111,8 +109,8 @@ export function usePaymentComparison(options: UsePaymentComparisonOptions = {}) 
       else job.onError?.(data.error ?? 'Could not calculate this recommendation.')
     }
 
-    instance.onerror = (event: Event) => {
-      if (typeof event.preventDefault === 'function') event.preventDefault()
+    instance.onerror = (event: ErrorEvent) => {
+      event.preventDefault()
       if (worker === instance) terminateWorker()
       if (requestGeneration !== generation) return
       runFallback(job, requestGeneration)

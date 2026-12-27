@@ -38,6 +38,7 @@ const initialCards = (): SavingCard[] => [
   { id: 2, kind: 'monthly', amount: '0', enabled: true },
 ]
 const cards = ref<SavingCard[]>(initialCards())
+const cardFor = (kind: SavingCard['kind']) => cards.value.find(card => card.kind === kind)!
 const controlsRef = ref<InstanceType<typeof PaymentControls> | null>(null)
 const isDragging = ref(false)
 let nextChangeMode: ComparisonScheduleMode = 'immediate'
@@ -104,21 +105,11 @@ const previewData = computed(() => {
   return portfolio ? { portfolio, label } : null
 })
 
-function sameLoanTerms(left: readonly LoanRecord[], right: readonly LoanRecord[]) {
-  if (left.length !== right.length) return false
-  const byId = new Map(right.map(loan => [loan.id, loan]))
-  return left.every((loan) => {
-    const other = byId.get(loan.id)
-    return !!other
-      && loan.type === other.type
-      && loan.principalCents === other.principalCents
-      && loan.accruedInterestCents === other.accruedInterestCents
-      && loan.annualRatePercent === other.annualRatePercent
-      && loan.monthlyPaymentCents === other.monthlyPaymentCents
-      && loan.balanceDate === other.balanceDate
-      && loan.nextPaymentDate === other.nextPaymentDate
-  })
-}
+const loanTermsKey = (list: readonly LoanRecord[]) => list
+  .map(({ id, type, principalCents, accruedInterestCents, annualRatePercent, monthlyPaymentCents, balanceDate, nextPaymentDate }) =>
+    `${id}:${type}:${principalCents}:${accruedInterestCents}:${annualRatePercent}:${monthlyPaymentCents}:${balanceDate}:${nextPaymentDate}`)
+  .sort()
+  .join('|')
 
 const goalMonth = ref('')
 const goalBusy = ref(false)
@@ -263,10 +254,6 @@ function handleDragging(active: boolean) {
   }
 }
 
-function handleCommit() {
-  comparison.flush()
-}
-
 function toggleAmount(id: number) {
   const card = cards.value.find(card => card.id === id)
   if (!card) return
@@ -356,16 +343,12 @@ function focusRecommendation() {
 function setGoal(month: string) {
   const wasGoalBusy = goalBusy.value
   cancelGoal()
-  const restoreComparisonIfCanceled = () => {
-    if (wasGoalBusy) restoreComparisonAfterGoalAbort()
-  }
-  if (!month || !props.loans.length) { restoreComparisonIfCanceled(); return }
-  try { goalMonthEnd(month) } catch { goalStatus.value = 'Choose a valid payoff month.'; restoreComparisonIfCanceled(); return }
-  if (month < goalAnchor.value.slice(0, 7)) { goalStatus.value = 'Choose this month or later.'; restoreComparisonIfCanceled(); return }
+  if (!month || !props.loans.length) { if (wasGoalBusy) restoreComparisonAfterGoalAbort(); return }
+  try { goalMonthEnd(month) } catch { goalStatus.value = 'Choose a valid payoff month.'; if (wasGoalBusy) restoreComparisonAfterGoalAbort(); return }
+  if (month < goalAnchor.value.slice(0, 7)) { goalStatus.value = 'Choose this month or later.'; if (wasGoalBusy) restoreComparisonAfterGoalAbort(); return }
   const date = today()
   const isCurrentMonth = month === date.slice(0, 7)
-  const lumpCard = cards.value.find(card => card.kind === 'one-time')!
-  const exitingFullPayoff = fullPayoffSource.value === 'goal' && lumpCard.enabled && preFullPayoff !== null && !isCurrentMonth
+  const exitingFullPayoff = fullPayoffSource.value === 'goal' && cardFor('one-time').enabled && preFullPayoff !== null && !isCurrentMonth
   const snapshot = exitingFullPayoff ? preFullPayoff : null
   const oneTimeCents = isCurrentMonth
     ? 0
@@ -398,8 +381,8 @@ function setGoal(month: string) {
     if (request.date !== today()) { setGoal(month); return }
     applyingGoal = true
     nextChangeMode = 'immediate'
-    const lump = cards.value.find(card => card.kind === 'one-time')!
-    const monthly = cards.value.find(card => card.kind === 'monthly')!
+    const lump = cardFor('one-time')
+    const monthly = cardFor('monthly')
     const wasFullPayoff = fullPayoffMode.value
     const enteringFullPayoff = message.result.oneTimeCents !== undefined
     if (enteringFullPayoff && isCurrentMonth && (!wasFullPayoff || preFullPayoff === null)) {
@@ -417,12 +400,10 @@ function setGoal(month: string) {
       lump.enabled = true
       lump.amount = (message.result.oneTimeCents! / 100).toFixed(2)
       if (!isCurrentMonth) preFullPayoff = null
-    } else if (snapshot) {
-      lump.enabled = snapshot.oneTimeEnabled
-      lump.amount = snapshot.oneTimeAmount
-      preFullPayoff = null
-    } else if (wasFullPayoff && preFullPayoff) {
-      lump.amount = preFullPayoff.oneTimeAmount
+    } else if (snapshot || (wasFullPayoff && preFullPayoff)) {
+      const restored = (snapshot ?? preFullPayoff)!
+      if (snapshot) lump.enabled = restored.oneTimeEnabled
+      lump.amount = restored.oneTimeAmount
       preFullPayoff = null
     }
     const nextEffectiveLump = lump.enabled ? parseExtraAmount(lump.amount) : 0
@@ -474,17 +455,18 @@ function setGoal(month: string) {
 function applyComparison(
   oneTimeCents: number,
   extraMonthlyCents: number,
-  preserveSelection: boolean,
-  allowExitFullPayoff: boolean,
-  allowedFullPayoffSource: 'goal' | 'budget' | null = fullPayoffSource.value,
-  payoffBy?: string,
-  scheduleMode: ComparisonScheduleMode = 'immediate',
-  onSettled?: (usedFullPayoffSource: 'goal' | 'budget' | null) => void,
+  options: {
+    preserveSelection: boolean
+    fallback?: boolean
+    allowedFullPayoffSource?: 'goal' | 'budget' | null
+    payoffBy?: string
+    scheduleMode?: ComparisonScheduleMode
+    onSettled?: (usedFullPayoffSource: 'goal' | 'budget' | null) => void
+  },
 ) {
-  const lumpEnabled = cards.value.find(card => card.kind === 'one-time')!.enabled
-  const effectiveSource = allowExitFullPayoff
-    ? (lumpEnabled ? fullPayoffSource.value : null)
-    : (allowedFullPayoffSource && fullPayoffSource.value === allowedFullPayoffSource ? allowedFullPayoffSource : null)
+  const effectiveSource = options.fallback
+    ? (options.allowedFullPayoffSource && fullPayoffSource.value === options.allowedFullPayoffSource ? options.allowedFullPayoffSource : null)
+    : (cardFor('one-time').enabled ? fullPayoffSource.value : null)
 
   if (effectiveSource) {
     try {
@@ -494,16 +476,11 @@ function applyComparison(
         fullPayoff.value = { ...quote, requestedOneTimeCents: oneTimeCents, requestedMonthlyCents: extraMonthlyCents }
         recommendations.value = null
         selected.value = 'one-time'
-        onSettled?.(effectiveSource)
+        options.onSettled?.(effectiveSource)
         return
       }
-    } catch {
-      if (allowExitFullPayoff) {
-        fullPayoffSource.value = null
-        preFullPayoff = null
-      }
-    }
-    if (allowExitFullPayoff) {
+    } catch { /* Fall through to regular recommendations. */ }
+    if (!options.fallback) {
       fullPayoffSource.value = null
       preFullPayoff = null
     }
@@ -513,31 +490,30 @@ function applyComparison(
   if (oneTimeCents === 0 && extraMonthlyCents === 0) {
     comparison.cancel()
     recommendations.value = null
-    onSettled?.(null)
+    options.onSettled?.(null)
     return
   }
 
-  const loansSnapshot = props.loans.map(loan => ({ ...loan }))
   comparison.schedule({
-    loans: loansSnapshot,
+    loans: props.loans.map(loan => ({ ...loan })),
     request: {
       oneTimeCents,
       extraMonthlyCents,
       date: paymentDate.value,
-      payoffBy,
+      payoffBy: options.payoffBy,
       rollFreedMinimums: false,
     },
     onSuccess: (nextRecommendations) => {
       recommendations.value = nextRecommendations
-      if (!preserveSelection || !nextRecommendations.plans[selected.value]) {
+      if (!options.preserveSelection || !nextRecommendations.plans[selected.value]) {
         selected.value = extraMonthlyCents > 0 ? (oneTimeCents > 0 ? 'combined' : 'monthly') : 'one-time'
       }
-      onSettled?.(null)
+      options.onSettled?.(null)
     },
     onError: (message) => {
       errors.value = { ...errors.value, general: message }
     },
-  }, scheduleMode)
+  }, options.scheduleMode ?? 'immediate')
 }
 
 async function compare(
@@ -564,24 +540,18 @@ async function compare(
   if (Object.keys(errors.value).length || oneTimeCents === null || extraMonthlyCents === null) {
     comparison.cancel()
     if (loansChanged && !unavailable.value && lastValidRequest.value) {
-      const lumpEnabled = cards.value.find(card => card.kind === 'one-time')!.enabled
       const refreshedAutoQuote = lastValidRequest.value.usedFullPayoffSource === 'goal'
-        && lumpEnabled
+        && cardFor('one-time').enabled
         && oneTimeCents !== null
         && fullPayoffSource.value === 'goal'
         && preFullPayoff !== null
-      const effectiveOneTime = refreshedAutoQuote
-        ? oneTimeCents
-        : lastValidRequest.value.oneTimeCents
-      applyComparison(
-        effectiveOneTime,
-        lastValidRequest.value.extraMonthlyCents,
+      const effectiveOneTime = refreshedAutoQuote ? oneTimeCents : lastValidRequest.value.oneTimeCents
+      applyComparison(effectiveOneTime, lastValidRequest.value.extraMonthlyCents, {
         preserveSelection,
-        false,
-        lastValidRequest.value.usedFullPayoffSource,
-        lastValidRequest.value.payoffBy,
-        'immediate',
-      )
+        fallback: true,
+        allowedFullPayoffSource: lastValidRequest.value.usedFullPayoffSource,
+        payoffBy: lastValidRequest.value.payoffBy,
+      })
       if (refreshedAutoQuote && fullPayoff.value) {
         lastValidRequest.value = { ...lastValidRequest.value, oneTimeCents: effectiveOneTime }
       }
@@ -603,23 +573,19 @@ async function compare(
   }
 
   const payoffBy = goalMonth.value ? goalMonthEnd(goalMonth.value) : undefined
-  applyComparison(
-    oneTimeCents,
-    extraMonthlyCents,
+  applyComparison(oneTimeCents, extraMonthlyCents, {
     preserveSelection,
-    true,
-    fullPayoffSource.value,
     payoffBy,
-    mode,
-    (usedSource) => {
+    scheduleMode: mode,
+    onSettled: (usedSource) => {
       lastValidRequest.value = { oneTimeCents, extraMonthlyCents, usedFullPayoffSource: usedSource, payoffBy }
     },
-  )
+  })
 }
 
 watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonthly], [previousLoans, previousAmount, previousMonthly]) => {
   const loansChanged = loans !== previousLoans
-  const termsChanged = loansChanged && !sameLoanTerms(loans, previousLoans)
+  const termsChanged = loansChanged && loanTermsKey(loans) !== loanTermsKey(previousLoans)
   const loansOnlyChanged = loansChanged && nextAmount === previousAmount && nextMonthly === previousMonthly
   const mode: ComparisonScheduleMode = loansChanged ? 'immediate' : nextChangeMode
   nextChangeMode = 'immediate'
@@ -639,7 +605,7 @@ watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonth
         const date = today()
         if (!oneTimePaymentAvailability(loans, date)) {
           const quote = payoffToday(loans, date)
-          const lump = cards.value.find(card => card.kind === 'one-time')!
+          const lump = cardFor('one-time')
           const nextAmountValue = (quote.totalCents / 100).toFixed(2)
           if (lump.amount !== nextAmountValue) lump.amount = nextAmountValue
         }
@@ -650,8 +616,8 @@ watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonth
         preFullPayoff = null
         if (snapshot) {
           applyingGoal = true
-          const lump = cards.value.find(card => card.kind === 'one-time')!
-          const monthly = cards.value.find(card => card.kind === 'monthly')!
+          const lump = cardFor('one-time')
+          const monthly = cardFor('monthly')
           const activeLump = lump.enabled
           lump.amount = snapshot.oneTimeAmount
           if (activeLump) {
@@ -720,7 +686,7 @@ defineExpose({ stopMotion })
       :can-reset="canReset"
       @amount="updateAmount"
       @dragging="handleDragging"
-      @commit="handleCommit"
+      @commit="comparison.flush"
       @toggle="toggleAmount"
       @goal="setGoal"
       @goal-error="setGoalError"
