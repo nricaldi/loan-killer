@@ -558,6 +558,21 @@ describe('guided payment exploration', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,575.00 across all included loans today')
     expect(wrapper.get('#extra-payment-amount').attributes('aria-invalid')).toBe('true')
+    // S3 continued: Balance increase beyond previous payoff quote falls back to regular comparison with previous valid amount.
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 200000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.payment-summary').exists()).toBe(true)
+    expect(wrapper.get('.payment-summary h3').text()).toContain('$1,600.00')
+    // S9: With full payoff switched off, a regular monthly comparison survives an invalid monthly draft + loan rename.
+    await oneTime('100')
+    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await vi.runAllTimersAsync()
+    await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
+    await monthly('50')
+    await monthly('bad')
+    await wrapper.setProps({ loans: [{ ...loan, name: 'Loan Renamed', principalCents: 200000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.payment-summary h3').text()).toBe('With $50.00 extra each month')
   })
 
   it('does not cancel an active goal when focusing and blurring a zero MoneyRuler', async () => {

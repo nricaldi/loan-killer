@@ -178,6 +178,13 @@ describe('payment number ruler', () => {
     const count = wrapper.emitted('change')?.length
     await vi.advanceTimersByTimeAsync(600)
     expect(wrapper.emitted('change')?.length).toBe(count)
+    // Pointer cancellation before horizontal movement preserves exact un-snapped idle value.
+    await wrapper.setProps({ value: '103.54' })
+    await fire('pointerdown', 150, 20)
+    await fire('pointercancel', 150, 20)
+    expect(wrapper.get('[role="slider"]').attributes('aria-valuenow')).toBe('103.54')
+    await wrapper.get('[role="slider"]').trigger('keydown', { key: 'ArrowRight' })
+    expect(wrapper.emitted('change')?.at(-1)).toEqual(['105'])
   })
 
   it('respects reduced motion and cancels scheduled animation on unmount', async () => {

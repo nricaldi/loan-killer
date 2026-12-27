@@ -182,8 +182,11 @@ function cancelGesture() {
   if (!drag) return
   releaseCapture()
   cancelMotion()
-  if (moving.value) { position.value = snapped(position.value); publish(true) }
-  idleValue.value = snapped(position.value)
+  if (moving.value) {
+    position.value = snapped(position.value)
+    publish(true)
+    idleValue.value = position.value
+  }
   moving.value = false
   emit('interaction', false)
 }
