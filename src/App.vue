@@ -51,7 +51,7 @@ const sortedLoans = computed(() => [...loans.value].sort((left, right) => left.n
 const selectedLoans = computed(() => sortedLoans.value.filter(loan => !hiddenLoanIds.value.includes(loan.id)))
 const portfolio = computed(() => projectPortfolio(sortedLoans.value))
 const preview = shallowRef<{ portfolio: PortfolioProjection; label: string } | null>(null)
-const editingLoan = computed(() => loans.value.find((loan) => loan.id === editingId.value) ?? null)
+const editingLoan = computed(() => savedLoans.value.find((loan) => loan.id === editingId.value) ?? null)
 const visiblePortfolio = computed(() => projectPortfolio(selectedLoans.value))
 const announcement = computed(() => {
   if (!portfolio.value) return `${lastAction.value} Enter a loan to see your estimate.`.trim()
@@ -78,15 +78,15 @@ async function closeEditor() {
   else addButton.value?.focus()
 }
 
-async function saveLoan(loan: Loan, fromExample: boolean) {
+async function saveLoan(loan: Loan, fromExample: boolean, addAnother = false) {
   const isNew = !editingLoan.value
   const record: LoanRecord = { ...loan, id: editingId.value ?? crypto.randomUUID(), fromExample }
-  setLoans(isNew ? [...loans.value, record] : loans.value.map((item) => item.id === record.id ? record : item))
+  setLoans(isNew ? [...savedLoans.value, record] : savedLoans.value.map((item) => item.id === record.id ? record : item))
   portfolioRevision.value++
   preview.value = null
   lastAction.value = `${isNew ? 'Added' : 'Updated'} ${record.name}.`
 
-  await closeEditor()
+  if (!addAnother) await closeEditor()
 }
 
 function addLoan(event: MouseEvent) {
@@ -110,9 +110,9 @@ function toggleLoan(id: string) {
 
 function updateMinimum(id: string, cents: number) {
   if (!Number.isSafeInteger(cents) || cents < 0 || cents > 1_000_000_000) return
-  const loan = loans.value.find((loan) => loan.id === id)
+  const loan = savedLoans.value.find((loan) => loan.id === id)
   if (!loan || loan.monthlyPaymentCents === cents) return
-  setLoans(loans.value.map((loan) => loan.id === id ? { ...loan, monthlyPaymentCents: cents } : loan))
+  setLoans(savedLoans.value.map((item) => item.id === id ? { ...item, monthlyPaymentCents: cents } : item))
   portfolioRevision.value++
   preview.value = null
   lastAction.value = `Updated the monthly minimum for ${loan.name}.`
@@ -133,8 +133,8 @@ async function recoverStorage(replace: boolean) {
 }
 
 function removeLoan(id: string) {
-  const removed = loans.value.find((loan) => loan.id === id)
-  setLoans(loans.value.filter((loan) => loan.id !== id))
+  const removed = savedLoans.value.find((loan) => loan.id === id)
+  setLoans(savedLoans.value.filter((loan) => loan.id !== id))
   portfolioRevision.value++
   preview.value = null
   if (editingId.value === id) editingId.value = null

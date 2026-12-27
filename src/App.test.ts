@@ -38,7 +38,6 @@ async function enterLoan(overrides: Record<string, string> = {}) {
     '#accrued-interest': '25',
     '#annual-rate': '0',
     '#monthly-payment': '300',
-    '#balance-date': '2025-01-01',
     '#next-payment-date': '2025-02-01',
     ...overrides,
   }
@@ -70,8 +69,9 @@ describe('loan modal', () => {
     expect(wrapper.get<HTMLInputElement>('#annual-rate').element.value).toBe('')
     expect(wrapper.get<HTMLInputElement>('#monthly-payment').element.value).toBe('')
     expect(wrapper.get<HTMLInputElement>('#accrued-interest').element.value).toBe('0')
-    expect(wrapper.get<HTMLInputElement>('#balance-date').element.readOnly).toBe(true)
-    expect(wrapper.find('.example-notice').exists()).toBe(false)
+    expect(wrapper.find('#balance-date').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Forecasts start today automatically.')
+    expect(wrapper.find('#loan-details-heading small').exists()).toBe(false)
     expect(wrapper.find('[aria-invalid="true"]').exists()).toBe(false)
   })
 
@@ -144,13 +144,52 @@ async function addSecondLoan(overrides: Record<string, string> = {}) {
 }
 
 describe('loan management', () => {
-  it('validates required fields and focuses the first invalid input', async () => {
+  it('validates required fields, focuses the first invalid input, and clears errors live as fields are fixed', async () => {
     await wrapper.get('.add-button').trigger('click')
     await wrapper.get('form').trigger('submit')
     expect(wrapper.get('[role="alert"]').text()).toContain('Check the highlighted fields')
     expect(wrapper.get('#loan-name').attributes('aria-invalid')).toBe('true')
     expect(document.activeElement).toBe(wrapper.get('#loan-name').element)
     expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(false)
+    await wrapper.get('#loan-name').setValue('Direct Loan 01')
+    expect(wrapper.get('#loan-name').attributes('aria-invalid')).toBe('false')
+    expect(wrapper.find('#name-error').exists()).toBe(false)
+    expect(wrapper.get('#principal').attributes('aria-invalid')).toBe('true')
+    await wrapper.get('#principal').setValue('$1,000')
+    await wrapper.get('#annual-rate').setValue('5.5%')
+    await wrapper.get('#monthly-payment').setValue('$200')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-invalid="true"]').exists()).toBe(false)
+  })
+
+  it('rejects past and out-of-range next payment dates instead of silently rebasing them', async () => {
+    await enterLoan({ '#next-payment-date': '2024-02-05' })
+    expect(wrapper.find('dialog').exists()).toBe(true)
+    expect(wrapper.get('#next-date-error').text()).toContain('on or after')
+    await wrapper.get('#next-payment-date').setValue('0001-01-01')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.get('#next-date-error').text()).toContain('1900 and 2100')
+    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(false)
+  })
+
+  it('supports Save & add another for rapid multi-loan entry', async () => {
+    await wrapper.get('.add-button').trigger('click')
+    await wrapper.get('#loan-name').setValue('Loan A')
+    await wrapper.get('#principal').setValue('1000')
+    await wrapper.get('#annual-rate').setValue('5')
+    await wrapper.get('#monthly-payment').setValue('200')
+    await wrapper.get('.secondary-button').trigger('click')
+    expect(wrapper.find('dialog').exists()).toBe(true)
+    expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
+    expect(wrapper.get<HTMLInputElement>('#loan-name').element.value).toBe('')
+    expect(document.activeElement).toBe(wrapper.get('#loan-name').element)
+    await wrapper.get('#loan-name').setValue('Loan B')
+    await wrapper.get('#principal').setValue('500')
+    await wrapper.get('#annual-rate').setValue('4')
+    await wrapper.get('#monthly-payment').setValue('100')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.find('dialog').exists()).toBe(false)
+    expect(wrapper.findAll('[data-loan-id]')).toHaveLength(2)
   })
 
   it('keeps the previous estimate until edits are explicitly applied', async () => {
@@ -208,11 +247,12 @@ describe('loan management', () => {
     expect(minimum.classes()).toContain('payment-warning')
     expect(minimum.attributes('aria-describedby')).toContain('-warning')
     expect(wrapper.get('.minimum-warning > span').text()).toBe('Too low to pay off')
+    expect(wrapper.get('.minimum-warning').text()).toContain('does not cover ongoing interest')
     expect(wrapper.find('.balance-chart.unpaid').exists()).toBe(true)
-    expect(wrapper.find('.placeholder-metrics').exists()).toBe(false)
     expect(wrapper.findAll('button').filter((button) => button.text() === '+ Add loan')).toHaveLength(1)
     await editLoan()
     expect(wrapper.get('#monthly-payment').classes()).toContain('payment-warning')
+    expect(wrapper.get('#payment-warning').text()).toContain('does not cover ongoing interest')
     expect(wrapper.get('#payment-warning .suggest-payment').text()).toContain('10-year plan:')
     await wrapper.get('#monthly-payment').setValue('200')
     expect(wrapper.find('#payment-warning').exists()).toBe(false)
@@ -243,29 +283,43 @@ describe('loan management', () => {
   })
 
   it('defaults a new loan to today independently of existing snapshots', async () => {
-    await enterLoan({ '#balance-date': '2024-12-15' })
+    localStorage.setItem(LOAN_STORAGE_KEY, encodeLoans([{
+      id: 'older-loan', name: 'Older loan', type: 'unsubsidized', fromExample: false,
+      principalCents: 100000, accruedInterestCents: 2500, annualRatePercent: 0,
+      monthlyPaymentCents: 30000, balanceDate: '2024-12-15', nextPaymentDate: '2025-01-15',
+    }]))
+    remountApp()
     await wrapper.get('.add-button').trigger('click')
-    expect(wrapper.get<HTMLInputElement>('#balance-date').element.value).toBe('2025-01-01')
-    expect(wrapper.get<HTMLInputElement>('#balance-date').element.readOnly).toBe(true)
+    expect(wrapper.find('#balance-date').exists()).toBe(false)
+    expect(wrapper.get<HTMLInputElement>('#next-payment-date').element.value).toBe('2025-02-01')
     expect(wrapper.get<HTMLInputElement>('#principal').element.value).toBe('')
     expect(wrapper.text()).toContain('Forecasts start today automatically.')
     expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,025.00')
   })
 
-  it('lets a returning user update loans independently and persists their dates', async () => {
-    await enterLoan()
+  it('preserves month-end due-day anchors and saved dates on untouched or edited loans', async () => {
+    await enterLoan({ '#next-payment-date': '2025-01-31' })
     await addSecondLoan()
-    vi.setSystemTime(new Date(2025, 2, 15, 12))
-    await editLoan()
-    await wrapper.get('#balance-date').setValue('2025-03-15')
-    await wrapper.get('#next-payment-date').setValue('2025-04-01')
+    vi.setSystemTime(new Date(2025, 1, 15, 12))
+    remountApp()
+    // Editing Loan 2 must not clamp Loan 1's Jan 31 due-day anchor to Feb 28.
+    await editLoan('Direct Loan 02')
+    await wrapper.get('#principal').setValue('600')
     await wrapper.get('form').trigger('submit')
-    expect(wrapper.find('dialog').exists()).toBe(false)
-    expect(wrapper.findAll('.loan-list li')).toHaveLength(2)
-    wrapper.unmount()
-    wrapper = mount(App, { attachTo: document.body })
-    await editLoan()
-    expect(wrapper.get<HTMLInputElement>('#balance-date').element.value).toBe('2025-03-15')
+    const afterSecondEdit = JSON.parse(localStorage.getItem(LOAN_STORAGE_KEY) ?? '{}').loans as { name: string; balanceDate: string; nextPaymentDate: string }[]
+    expect(afterSecondEdit.find(item => item.name === 'Direct Loan 01')).toMatchObject({ balanceDate: '2025-01-01', nextPaymentDate: '2025-01-31' })
+    // Updating Loan 1's minimum inline or editing its name without touching next payment preserves the 31st anchor too.
+    await editLoan('Direct Loan 01')
+    expect(wrapper.get<HTMLInputElement>('#next-payment-date').element.value).toBe('2025-02-28')
+    await wrapper.get('#principal').setValue('900')
+    await wrapper.get('form').trigger('submit')
+    const afterFirstEdit = JSON.parse(localStorage.getItem(LOAN_STORAGE_KEY) ?? '{}').loans as { name: string; balanceDate: string; nextPaymentDate: string }[]
+    expect(afterFirstEdit.find(item => item.name === 'Direct Loan 01')).toMatchObject({ balanceDate: '2025-01-01', nextPaymentDate: '2025-01-31' })
+    // In March, Loan 1 snaps back to the 31st.
+    vi.setSystemTime(new Date(2025, 2, 15, 12))
+    remountApp()
+    await editLoan('Direct Loan 01')
+    expect(wrapper.get<HTMLInputElement>('#next-payment-date').element.value).toBe('2025-03-31')
   })
 
   it('keeps the portfolio unchanged when an invalid new loan is submitted', async () => {
@@ -289,7 +343,6 @@ describe('loan management', () => {
     expect(wrapper.findAll('[data-loan-id]').map((item) => item.attributes('data-loan-id')).sort()).toEqual([...ids].sort())
     expect(wrapper.find('[aria-label="Hide Renamed loan"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$2,525.00')
-    expect(wrapper.find('.all-loans').exists()).toBe(false)
     expect(wrapper.get('[aria-label="Hide Direct Loan 02"]').element.closest('li')?.textContent).toContain('$500.00')
   })
 
@@ -405,7 +458,6 @@ describe('local loan persistence', () => {
     vi.setSystemTime(new Date(2025, 2, 15, 12))
     remountApp()
     await editLoan()
-    expect(wrapper.get<HTMLInputElement>('#balance-date').element.value).toBe('2025-03-15')
     expect(wrapper.get<HTMLInputElement>('#next-payment-date').element.value).toBe('2025-04-01')
     expect(wrapper.get<HTMLInputElement>('#principal').element.value).toBe('1000.00')
     await wrapper.get('#principal').setValue('900')
@@ -421,7 +473,6 @@ describe('local loan persistence', () => {
     vi.setSystemTime(new Date(2025, 2, 15, 12))
     window.dispatchEvent(new Event('focus'))
     await editLoan()
-    expect(wrapper.get<HTMLInputElement>('#balance-date').element.value).toBe('2025-03-15')
     expect(wrapper.get<HTMLInputElement>('#next-payment-date').element.value).toBe('2025-04-01')
   })
 

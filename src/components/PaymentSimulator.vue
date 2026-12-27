@@ -219,8 +219,8 @@ async function compare(focusErrors = true) {
   const oneTimeCents = parseMoney(amount.value)
   const extraMonthlyCents = enteredMonthlyCents.value
   errors.value = {}
-  if (oneTimeCents === null) errors.value.amount = 'Enter $0–$10,000,000 with up to two decimal places, without commas.'
-  if (extraMonthlyCents === null) errors.value.monthly = 'Enter $0–$10,000,000 with up to two decimal places, without commas.'
+  if (oneTimeCents === null) errors.value.amount = 'Enter $0–$10,000,000 with up to two decimal places.'
+  if (extraMonthlyCents === null) errors.value.monthly = 'Enter $0–$10,000,000 with up to two decimal places.'
   if ((oneTimeCents || extraMonthlyCents) && unavailable.value) errors.value.general = unavailable.value
   if (Object.keys(errors.value).length || oneTimeCents === null || extraMonthlyCents === null) {
     if (!focusErrors) return

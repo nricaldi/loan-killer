@@ -129,7 +129,7 @@ describe('guided payment exploration', () => {
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
   })
 
-  it.each(['-1', '1.234', '1e3', '1,000', '10000000.01'])('rejects invalid monthly amounts without replacing the last valid result: %s', async (value) => {
+  it.each(['-1', '1.234', '1e3', '1,00', '10000000.01'])('rejects invalid monthly amounts without replacing the last valid result: %s', async (value) => {
     render()
     await monthly()
     const result = wrapper.get('.payment-summary').text()

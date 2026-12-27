@@ -15,11 +15,12 @@ const values: LoanFormValues = {
 describe('money parsing', () => {
   it.each([
     ['0', 0], ['0.01', 1], ['1.1', 110], ['18000.01', 1_800_001], [' 12.34 ', 1_234], ['10000000', 1_000_000_000],
+    ['$100', 10_000], ['$ 1,234.56', 123_456], ['1,000', 100_000], ['10,000,000', 1_000_000_000],
   ])('converts %s to whole cents', (value, cents) => {
     expect(parseMoney(value)).toBe(cents)
   })
 
-  it.each(['', '-1', '1.234', 'Infinity', 'NaN', '1e3', '$100', '1,000', '1.', '.5', '10000000.01'])('rejects ambiguous or invalid money: %s', (value) => {
+  it.each(['', '-1', '1.234', 'Infinity', 'NaN', '1e3', '$$100', '$', '1,00', '1,,000', ',100', '100,', '1.', '.5', '10000000.01'])('rejects ambiguous or invalid money: %s', (value) => {
     expect(parseMoney(value)).toBeNull()
   })
 })
@@ -55,7 +56,22 @@ describe('loan form validation', () => {
     expect(result.loan?.monthlyPaymentCents).toBe(0)
   })
 
-  it('accepts an independently updated balance date', () => {
-    expect(validateLoanForm({ ...values, balanceDate: '2025-01-20' }).loan).not.toBeNull()
+  it('accepts formatted currency values and trailing percent signs', () => {
+    const result = validateLoanForm({
+      ...values,
+      principal: '$18,000.01',
+      accruedInterest: '$75.00',
+      monthlyPayment: '1,200.50',
+      annualRate: '5.5%',
+    })
+    expect(result.errors).toEqual({})
+    expect(result.loan).toMatchObject({
+      principalCents: 1_800_001,
+      accruedInterestCents: 7_500,
+      monthlyPaymentCents: 120_050,
+      annualRatePercent: 5.5,
+    })
+    expect(validateLoanForm({ ...values, annualRate: '5.5%%' }).errors.annualRate).toBeTruthy()
+    expect(validateLoanForm({ ...values, annualRate: '%' }).errors.annualRate).toBeTruthy()
   })
 })

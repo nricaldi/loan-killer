@@ -57,6 +57,7 @@ function updatePayment(event: Event) {
       <span>{{ minimumWarning.title }}</span>
       <button v-if="suggestion" class="suggest-payment" type="button" :aria-label="`Use ${money(suggestion.amountCents)} per month for ${loan.name}${suggestion.tenYear ? ', a 10-year payoff estimate' : ''}`" @click="useSuggestion">{{ suggestion.tenYear ? '10-year plan:' : 'Try' }} {{ money(suggestion.amountCents) }}/mo</button>
       <span v-else>Check the balance and payment dates.</span>
+      <p class="minimum-warning-detail">{{ minimumWarning.detail }}</p>
     </div>
     <slot />
   </div>
@@ -82,6 +83,7 @@ input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger);
 .loan-chip :slotted(.allocation-tags) { grid-column: 2; grid-row: 2; }
 .loan-chip :slotted(.remove-confirmation), .minimum-warning, .field-error { grid-column: 1 / -1; }
 .minimum-warning { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--space-2); color: var(--danger); font-size: var(--font-xs); }
+.minimum-warning-detail { flex: 1 0 100%; margin: var(--space-1) 0 0; color: var(--text-secondary); line-height: 1.5; }
 .suggest-payment { min-height: 2rem; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); text-decoration: underline; text-underline-offset: 0.2em; }
 .field-error { margin: 0; color: var(--danger); font-size: var(--font-xs); line-height: 1.5; }
 .chip-payment.large-payment { grid-column: 1 / -1; grid-row: 2; width: min(16rem, 100%); }
