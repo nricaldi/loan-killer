@@ -616,14 +616,26 @@ describe('guided payment exploration', () => {
     await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed 3', principalCents: 150000 }, other] })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.payment-summary').text()).toContain('Pay $2,025.00 across all included loans today')
-    // S18: Name-only loan edit preserves active goal deadline.
+    // S18, S21, S22: Goal-compatible allocation runs even when a disabled monthly solves to $0,
+    // and survives a name-only edit (including while monthly draft is invalid).
     await wrapper.get('.reset-extras').trigger('click')
-    await wrapper.setProps({ loans: [{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }] })
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    const tradeoffLoans = [
+      { ...loan, accruedInterestCents: 0, annualRatePercent: 24, monthlyPaymentCents: 20000 },
+      { ...other, principalCents: 100000, annualRatePercent: 1, monthlyPaymentCents: 1000 },
+    ]
+    await wrapper.setProps({ loans: tradeoffLoans })
+    await oneTime('100')
+    await monthly('50')
+    await wrapper.get('[aria-label="Include extra monthly payment"]').trigger('click')
+    await wrapper.get('#payoff-goal-month').setValue('2033-01')
     await vi.runAllTimersAsync()
-    await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed goal loan', principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }] })
+    const goalPreview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { payoffDate: string } }
+    expect(goalPreview.projection.payoffDate <= '2033-01-31').toBe(true)
+    await monthly('bad')
+    await wrapper.setProps({ loans: [{ ...tradeoffLoans[0]!, name: 'Renamed tradeoff loan' }, tradeoffLoans[1]!] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2026-01')
+    const renamedPreview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { payoffDate: string } }
+    expect(renamedPreview.projection.payoffDate <= '2033-01-31').toBe(true)
   })
 
   it('does not cancel an active goal when focusing and blurring a zero MoneyRuler', async () => {

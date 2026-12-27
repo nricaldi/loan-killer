@@ -43,6 +43,12 @@ function commitPayment() {
   }
 }
 
+function commitOnEnter() {
+  if (invalid.value) return
+  if (document.activeElement === input.value) input.value?.blur()
+  else commitPayment()
+}
+
 function cancelDraft() {
   const saved = (props.loan.monthlyPaymentCents / 100).toFixed(2)
   amount.value = saved
@@ -64,7 +70,7 @@ function cancelDraft() {
     <slot name="actions" />
     <div class="chip-payment" :class="{ 'large-payment': amount.length >= 8 }">
       <label class="sr-only" :for="`${id}-payment`">Min. / month</label>
-      <div class="payment-input"><span aria-hidden="true">$</span><input :id="`${id}-payment`" ref="input" v-zero-on-focus :value="amount" type="text" inputmode="decimal" :aria-label="`Monthly minimum for ${loan.name}`" :class="{ 'payment-warning': minimumWarning }" :aria-invalid="invalid" :aria-describedby="invalid ? `${id}-error` : minimumWarning ? `${id}-warning` : 'loan-payment-help'" @input="updateDraft" @blur="commitPayment" @keydown.enter.prevent="commitPayment" @keydown.escape.prevent="cancelDraft" /><span class="per-month" aria-hidden="true">/mo</span></div>
+      <div class="payment-input"><span aria-hidden="true">$</span><input :id="`${id}-payment`" ref="input" v-zero-on-focus :value="amount" type="text" inputmode="decimal" :aria-label="`Monthly minimum for ${loan.name}`" :class="{ 'payment-warning': minimumWarning }" :aria-invalid="invalid" :aria-describedby="invalid ? `${id}-error` : minimumWarning ? `${id}-warning` : 'loan-payment-help'" @input="updateDraft" @blur="commitPayment" @keydown.enter.prevent="commitOnEnter" @keydown.escape.prevent="cancelDraft" /><span class="per-month" aria-hidden="true">/mo</span></div>
     </div>
     <p v-if="invalid" :id="`${id}-error`" class="field-error" role="status">Use $0–$10,000,000, up to 2 decimals. Estimate uses the last valid minimum.</p>
     <div v-if="minimumWarning" :id="`${id}-warning`" class="minimum-warning">

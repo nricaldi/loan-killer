@@ -33,7 +33,7 @@ const selected = ref<ExtraScenarioId>('one-time')
 const recommendations = shallowRef<PaymentRecommendations | null>(null)
 const fullPayoffMode = ref(false)
 const fullPayoff = shallowRef<(ReturnType<typeof payoffToday> & { requestedOneTimeCents: number; requestedMonthlyCents: number }) | null>(null)
-const lastValidRequest = ref<{ oneTimeCents: number; extraMonthlyCents: number; usedFullPayoff: boolean } | null>(null)
+const lastValidRequest = ref<{ oneTimeCents: number; extraMonthlyCents: number; usedFullPayoff: boolean; payoffBy?: string } | null>(null)
 type FullPayoffSnapshot = { oneTimeAmount: string; oneTimeEnabled: boolean; monthlyAmount: string; monthlyEnabled: boolean }
 let preFullPayoff: FullPayoffSnapshot | null = null
 const activeRecommendation = computed(() => recommendations.value?.plans[selected.value])
@@ -80,6 +80,9 @@ watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonth
   const loansChanged = loans !== previousLoans
   const termsChanged = loansChanged && !sameLoanTerms(loans, previousLoans)
   const loansOnlyChanged = loansChanged && nextAmount === previousAmount && nextMonthly === previousMonthly
+  if (termsChanged && lastValidRequest.value?.payoffBy) {
+    lastValidRequest.value = { ...lastValidRequest.value, payoffBy: undefined }
+  }
   if (termsChanged || (!loansChanged && !applyingGoal)) cancelGoal()
   if (loansChanged) {
     recommendations.value = null
@@ -248,8 +251,8 @@ function setGoal(month: string) {
       }
     }
     fullPayoffMode.value = enteringFullPayoff
-    const previousLumpAmount = parseExtraAmount(lump.amount)
-    const previousLumpEnabled = lump.enabled
+    const previousEffectiveLump = lump.enabled ? parseExtraAmount(lump.amount) : 0
+    const previousEffectiveMonthly = monthly.enabled ? parseExtraAmount(monthly.amount) : 0
     if (enteringFullPayoff) {
       lump.enabled = true
       lump.amount = (message.result.oneTimeCents! / 100).toFixed(2)
@@ -262,10 +265,11 @@ function setGoal(month: string) {
       lump.amount = preFullPayoff.oneTimeAmount
       preFullPayoff = null
     }
-    const lumpUnchanged = previousLumpEnabled === lump.enabled && previousLumpAmount === parseExtraAmount(lump.amount)
+    const nextEffectiveLump = lump.enabled ? parseExtraAmount(lump.amount) : 0
+    const lumpUnchanged = previousEffectiveLump === nextEffectiveLump
     monthly.enabled = true
     goalMonth.value = message.result.payoffDate.slice(0, 7)
-    const unchanged = parseExtraAmount(monthly.amount) === message.result.extraMonthlyCents
+    const unchanged = previousEffectiveMonthly === message.result.extraMonthlyCents
     monthly.amount = (message.result.extraMonthlyCents / 100).toFixed(2)
     // Even an unchanged amount can select a different goal-compatible allocation or exit full-payoff mode.
     if ((unchanged && lumpUnchanged) || wasFullPayoff !== fullPayoffMode.value) await compare(false)
@@ -330,6 +334,7 @@ function applyComparison(
   preserveSelection: boolean,
   allowExitFullPayoff: boolean,
   allowFullPayoff = true,
+  payoffBy?: string,
 ) {
   const lumpEnabled = cards.value.find(card => card.kind === 'one-time')!.enabled
   const canUseFullPayoff = allowExitFullPayoff
@@ -364,7 +369,7 @@ function applyComparison(
     oneTimeCents,
     extraMonthlyCents,
     date: paymentDate.value,
-    payoffBy: goalMonth.value ? goalMonthEnd(goalMonth.value) : undefined,
+    payoffBy,
     rollFreedMinimums: false,
   })
   if (!preserveSelection || !recommendations.value.plans[selected.value]) {
@@ -388,7 +393,7 @@ async function compare(focusErrors = true, preserveSelection = false, loansChang
       const effectiveOneTime = refreshedAutoQuote
         ? oneTimeCents
         : lastValidRequest.value.oneTimeCents
-      applyComparison(effectiveOneTime, lastValidRequest.value.extraMonthlyCents, preserveSelection, false, lastValidRequest.value.usedFullPayoff)
+      applyComparison(effectiveOneTime, lastValidRequest.value.extraMonthlyCents, preserveSelection, false, lastValidRequest.value.usedFullPayoff, lastValidRequest.value.payoffBy)
       if (refreshedAutoQuote && fullPayoff.value) {
         lastValidRequest.value = { ...lastValidRequest.value, oneTimeCents: effectiveOneTime }
       }
@@ -408,8 +413,9 @@ async function compare(focusErrors = true, preserveSelection = false, loansChang
     firstError?.focus()
     return
   }
-  applyComparison(oneTimeCents, extraMonthlyCents, preserveSelection, true, true)
-  lastValidRequest.value = { oneTimeCents, extraMonthlyCents, usedFullPayoff: fullPayoff.value !== null }
+  const payoffBy = goalMonth.value ? goalMonthEnd(goalMonth.value) : undefined
+  applyComparison(oneTimeCents, extraMonthlyCents, preserveSelection, true, true, payoffBy)
+  lastValidRequest.value = { oneTimeCents, extraMonthlyCents, usedFullPayoff: fullPayoff.value !== null, payoffBy }
 }
 
 </script>
