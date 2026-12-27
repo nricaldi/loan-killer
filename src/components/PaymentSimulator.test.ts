@@ -631,6 +631,13 @@ describe('guided payment exploration', () => {
     await vi.runAllTimersAsync()
     const goalPreview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { payoffDate: string } }
     expect(goalPreview.projection.payoffDate <= '2033-01-31').toBe(true)
+    // Toggling off a $0 monthly extra or reformatting an unchanged amount preserves the solved deadline across renames.
+    await wrapper.get('[aria-label="Include extra monthly payment"]').trigger('click')
+    await wrapper.setProps({ loans: [{ ...tradeoffLoans[0]!, name: 'Renamed zero toggle' }, tradeoffLoans[1]!] })
+    await wrapper.vm.$nextTick()
+    const toggledPreview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { payoffDate: string } }
+    expect(toggledPreview.projection.payoffDate <= '2033-01-31').toBe(true)
+    await wrapper.get('[aria-label="Include extra monthly payment"]').trigger('click')
     await monthly('bad')
     await wrapper.setProps({ loans: [{ ...tradeoffLoans[0]!, name: 'Renamed tradeoff loan' }, tradeoffLoans[1]!] })
     await wrapper.vm.$nextTick()

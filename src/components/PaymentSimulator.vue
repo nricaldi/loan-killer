@@ -168,17 +168,20 @@ function cancelGoal(clearMonth = true) {
   if (clearMonth) goalMonth.value = ''
 }
 function updateAmount(id: number, value: string) {
-  cancelGoal()
   const card = cards.value.find(card => card.id === id)
-  if (card) {
-    if (card.kind === 'one-time') preFullPayoff = null
-    card.amount = value
-  }
+  if (!card) return
+  const before = total(card.kind)
+  card.amount = value
+  const changed = total(card.kind) !== before
+  if (goalBusy.value || changed) cancelGoal()
+  if (card.kind === 'one-time' && changed) preFullPayoff = null
 }
 function toggleAmount(id: number) {
-  cancelGoal()
   const card = cards.value.find(card => card.id === id)
-  if (card) card.enabled = !card.enabled
+  if (!card) return
+  const before = total(card.kind)
+  card.enabled = !card.enabled
+  if (goalBusy.value || total(card.kind) !== before) cancelGoal()
 }
 function resetExtras() {
   cancelGoal()
