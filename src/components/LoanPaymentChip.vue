@@ -44,7 +44,7 @@ function updateDraft(event: Event) {
 }
 
 function commitPayment() {
-  if (!invalid.value && cents.value !== null && cents.value !== props.loan.monthlyPaymentCents) {
+  if (cents.value !== null && cents.value !== props.loan.monthlyPaymentCents) {
     emit('payment', cents.value)
   }
 }

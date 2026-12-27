@@ -48,26 +48,21 @@ const savedValues = ref<string | null>(props.initialLoan ? JSON.stringify(values
 const exampleLoaded = ref(props.fromExample ?? false)
 const hasChanges = computed(() => savedValues.value !== null && savedValues.value !== JSON.stringify(values))
 
+const isUntouchedExistingDate = () => !!props.initialLoan && values.nextPaymentDate === initialNextPaymentDate
+
 function formValuesForValidation(date = today()): LoanFormValues {
-  const untouchedExistingDate = !!props.initialLoan && values.nextPaymentDate === initialNextPaymentDate
   return {
     ...values,
     balanceDate: date,
-    nextPaymentDate: untouchedExistingDate && props.initialLoan
-      ? currentLoan(props.initialLoan, date).nextPaymentDate
+    nextPaymentDate: isUntouchedExistingDate()
+      ? currentLoan(props.initialLoan!, date).nextPaymentDate
       : values.nextPaymentDate,
   }
 }
 
-const minimumWarning = computed(() => {
-  const { loan } = validateLoanForm(formValuesForValidation())
-  return loan ? paymentWarning(projectLoan(loan)) : null
-})
-
-const suggestion = computed(() => {
-  const { loan } = validateLoanForm(formValuesForValidation())
-  return minimumWarning.value && loan ? suggestMonthlyPayment(loan) : null
-})
+const validatedLoan = computed(() => validateLoanForm(formValuesForValidation()).loan)
+const minimumWarning = computed(() => validatedLoan.value ? paymentWarning(projectLoan(validatedLoan.value)) : null)
+const suggestion = computed(() => minimumWarning.value && validatedLoan.value ? suggestMonthlyPayment(validatedLoan.value) : null)
 
 watch(values, () => {
   if (!Object.keys(errors.value).length) return
@@ -85,7 +80,7 @@ function useSuggestion() {
 
 async function submit(addAnother = false) {
   const date = today()
-  const untouchedExistingDate = !!props.initialLoan && values.nextPaymentDate === initialNextPaymentDate
+  const untouched = isUntouchedExistingDate()
   const result = validateLoanForm(formValuesForValidation(date))
   errors.value = result.errors
   if (!result.loan) {
@@ -94,8 +89,8 @@ async function submit(addAnother = false) {
     form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
     return
   }
-  const loanToSave: Loan = untouchedExistingDate && props.initialLoan
-    ? { ...result.loan, balanceDate: props.initialLoan.balanceDate, nextPaymentDate: props.initialLoan.nextPaymentDate }
+  const loanToSave: Loan = untouched
+    ? { ...result.loan, balanceDate: props.initialLoan!.balanceDate, nextPaymentDate: props.initialLoan!.nextPaymentDate }
     : result.loan
   const isExample = props.initialLoan ? false : exampleLoaded.value
   if (addAnother && !props.initialLoan) {
@@ -114,19 +109,7 @@ async function submit(addAnother = false) {
 }
 
 function useExample() {
-  const example = createExampleLoan(today())
-  Object.assign(values, {
-    name: example.name,
-    type: example.type,
-    principal: String(example.principalCents / 100),
-    accruedInterest: String(example.accruedInterestCents / 100),
-    annualRate: String(example.annualRatePercent),
-    monthlyPayment: String(example.monthlyPaymentCents / 100),
-    balanceDate: example.balanceDate,
-    nextPaymentDate: example.nextPaymentDate,
-  } satisfies LoanFormValues)
-  exampleLoaded.value = true
-  void submit()
+  emit('submit', createExampleLoan(today()), true, false)
 }
 </script>
 
