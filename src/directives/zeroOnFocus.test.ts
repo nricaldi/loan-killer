@@ -14,9 +14,11 @@ function render(initial = '0') {
 }
 afterEach(() => wrapper.unmount())
 describe('zero-on-focus editing', () => {
-  it('clears the displayed zero without changing the model and survives unrelated rerenders', async () => {
+  it('clears the displayed zero without changing the model, survives unrelated rerenders, and avoids spurious input events on pristine blur', async () => {
     const amount = render()
     const input = wrapper.get<HTMLInputElement>('input')
+    let inputs = 0
+    input.element.addEventListener('input', () => { inputs++ })
     input.element.focus()
     expect(input.element.value).toBe('')
     expect(amount.value).toBe('0')
@@ -25,6 +27,7 @@ describe('zero-on-focus editing', () => {
     input.element.blur()
     expect(input.element.value).toBe('0')
     expect(amount.value).toBe('0')
+    expect(inputs).toBe(0)
   })
   it('lets typing replace zero directly and keeps the new amount on blur', async () => {
     const amount = render('0.00')

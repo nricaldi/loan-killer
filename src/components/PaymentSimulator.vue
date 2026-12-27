@@ -33,6 +33,8 @@ const selected = ref<ExtraScenarioId>('one-time')
 const recommendations = shallowRef<PaymentRecommendations | null>(null)
 const fullPayoffMode = ref(false)
 const fullPayoff = shallowRef<(ReturnType<typeof payoffToday> & { requestedOneTimeCents: number; requestedMonthlyCents: number }) | null>(null)
+type FullPayoffSnapshot = { oneTimeAmount: string; oneTimeEnabled: boolean; monthlyAmount: string; monthlyEnabled: boolean }
+let preFullPayoff: FullPayoffSnapshot | null = null
 const activeRecommendation = computed(() => recommendations.value?.plans[selected.value])
 const result = computed(() => activeRecommendation.value?.result ?? null)
 const comparisonResult = computed(() => result.value ? {
@@ -59,7 +61,7 @@ const chartLabel = computed(() => {
 
 watch([() => props.loans, amount, monthlyAmount], ([loans], [previousLoans]) => {
   if (loans !== previousLoans || !applyingGoal) cancelGoal()
-  if (loans !== previousLoans) { recommendations.value = null; fullPayoffMode.value = false; fullPayoff.value = null }
+  if (loans !== previousLoans) { recommendations.value = null; fullPayoffMode.value = false; fullPayoff.value = null; preFullPayoff = null }
   void compare(false)
 })
 watch([result, selected, fullPayoff], () => emit('preview', fullPayoff.value?.portfolio ?? selectedPlan.value?.portfolio ?? null, fullPayoff.value ? 'With full payoff today' : chartLabel.value))
@@ -112,6 +114,7 @@ function updateAmount(id: number, value: string) {
   cancelGoal()
   const card = cards.value.find(card => card.id === id)
   if (card) {
+    if (card.kind === 'one-time') preFullPayoff = null
     card.amount = value
   }
 }
@@ -120,20 +123,49 @@ function toggleAmount(id: number) {
   const card = cards.value.find(card => card.id === id)
   if (card) card.enabled = !card.enabled
 }
+function resetExtras() {
+  cancelGoal()
+  fullPayoffMode.value = false
+  fullPayoff.value = null
+  preFullPayoff = null
+  recommendations.value = null
+  errors.value = {}
+  cards.value = initialCards()
+}
+function setGoalError(message: string) {
+  cancelGoal(false)
+  goalStatus.value = message
+}
+const canReset = computed(() =>
+  cards.value.some(card => !card.enabled || parseExtraAmount(card.amount) !== 0)
+  || !!goalMonth.value
+  || goalBusy.value
+  || !!goalStatus.value
+  || fullPayoffMode.value
+  || Object.keys(errors.value).length > 0,
+)
 function setGoal(month: string) {
   cancelGoal()
   if (!month || !props.loans.length) return
   try { goalMonthEnd(month) } catch { goalStatus.value = 'Choose a valid payoff month.'; return }
   if (month < goalAnchor.value.slice(0, 7)) { goalStatus.value = 'Choose this month or later.'; return }
-  const oneTimeCents = parseMoney(amount.value)
-  if (oneTimeCents === null || enteredMonthlyCents.value === null) { goalStatus.value = 'Check the payment amounts first.'; return }
+  const date = today()
+  const isCurrentMonth = month === date.slice(0, 7)
+  const exitingFullPayoff = fullPayoffMode.value && preFullPayoff !== null && !isCurrentMonth
+  const snapshot = exitingFullPayoff ? preFullPayoff : null
+  const oneTimeCents = isCurrentMonth
+    ? 0
+    : snapshot
+      ? (snapshot.oneTimeEnabled ? parseExtraAmount(snapshot.oneTimeAmount) : 0)
+      : parseMoney(amount.value)
+  if (oneTimeCents === null) { goalStatus.value = 'Check the one-time payment amount first.'; return }
   if (unavailable.value) { goalStatus.value = unavailable.value; return }
   const generation = goalGeneration
   goalBusy.value = true
   const currentPayoff = actualPayoff.value
-  const nearby = currentPayoff?.status === 'paid-off' && Math.abs(monthDistance(currentPayoff.payoffDate, `${month}-01`)) <= 2
-  const request = { date: today(), goalMonth: month, oneTimeCents,
-    extraMonthlyHintCents: nearby ? enteredMonthlyCents.value ?? undefined : undefined,
+  const nearby = !exitingFullPayoff && currentPayoff?.status === 'paid-off' && Math.abs(monthDistance(currentPayoff.payoffDate, `${month}-01`)) <= 2
+  const request = { date, goalMonth: month, oneTimeCents,
+    extraMonthlyHintCents: nearby && enteredMonthlyCents.value !== null ? enteredMonthlyCents.value : undefined,
   }
   const loans = props.loans.map(loan => ({ ...loan }))
   async function finish(message: { result?: ReturnType<typeof monthlyExtraForGoal>; error?: string }) {
@@ -147,18 +179,36 @@ function setGoal(month: string) {
     }
     if (request.date !== today()) { setGoal(month); return }
     applyingGoal = true
-    fullPayoffMode.value = message.result.oneTimeCents !== undefined
     const lump = cards.value.find(card => card.kind === 'one-time')!
-    const lumpUnchanged = message.result.oneTimeCents === undefined || parseExtraAmount(lump.amount) === message.result.oneTimeCents
-    if (message.result.oneTimeCents !== undefined) lump.enabled = true
-    cards.value.find(card => card.kind === 'monthly')!.enabled = true
-    if (message.result.oneTimeCents !== undefined) lump.amount = (message.result.oneTimeCents / 100).toFixed(2)
-    goalMonth.value = message.result.payoffDate.slice(0, 7)
     const monthly = cards.value.find(card => card.kind === 'monthly')!
+    const wasFullPayoff = fullPayoffMode.value
+    const enteringFullPayoff = message.result.oneTimeCents !== undefined
+    if (enteringFullPayoff && !wasFullPayoff) {
+      preFullPayoff = {
+        oneTimeAmount: lump.amount,
+        oneTimeEnabled: lump.enabled,
+        monthlyAmount: monthly.amount,
+        monthlyEnabled: monthly.enabled,
+      }
+    }
+    fullPayoffMode.value = enteringFullPayoff
+    const previousLumpAmount = parseExtraAmount(lump.amount)
+    const previousLumpEnabled = lump.enabled
+    if (enteringFullPayoff) {
+      lump.enabled = true
+      lump.amount = (message.result.oneTimeCents! / 100).toFixed(2)
+    } else if (snapshot) {
+      lump.enabled = snapshot.oneTimeEnabled
+      lump.amount = snapshot.oneTimeAmount
+      preFullPayoff = null
+    }
+    const lumpUnchanged = previousLumpEnabled === lump.enabled && previousLumpAmount === parseExtraAmount(lump.amount)
+    monthly.enabled = true
+    goalMonth.value = message.result.payoffDate.slice(0, 7)
     const unchanged = parseExtraAmount(monthly.amount) === message.result.extraMonthlyCents
     monthly.amount = (message.result.extraMonthlyCents / 100).toFixed(2)
-    // Even an unchanged amount can select a different goal-compatible allocation.
-    if (unchanged && lumpUnchanged) await compare(false)
+    // Even an unchanged amount can select a different goal-compatible allocation or exit full-payoff mode.
+    if ((unchanged && lumpUnchanged) || wasFullPayoff !== fullPayoffMode.value) await compare(false)
     await nextTick()
     applyingGoal = false
   }
@@ -210,7 +260,8 @@ const controlBindings = computed(() => ({
   goalDisabled: !props.loans.length || !!unavailable.value,
   errors: errors.value,
   hasChanges: hasChanges.value,
-  onAmount: updateAmount, onToggle: toggleAmount, onGoal: setGoal, onSubmit: () => { void compare() },
+  canReset: canReset.value,
+  onAmount: updateAmount, onToggle: toggleAmount, onGoal: setGoal, onGoalError: setGoalError, onReset: resetExtras, onSubmit: () => { void compare() },
 }))
 onBeforeUnmount(() => { cancelGoal(); goalWorker?.terminate(); goalWorker = undefined })
 async function compare(focusErrors = true) {

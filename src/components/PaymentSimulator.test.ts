@@ -288,14 +288,15 @@ describe('guided payment exploration', () => {
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
   })
 
-  it('shows impossible goal feedback without replacing the current amounts', async () => {
+  it('shows impossible goal feedback inline without replacing the current amounts', async () => {
     render([{ ...loan, nextPaymentDate: '2028-01-01' }])
     await oneTime('1')
     await wrapper.get('#payoff-goal-month').setValue('2025-02')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#goal-status').text()).toContain('Try a later month')
     expect(wrapper.get('#goal-status').classes()).toContain('sr-only')
-    expect(wrapper.get('.goal-feedback summary').attributes('aria-label')).toBe('Goal calculation details')
+    expect(wrapper.get('.goal-error').text()).toContain('Try a later month')
+    expect(wrapper.find('.goal-feedback').exists()).toBe(false)
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1')
     expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).not.toBe('2025-02')
@@ -425,6 +426,66 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('.payment-summary').text()).toContain('No recurring payments are needed')
     await wrapper.get('#extra-payment-amount').setValue('100')
     expect(wrapper.get('.payment-summary').text()).not.toContain('all included loans today')
+  })
+
+  it('escapes payoff-today mode to a later month and restores the prior one-time amount', async () => {
+    render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
+    await oneTime('100')
+    await monthly('50')
+    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await vi.runAllTimersAsync()
+    expect(wrapper.get('.payment-summary').text()).toContain('across your loan today')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1000.00')
+    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await vi.runAllTimersAsync()
+    expect(wrapper.get('.payment-summary').text()).not.toContain('across your loan today')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
+    expect(Number(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value)).toBeGreaterThan(0)
+    expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2026-01')
+  })
+
+  it('does not cancel an active goal when focusing and blurring a zero MoneyRuler', async () => {
+    render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
+    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await vi.runAllTimersAsync()
+    const solvedMonthly = wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value
+    const oneTimeInput = wrapper.get<HTMLInputElement>('#extra-payment-amount')
+    oneTimeInput.element.focus()
+    oneTimeInput.element.blur()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2026-01')
+    expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe(solvedMonthly)
+  })
+
+  it('solves a payoff goal even when extra monthly contains invalid draft text', async () => {
+    render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
+    await monthly('abc')
+    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await vi.runAllTimersAsync()
+    expect(wrapper.get('#goal-status').text()).toBe('')
+    expect(Number(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value)).toBeGreaterThan(0)
+  })
+
+  it('shows Reset extras when active and restores extras, switches, and goal state', async () => {
+    render()
+    expect(wrapper.find('.reset-extras').exists()).toBe(false)
+    await oneTime('100')
+    await monthly('50')
+    await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
+    expect(wrapper.find('.reset-extras').exists()).toBe(true)
+    await wrapper.get('.reset-extras').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('0')
+    expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
+    expect(wrapper.get('[aria-label="Include one-time payment"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    expect(wrapper.find('.reset-extras').exists()).toBe(false)
+  })
+
+  it('shows inline out-of-range feedback when an earlier month is entered', async () => {
+    render([{ ...loan, monthlyPaymentCents: 1000 }])
+    await wrapper.get('#payoff-goal-month').setValue('2024-12')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.goal-error').text()).toContain('this month or later')
   })
 
 })

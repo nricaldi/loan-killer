@@ -22,8 +22,6 @@ function refreshDate() {
   const date = today()
   if (currentDate.value === date) return
   currentDate.value = date
-  preview.value = null
-  portfolioRevision.value++
 }
 let dateTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
@@ -46,7 +44,6 @@ const lastAction = ref('')
 function focusResults() {
   document.getElementById('repayment-heading')?.focus({ preventScroll: true })
 }
-const portfolioRevision = ref(0)
 const sortedLoans = computed(() => [...loans.value].sort((left, right) => left.name.localeCompare(right.name, 'en', { numeric: true, sensitivity: 'base' })))
 const selectedLoans = computed(() => sortedLoans.value.filter(loan => !hiddenLoanIds.value.includes(loan.id)))
 const portfolio = computed(() => projectPortfolio(sortedLoans.value))
@@ -82,8 +79,6 @@ async function saveLoan(loan: Loan, fromExample: boolean, addAnother = false) {
   const isNew = !editingLoan.value
   const record: LoanRecord = { ...loan, id: editingId.value ?? crypto.randomUUID(), fromExample }
   setLoans(isNew ? [...savedLoans.value, record] : savedLoans.value.map((item) => item.id === record.id ? record : item))
-  portfolioRevision.value++
-  preview.value = null
   lastAction.value = `${isNew ? 'Added' : 'Updated'} ${record.name}.`
 
   if (!addAnother) await closeEditor()
@@ -113,8 +108,6 @@ function updateMinimum(id: string, cents: number) {
   const loan = savedLoans.value.find((loan) => loan.id === id)
   if (!loan || loan.monthlyPaymentCents === cents) return
   setLoans(savedLoans.value.map((item) => item.id === id ? { ...item, monthlyPaymentCents: cents } : item))
-  portfolioRevision.value++
-  preview.value = null
   lastAction.value = `Updated the monthly minimum for ${loan.name}.`
 }
 
@@ -135,8 +128,6 @@ async function recoverStorage(replace: boolean) {
 function removeLoan(id: string) {
   const removed = savedLoans.value.find((loan) => loan.id === id)
   setLoans(savedLoans.value.filter((loan) => loan.id !== id))
-  portfolioRevision.value++
-  preview.value = null
   if (editingId.value === id) editingId.value = null
   hiddenLoanIds.value = hiddenLoanIds.value.filter(item => item !== id)
   lastAction.value = `Removed ${removed?.name ?? 'loan'} from the plan.`
@@ -192,7 +183,7 @@ function removeLoan(id: string) {
               </div>
             </template>
             <template #journey>
-              <PaymentSimulator v-slot="{ controls }" :key="portfolioRevision" :loans="selectedLoans" @preview="updatePreview" @allocations="allocations = $event">
+              <PaymentSimulator v-slot="{ controls }" :loans="selectedLoans" @preview="updatePreview" @allocations="allocations = $event">
                 <LoanTrajectory v-if="visiblePortfolio" :portfolio="visiblePortfolio" :comparison="preview"><PaymentControls v-bind="controls" /></LoanTrajectory>
                 <div v-else><p class="hidden-empty" role="status">All loans are hidden. Open an eye above to include a loan.</p><PaymentControls v-bind="controls" /></div>
               </PaymentSimulator>

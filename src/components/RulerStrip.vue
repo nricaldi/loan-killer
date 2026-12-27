@@ -67,7 +67,10 @@ function cancelMotion() {
 function releaseCapture() {
   const id = drag?.id
   drag = null
-  if (id !== undefined && strip.value?.hasPointerCapture(id)) strip.value.releasePointerCapture(id)
+  if (id === undefined) return
+  try {
+    if (strip.value?.hasPointerCapture(id)) strip.value.releasePointerCapture(id)
+  } catch { /* Ignore already-released or detached pointers. */ }
 }
 function stop() {
   const wasMoving = moving.value
@@ -117,10 +120,15 @@ function move(event: PointerEvent) {
   const dx = drag.x - event.clientX
   const dy = event.clientY - drag.y
   if (!drag.locked) {
-    if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return
+    if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return
+    if (Math.abs(dy) >= Math.abs(dx)) {
+      drag = null
+      emit('interaction', false)
+      return
+    }
     drag.locked = true
     moving.value = true
-    strip.value?.setPointerCapture(event.pointerId)
+    try { strip.value?.setPointerCapture(event.pointerId) } catch { /* Ignore synthetic or canceled pointers. */ }
   }
   if (event.cancelable) event.preventDefault()
   const now = performance.now()
@@ -218,7 +226,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.number-strip { position: relative; height: 54px; margin-top: 0; overflow: hidden; border-radius: 4px; cursor: grab; touch-action: pinch-zoom; user-select: none; -webkit-user-select: none; overscroll-behavior-x: contain; }
+.number-strip { position: relative; height: 54px; margin-top: 0; overflow: hidden; border-radius: 4px; cursor: grab; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; overscroll-behavior-x: contain; }
 .number-strip.compact::before, .number-strip.compact::after { display: none; }
 .number-strip.compact { height: 44px; background: transparent; }
 .number-strip:active { cursor: grabbing; }

@@ -11,6 +11,7 @@ import { paymentWarning } from '../domain/paymentWarning'
 const props = defineProps<{ loan: LoanRecord; hidden?: boolean }>()
 const emit = defineEmits<{ payment: [cents: number] }>()
 const id = useId()
+const input = ref<HTMLInputElement | null>(null)
 const amount = ref((props.loan.monthlyPaymentCents / 100).toFixed(2))
 const cents = computed(() => parseMoney(amount.value))
 const invalid = computed(() => cents.value === null)
@@ -31,12 +32,20 @@ function useSuggestion() {
   emit('payment', amountCents)
 }
 
-function updatePayment(event: Event) {
+function updateDraft(event: Event) {
   if (!(event.target instanceof HTMLInputElement)) return
   amount.value = event.target.value
+}
+
+function commitPayment() {
   if (!invalid.value && cents.value !== null && cents.value !== props.loan.monthlyPaymentCents) {
     emit('payment', cents.value)
   }
+}
+
+function cancelDraft() {
+  amount.value = (props.loan.monthlyPaymentCents / 100).toFixed(2)
+  input.value?.blur()
 }
 </script>
 
@@ -50,7 +59,7 @@ function updatePayment(event: Event) {
     <slot name="actions" />
     <div class="chip-payment" :class="{ 'large-payment': amount.length >= 8 }">
       <label class="sr-only" :for="`${id}-payment`">Min. / month</label>
-      <div class="payment-input"><span aria-hidden="true">$</span><input :id="`${id}-payment`" v-zero-on-focus :value="amount" type="text" inputmode="decimal" :aria-label="`Monthly minimum for ${loan.name}`" :class="{ 'payment-warning': minimumWarning }" :aria-invalid="invalid" :aria-describedby="invalid ? `${id}-error` : minimumWarning ? `${id}-warning` : 'loan-payment-help'" @input="updatePayment" /><span class="per-month" aria-hidden="true">/mo</span></div>
+      <div class="payment-input"><span aria-hidden="true">$</span><input :id="`${id}-payment`" ref="input" v-zero-on-focus :value="amount" type="text" inputmode="decimal" :aria-label="`Monthly minimum for ${loan.name}`" :class="{ 'payment-warning': minimumWarning }" :aria-invalid="invalid" :aria-describedby="invalid ? `${id}-error` : minimumWarning ? `${id}-warning` : 'loan-payment-help'" @input="updateDraft" @blur="commitPayment" @keydown.enter.prevent="commitPayment" @keydown.escape.prevent="cancelDraft" /><span class="per-month" aria-hidden="true">/mo</span></div>
     </div>
     <p v-if="invalid" :id="`${id}-error`" class="field-error" role="status">Use $0–$10,000,000, up to 2 decimals. Estimate uses the last valid minimum.</p>
     <div v-if="minimumWarning" :id="`${id}-warning`" class="minimum-warning">

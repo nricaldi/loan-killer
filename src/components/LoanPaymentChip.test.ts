@@ -10,20 +10,35 @@ const loan: LoanRecord = {
 }
 
 describe('editable loan chip', () => {
-  it('emits a zero minimum but never saves blank or negative values', async () => {
+  it('commits valid minimums on blur or Enter without saving blank, negative, or mid-type drafts', async () => {
     const wrapper = mount(LoanPaymentChip, { props: { loan } })
+    await wrapper.get('input').setValue('3')
+    expect(wrapper.emitted('payment')).toBeUndefined()
     await wrapper.get('input').setValue('0')
+    await wrapper.get('input').trigger('blur')
     expect(wrapper.emitted('payment')).toEqual([[0]])
     expect(wrapper.get('input').attributes('aria-invalid')).toBe('false')
     await wrapper.setProps({ loan: { ...loan, monthlyPaymentCents: 0 } })
     for (const value of ['', '-1', '0.001']) {
       await wrapper.get('input').setValue(value)
+      await wrapper.get('input').trigger('blur')
       expect(wrapper.get('input').attributes('aria-invalid')).toBe('true')
       expect(wrapper.emitted('payment')).toEqual([[0]])
     }
     await wrapper.get('input').setValue('0.00')
     expect(wrapper.get('input').attributes('aria-invalid')).toBe('false')
     expect(wrapper.emitted('select')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('reverts draft edits cleanly on Escape', async () => {
+    const wrapper = mount(LoanPaymentChip, { props: { loan } })
+    await wrapper.get('input').setValue('bad')
+    expect(wrapper.get('input').attributes('aria-invalid')).toBe('true')
+    await wrapper.get('input').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.get<HTMLInputElement>('input').element.value).toBe('300.00')
+    expect(wrapper.get('input').attributes('aria-invalid')).toBe('false')
+    expect(wrapper.emitted('payment')).toBeUndefined()
     wrapper.unmount()
   })
 
@@ -41,6 +56,8 @@ describe('editable loan chip', () => {
     const wrapper = mount(LoanPaymentChip, { props: { loan } })
     expect(wrapper.get('.chip-name').element.tagName).toBe('DIV')
     await wrapper.get('input').setValue('350.25')
+    expect(wrapper.emitted('payment')).toBeUndefined()
+    await wrapper.get('input').trigger('keydown', { key: 'Enter' })
     expect(wrapper.emitted('payment')).toEqual([[35025]])
     wrapper.unmount()
   })

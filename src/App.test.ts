@@ -669,7 +669,7 @@ describe('guided payoff flow', () => {
     expect(wrapper.get('.balance-chart desc').text()).toContain('reaches zero')
   })
 
-  it('recomputes preserved extra amounts for the explicit scope and resets them on saved edits', async () => {
+  it('recomputes preserved extra amounts across scope changes, inline minimum edits, and midnight rollover', async () => {
     await enterLoan()
     await addSecondLoan()
     await wrapper.get('#extra-monthly-amount').setValue('100')
@@ -681,9 +681,17 @@ describe('guided payoff flow', () => {
     await wrapper.get('[aria-label="Include Direct Loan 01"]').trigger('click')
     expect(wrapper.findAll('select')).toHaveLength(0)
     expect(wrapper.get('.impact-details .monthly-recommendation').text()).toContain('First extra payment:')
-    await wrapper.get('[aria-label="Monthly minimum for Direct Loan 02"]').setValue('350')
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
-    expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
+    const minimumInput = wrapper.get('[aria-label="Monthly minimum for Direct Loan 02"]')
+    await minimumInput.setValue('350')
+    await minimumInput.trigger('blur')
+    expect(wrapper.find('.payment-summary').exists()).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('100')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('50')
+    vi.setSystemTime(new Date(2025, 0, 2, 12))
+    window.dispatchEvent(new Event('focus'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.payment-summary').exists()).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('100')
   })
   it('keeps two tools visible and labels the recommended recipients on loan cards', async () => {
     await enterLoan()
