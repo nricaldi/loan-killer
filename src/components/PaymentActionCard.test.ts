@@ -90,7 +90,7 @@ describe('PaymentActionCard', () => {
     expect(wrapper.find('[data-testid="action-interest-saved"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="action-time-saved"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="action-payoff-date"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('Payments still don’t cover interest')
+    expect(wrapper.text()).toContain('Payments won’t pay down every loan')
     expect(wrapper.text()).not.toContain('Not available')
     expect(wrapper.get('.footer-action-button').text()).toContain('Review minimums')
     wrapper.unmount()

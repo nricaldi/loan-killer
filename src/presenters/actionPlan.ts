@@ -371,10 +371,10 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       if (projection.status !== 'paid-off') {
         const isInsufficient = projection.status === 'insufficient-payment'
         const headline = isInsufficient
-          ? 'Payments still don’t cover interest'
+          ? 'Payments won’t pay down every loan'
           : 'Plan extends past our 100-year estimate'
         const subline = isInsufficient
-          ? 'At least one included loan is still growing. Increase your extra monthly payment or review minimums in Loans.'
+          ? 'At least one included loan isn’t reducing its balance. Increase your extra monthly payment or review minimums in Loans.'
           : 'A balance remains after 1,200 monthly payments. Increase your monthly payment to reach a payoff date.'
         const incompleteNotes: string[] = []
         let incompletePreviewCta: string | undefined
@@ -612,7 +612,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
   const idleHeadline = baselineProjection.status === 'paid-off'
     ? `${payoffLabel(hasHidden)} ${formatDate(baselineProjection.payoffDate)}`
     : baselineProjection.status === 'insufficient-payment'
-      ? 'Minimums won’t cover interest on all loans'
+      ? 'Minimums won’t pay down every loan'
       : 'Minimums extend past our 100-year estimate'
 
   const idleSubline = baselineProjection.status === 'paid-off'

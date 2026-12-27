@@ -739,4 +739,22 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
     expect(wrapper.get('#action-heading').text()).toBe('Pay $1,525.00 across both loans today')
   })
+
+  it('hides scenario comparison while goal is busy and recomputes current amounts if goal is canceled without amount change (S6)', async () => {
+    render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
+    await oneTime('100')
+    await monthly('50')
+    expect(wrapper.find('.plan-comparison').exists()).toBe(true)
+
+    // Type new pending one-time amount ($250), then start a goal
+    await oneTime('250', false)
+    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    expect(wrapper.find('.plan-comparison').exists()).toBe(false)
+
+    // Re-enter the same $250 to cancel the in-flight goal without changing effective amount
+    await wrapper.get('#extra-payment-amount').setValue('250')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('#action-heading').text()).toBe('Your two-part payment plan')
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('$250.00')
+  })
 })

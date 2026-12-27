@@ -206,7 +206,7 @@ describe('actionPlan presenter', () => {
       disabledOneTimeCents: 15000,
     }))
     expect(idleGrowing.hero.kind).toBe('idle')
-    expect(idleGrowing.hero.headline).toContain('cover interest')
+    expect(idleGrowing.hero.headline).toContain('pay down every loan')
     expect(idleGrowing.hero.footer.sublabel).toBe('1 needs attention')
     expect(idleGrowing.hero.notes).toContain('$150.00 one-time payment is switched off.')
 
@@ -218,7 +218,8 @@ describe('actionPlan presenter', () => {
       selected: 'one-time',
     }))
     expect(incomplete.hero.kind).toBe('incomplete')
-    expect(incomplete.hero.headline).toContain('cover interest')
+    expect(incomplete.hero.headline).toContain('pay down every loan')
+    expect(incomplete.hero.subline).toContain('isn’t reducing its balance')
     expect(incomplete.hero.footer.kind).toBe('review-minimums')
   })
 

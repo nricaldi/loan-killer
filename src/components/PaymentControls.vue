@@ -90,7 +90,12 @@ function reset() {
   emit('reset')
 }
 
-defineExpose({ stop: stopMoney })
+function stopAll() {
+  stopMoney()
+  dateRuler.value?.cancelMotion()
+}
+
+defineExpose({ stop: stopAll })
 </script>
 
 <template>

@@ -226,6 +226,7 @@ function updateAmount(id: number, value: string, source: MoneyChangeSource) {
   const card = cards.value.find(card => card.id === id)
   if (!card) return
   const before = total(card.kind)
+  const wasGoalBusy = goalBusy.value
   nextChangeMode = isDragging.value || source === 'ruler'
     ? 'deferred'
     : source === 'input'
@@ -233,8 +234,11 @@ function updateAmount(id: number, value: string, source: MoneyChangeSource) {
       : 'immediate'
   card.amount = value
   const changed = total(card.kind) !== before
-  if (goalBusy.value || changed) cancelGoal()
+  if (wasGoalBusy || changed) cancelGoal()
   if (card.kind === 'one-time' && changed) preFullPayoff = null
+  if (wasGoalBusy && !changed && !hasInvalidDraft.value) {
+    void compare(false, true, false, 'immediate')
+  }
 }
 
 function handleDragging(active: boolean) {
@@ -254,9 +258,14 @@ function toggleAmount(id: number) {
   const card = cards.value.find(card => card.id === id)
   if (!card) return
   const before = total(card.kind)
+  const wasGoalBusy = goalBusy.value
   nextChangeMode = 'immediate'
   card.enabled = !card.enabled
-  if (goalBusy.value || total(card.kind) !== before) cancelGoal()
+  const changed = total(card.kind) !== before
+  if (wasGoalBusy || changed) cancelGoal()
+  if (wasGoalBusy && !changed && !hasInvalidDraft.value) {
+    void compare(false, true, false, 'immediate')
+  }
 }
 
 function resetExtras() {
@@ -316,8 +325,12 @@ function exitBudgetFullPayoff() {
 }
 
 function selectScenario(scenario: ExtraScenarioId) {
+  const wasGoalBusy = goalBusy.value
   cancelGoal()
   selected.value = scenario
+  if (wasGoalBusy && !hasInvalidDraft.value) {
+    void compare(false, true, false, 'immediate')
+  }
 }
 
 function focusRecommendation() {
@@ -708,7 +721,7 @@ defineExpose({ stopMotion })
     />
 
     <details
-      v-if="result && !hasInvalidDraft && !comparison.isUpdating.value && result.request.oneTimeCents > 0 && result.request.extraMonthlyCents > 0"
+      v-if="result && !hasInvalidDraft && !comparison.isUpdating.value && !goalBusy && result.request.oneTimeCents > 0 && result.request.extraMonthlyCents > 0"
       class="plan-comparison"
     >
       <summary>Compare payment options</summary>
