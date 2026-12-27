@@ -52,7 +52,10 @@ function cancelDraft() {
 <template>
   <div class="loan-chip" :class="{ hidden, 'has-large-payment': amount.length >= 8 }" :data-chip-id="loan.id">
     <div class="chip-name" :title="loan.name">
-      <span class="loan-name">{{ loan.name }}</span>
+      <div class="chip-title">
+        <span class="loan-name">{{ loan.name }}</span>
+        <span v-if="hidden" class="hidden-badge">Hidden</span>
+      </div>
       <span class="chip-facts"><span class="chip-balance"><strong>{{ money(loan.principalCents + loan.accruedInterestCents) }}</strong></span><span class="chip-rate">{{ loan.annualRatePercent }}%</span></span>
       <span v-if="loan.fromExample" class="sr-only">From example</span>
     </div>
@@ -77,7 +80,9 @@ function cancelDraft() {
 .loan-chip.hidden { opacity: 0.85; }
 .loan-chip.hidden:focus-within, .loan-chip.hidden:hover { opacity: 1; }
 .chip-name { grid-column: 1; grid-row: 1; min-width: 0; min-height: var(--size-touch-target); padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; }
+.chip-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .loan-name { display: block; white-space: normal; overflow-wrap: anywhere; font-size: var(--font-sm); font-weight: 600; color: var(--text-link); }
+.hidden-badge { display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--surface-muted); color: var(--text-secondary); font-size: 0.6875rem; font-weight: 600; line-height: 1.2; }
 .chip-facts { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--space-2); margin-top: var(--space-1); }
 .chip-balance strong { font-size: var(--font-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
 .chip-rate { font-size: var(--font-xs); color: var(--text-secondary); }
@@ -94,6 +99,9 @@ input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger);
 .minimum-warning { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--space-2); color: var(--danger); font-size: var(--font-xs); }
 .minimum-warning-detail { flex: 1 0 100%; margin: var(--space-1) 0 0; color: var(--text-secondary); line-height: 1.5; }
 .suggest-payment { min-height: 2rem; padding: var(--space-1) 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); text-decoration: underline; text-underline-offset: 0.2em; }
+@media (any-pointer: coarse), (max-width: 45.999rem) {
+  .suggest-payment { min-height: var(--size-touch-target); display: inline-flex; align-items: center; }
+}
 .field-error { margin: 0; color: var(--danger); font-size: var(--font-xs); line-height: 1.5; }
 .chip-payment.large-payment { grid-column: 1 / -1; grid-row: 2; width: min(16rem, 100%); }
 .has-large-payment :slotted(.allocation-tags) { grid-column: 1 / -1; grid-row: 3; max-width: 100%; }

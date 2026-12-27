@@ -343,5 +343,8 @@ async function compare(focusErrors = true) {
 .chart-link { display: inline-block; padding-block: var(--space-3); color: var(--text-link); font-size: var(--font-sm); }
 .plan-comparison { margin-top: var(--space-3); }
 summary { cursor: pointer; color: var(--text-link); font-size: var(--font-sm); }
+@media (any-pointer: coarse), (max-width: 45.999rem) {
+  summary { display: flex; align-items: center; min-height: var(--size-touch-target); }
+}
 .plan-comparison > :deep(section) { margin-top: var(--space-4); }
 </style>

@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import type { ProjectedLoan } from '../domain/portfolio'
 import { money } from '../format'
 import LoanPaymentChip from './LoanPaymentChip.vue'
 
-defineProps<{ loans: ProjectedLoan[]; editingId: string | null; hiddenLoanIds: string[]; allocations: { loanId: string; monthlyCents: number; oneTimeCents: number }[] }>()
+const props = defineProps<{ loans: ProjectedLoan[]; editingId: string | null; hiddenLoanIds: string[]; allocations: { loanId: string; monthlyCents: number; oneTimeCents: number }[] }>()
 const emit = defineEmits<{
   edit: [id: string, event: MouseEvent]
   toggle: [id: string]
+  showAll: []
   remove: [id: string]
   payment: [id: string, cents: number]
 }>()
+const includedCount = computed(() => props.loans.filter(({ loan }) => !props.hiddenLoanIds.includes(loan.id)).length)
+const hasHidden = computed(() => includedCount.value < props.loans.length)
 const pendingRemoval = ref<string | null>(null)
 const list = ref<HTMLElement | null>(null)
 
@@ -38,7 +41,8 @@ async function cancelRemoval() {
   <section ref="list" class="loan-list" aria-labelledby="loans-heading">
     <div class="list-heading">
       <div class="list-title">
-        <h2 id="loans-heading">Your loans <span>{{ loans.length }}</span></h2>
+        <h2 id="loans-heading">Your loans <span>{{ hasHidden ? `${includedCount} of ${loans.length} included` : loans.length }}</span></h2>
+        <button v-if="hasHidden" class="text-button show-all-button" type="button" @click="emit('showAll')">Show all</button>
       </div>
       <slot name="add" />
     </div>
@@ -108,6 +112,7 @@ li {
 
 .loan-actions {
   display: flex;
+  gap: var(--space-2);
   flex-shrink: 0;
 }
 
@@ -140,7 +145,7 @@ li {
   color: var(--danger);
   padding: var(--space-2) var(--space-3);
   font-size: var(--font-xs);
-  min-height: 2.5rem;
+  min-height: var(--size-touch-target);
 }
 
 .allocation-tags { display: flex; flex-direction: column; gap: 4px; max-width: 9rem; min-width: 0; font-size: 11px; line-height: 1.4; color: var(--text-link); }

@@ -1,4 +1,4 @@
-import { parseDate, daysBetween } from './dates'
+import { addMonths, daysBetween, parseDate, today } from './dates'
 import type { Loan, LoanType } from './loan'
 
 export interface LoanFormValues {
@@ -20,6 +20,19 @@ export function parseMoney(value: string): number | null {
   const [whole = '0', fraction = ''] = normalized.replaceAll(',', '').split('.')
   const cents = Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
   return Number.isSafeInteger(cents) && cents <= 1_000_000_000 ? cents : null
+}
+
+export function createExampleLoan(date = today()): Loan {
+  return {
+    name: 'My federal student loan',
+    type: 'unsubsidized',
+    principalCents: 1_800_000,
+    accruedInterestCents: 7_500,
+    annualRatePercent: 5.5,
+    monthlyPaymentCents: 20_000,
+    balanceDate: date,
+    nextPaymentDate: addMonths(date, 1),
+  }
 }
 
 export function validateLoanForm(values: LoanFormValues): { errors: FormErrors; loan: Loan | null } {

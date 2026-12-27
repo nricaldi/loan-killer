@@ -7,7 +7,7 @@ import { projectLoan, type Loan } from '../domain/loan'
 import { suggestMonthlyPayment } from '../domain/paymentSuggestion'
 import { money } from '../format'
 import { paymentWarning } from '../domain/paymentWarning'
-import { validateLoanForm, type FormErrors, type LoanFormValues } from '../domain/loanForm'
+import { createExampleLoan, validateLoanForm, type FormErrors, type LoanFormValues } from '../domain/loanForm'
 
 const props = defineProps<{
   initialLoan?: Loan | null
@@ -111,16 +111,16 @@ async function submit(addAnother = false) {
 }
 
 function useExample() {
-  const date = today()
+  const example = createExampleLoan(today())
   Object.assign(values, {
-    name: 'My federal student loan',
-    type: 'unsubsidized',
-    principal: '18000',
-    accruedInterest: '75',
-    annualRate: '5.5',
-    monthlyPayment: '200',
-    balanceDate: date,
-    nextPaymentDate: addMonths(date, 1),
+    name: example.name,
+    type: example.type,
+    principal: String(example.principalCents / 100),
+    accruedInterest: String(example.accruedInterestCents / 100),
+    annualRate: String(example.annualRatePercent),
+    monthlyPayment: String(example.monthlyPaymentCents / 100),
+    balanceDate: example.balanceDate,
+    nextPaymentDate: example.nextPaymentDate,
   } satisfies LoanFormValues)
   exampleLoaded.value = true
   void submit()

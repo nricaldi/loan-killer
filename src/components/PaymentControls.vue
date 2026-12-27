@@ -104,7 +104,7 @@ h2 { font-size: 16px; margin: 0; }
 .payment-toggle span { position: relative; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transform: translateX(3px); transition: transform 120ms ease; }
 .payment-toggle[aria-checked='true'] span { transform: translateX(17px); }
 .payment-toggle:disabled { cursor: default; opacity: .5; }
-.saving-card :deep(label) { display: block; padding: 0 34px; min-height: 18px; }
+.saving-card :deep(label) { display: block; padding: 0 48px; min-height: 18px; }
 .date-warning { font-size: 12px; line-height: 1.5; color: var(--text-secondary); margin: 8px 0 0; }
 .goal-feedback-slot { display: flex; align-items: center; justify-content: center; width: 20px; height: 18px; flex: 0 0 20px; }
 .goal-error { margin: 6px 0 2px; color: var(--danger); font-size: 12px; line-height: 1.5; text-align: center; }

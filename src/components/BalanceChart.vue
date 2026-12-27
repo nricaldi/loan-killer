@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue'
 import type { Projection } from '../domain/loan'
-import { daysBetween } from '../domain/dates'
+import { daysBetween, parseDate } from '../domain/dates'
 import { chartMoney, dateDistance, formatDate, money } from '../format'
 
 const props = defineProps<{
@@ -62,7 +62,15 @@ const ticks = computed(() => [1, 0.75, 0.5, 0.25, 0].map((fraction) => ({
   fraction,
   label: chartMoney(maxBalance.value * fraction),
 })))
-const midpoint = computed(() => points.value[Math.floor((points.value.length - 1) / 2)])
+const midpointDate = computed(() => {
+  if (endDate.value === props.balanceDate) return null
+  const start = parseDate(props.balanceDate)
+  const end = parseDate(endDate.value)
+  if (!start || !end) return null
+  const mid = new Date(Math.round((start.getTime() + end.getTime()) / 2)).toISOString().slice(0, 10)
+  const label = formatDate(mid, true)
+  return label !== formatDate(props.balanceDate, true) && label !== formatDate(endDate.value, true) ? mid : null
+})
 const effective = computed(() => props.comparison?.projection ?? props.projection)
 const payoff = computed(() => props.payoffDate ?? (effective.value.status === 'paid-off' ? effective.value.payoffDate : undefined))
 const baselinePayoff = computed(() => props.baselinePayoffDate ?? (props.projection.status === 'paid-off' ? props.projection.payoffDate : undefined))
@@ -122,7 +130,7 @@ function describe(projection: Projection, label: string, data: { date: string; b
     </div>
     <div class="date-labels" aria-hidden="true">
       <span>{{ formatDate(balanceDate, true) }}</span>
-      <span v-if="midpoint && projection.schedule.length > 3" class="midpoint-label">{{ formatDate(midpoint.date, true) }}</span>
+      <span v-if="midpointDate" class="midpoint-label">{{ formatDate(midpointDate, true) }}</span>
       <span v-if="endDate !== balanceDate">{{ formatDate(endDate, true) }}</span>
     </div>
     <figcaption>
