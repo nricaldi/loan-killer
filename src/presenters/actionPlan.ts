@@ -523,9 +523,20 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
 
       const announcementParts: string[] = []
       if (steps?.length) {
-        announcementParts.push(...steps.map(step => `${step.label}: ${step.headline}.`))
+        announcementParts.push(...steps.map((step) => {
+          const splitDetail = step.recipients.length > 1
+            ? ` (${step.recipients.map(r => `${money(r.amountCents)} to ${r.loanName}`).join(', ')})`
+            : ''
+          return `${step.label}: ${step.headline}${splitDetail}.`
+        }))
       } else if (headline) {
-        announcementParts.push(`${headline}.`)
+        const monthlyDateSuffix = !includesOneTime
+          && includesMonthly
+          && monthlyRecipients.length === 1
+          && monthlyRecipients[0]!.amountCents === monthlyExtraCents
+          ? ` on ${firstDate}`
+          : ''
+        announcementParts.push(`${headline}${monthlyDateSuffix}.`)
       }
       if (impact.kind === 'savings') {
         const interestSpeech = impact.interestTone === 'warning'

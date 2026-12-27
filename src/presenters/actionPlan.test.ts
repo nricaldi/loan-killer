@@ -244,4 +244,36 @@ describe('actionPlan presenter', () => {
     expect(outZero.hero.impact?.kind).toBe('plan-totals')
     expect(outZero.hero.impact?.note).toContain('savings aren’t available')
   })
+
+  it('includes the payment date for full monthly extras and per-loan split details in announcements', () => {
+    const recFull = recommendPayments([loanA, loanB], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 10000,
+      date: '2025-01-01',
+      rollFreedMinimums: false,
+    }).plans.monthly!
+    const outFull = buildActionPlan(baseInput({
+      activeRecommendation: recFull,
+      selected: 'monthly',
+    }))
+    expect(outFull.announcement).toContain('Send your first $100.00 extra to Loan B on Feb 1, 2025.')
+
+    const smallA: LoanRecord = { ...loanA, principalCents: 15000, accruedInterestCents: 0, monthlyPaymentCents: 10000, annualRatePercent: 8 }
+    const recSplit = recommendPayments([smallA, loanB], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 10000,
+      date: '2025-01-01',
+      rollFreedMinimums: false,
+    }).plans.monthly!
+    const outSplit = buildActionPlan(baseInput({
+      allSortedLoans: [smallA, loanB],
+      includedLoans: [smallA, loanB],
+      activeRecommendation: recSplit,
+      selected: 'monthly',
+    }))
+    expect(outSplit.hero.steps?.[0]?.recipients.length).toBeGreaterThan(1)
+    expect(outSplit.announcement).toContain('Feb 1, 2025')
+    expect(outSplit.announcement).toContain('to Loan A')
+    expect(outSplit.announcement).toContain('to Loan B')
+  })
 })

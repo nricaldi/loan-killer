@@ -776,4 +776,166 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('#action-heading').text()).toBe('Your two-part payment plan')
     expect(wrapper.get('[data-testid="action-card"]').text()).toContain('$50.00')
   })
+
+  it('preserves an accepted goal deadline if a replacement goal fails before the first recommendation settles', async () => {
+    const recRequests: PaymentRecommendationWorkerRequest[] = []
+    const deliverRecs: ((payload: unknown) => void)[] = []
+    class StubWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: ErrorEvent) => void) | null = null
+      private isGoal: boolean
+      constructor(url: URL) {
+        this.isGoal = url.href.includes('payoffGoal')
+      }
+      postMessage(data: unknown) {
+        if (this.isGoal) {
+          const { request } = data as { request: { goalMonth: string } }
+          setTimeout(() => {
+            if (request.goalMonth === '2025-03') {
+              this.onmessage?.({ data: { result: { extraMonthlyCents: 10000, payoffDate: '2025-03-15' } } } as MessageEvent)
+            } else {
+              this.onmessage?.({ data: { error: 'This date cannot be reached.' } } as MessageEvent)
+            }
+          }, 0)
+        } else {
+          recRequests.push(data as PaymentRecommendationWorkerRequest)
+          deliverRecs.push(payload => this.onmessage?.({ data: payload } as MessageEvent))
+        }
+      }
+      terminate() {}
+    }
+    vi.stubGlobal('Worker', StubWorker)
+    try {
+      render([loan, other])
+      // Goal A succeeds, dispatching a recommendation worker request that stays pending
+      await wrapper.get('#payoff-goal-month').setValue('2025-03')
+      await vi.runAllTimersAsync()
+      expect(recRequests).toHaveLength(1)
+      expect(recRequests[0]!.request.payoffBy).toBe('2025-03-31')
+
+      // Before Goal A's recommendation settles, user tries Goal B which fails
+      await wrapper.get('#payoff-goal-month').setValue('2025-02')
+      await vi.runAllTimersAsync()
+      expect(wrapper.get('.goal-error').text()).toContain('cannot be reached')
+      expect(recRequests).toHaveLength(2)
+      expect(recRequests[1]!.request.payoffBy).toBe('2025-03-31')
+
+      // Settle the retried recommendation and confirm it resolves cleanly
+      const settled = recommendPayments(recRequests[1]!.loans, recRequests[1]!.request)
+      deliverRecs.at(-1)?.({ generation: recRequests[1]!.generation, recommendations: settled })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('does not restore a cleared goal deadline after selecting a scenario when a later goal fails (S4)', async () => {
+    const recRequests: PaymentRecommendationWorkerRequest[] = []
+    class StubWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: ErrorEvent) => void) | null = null
+      private isGoal: boolean
+      constructor(url: URL) {
+        this.isGoal = url.href.includes('payoffGoal')
+      }
+      postMessage(data: unknown) {
+        if (this.isGoal) {
+          const { request } = data as { request: { goalMonth: string } }
+          setTimeout(() => {
+            if (request.goalMonth === '2025-03') {
+              this.onmessage?.({ data: { result: { extraMonthlyCents: 10000, payoffDate: '2025-03-15' } } } as MessageEvent)
+            } else {
+              this.onmessage?.({ data: { error: 'This date cannot be reached.' } } as MessageEvent)
+            }
+          }, 0)
+        } else {
+          const req = data as PaymentRecommendationWorkerRequest
+          recRequests.push(req)
+          const settled = recommendPayments(req.loans, req.request)
+          this.onmessage?.({ data: { generation: req.generation, recommendations: settled } } as MessageEvent)
+        }
+      }
+      terminate() {}
+    }
+    vi.stubGlobal('Worker', StubWorker)
+    try {
+      render([loan, other])
+      await oneTime('100')
+      await wrapper.get('#payoff-goal-month').setValue('2025-03')
+      await vi.runAllTimersAsync()
+      expect(recRequests.at(-1)!.request.payoffBy).toBe('2025-03-31')
+
+      // Selecting a scenario clears the accepted goal deadline and recomputes without payoffBy (S5)
+      await wrapper.get('[data-scenario-id="monthly"] button').trigger('click')
+      expect(recRequests.at(-1)!.request.payoffBy).toBeUndefined()
+      expect(wrapper.get('#action-heading').text()).toContain('Send your first $100.00 extra')
+
+      // A subsequent failed goal does not restore the cleared deadline (S4)
+      await wrapper.get('#payoff-goal-month').setValue('2025-02')
+      await vi.runAllTimersAsync()
+      expect(recRequests.at(-1)!.request.payoffBy).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps the open comparison mounted with focus preserved while a post-goal scenario switch recalculates (S7)', async () => {
+    const recRequests: PaymentRecommendationWorkerRequest[] = []
+    const deliverRecs: ((payload: unknown) => void)[] = []
+    let deferRecs = false
+    class StubWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: ErrorEvent) => void) | null = null
+      private isGoal: boolean
+      constructor(url: URL) {
+        this.isGoal = url.href.includes('payoffGoal')
+      }
+      postMessage(data: unknown) {
+        if (this.isGoal) {
+          setTimeout(() => {
+            this.onmessage?.({ data: { result: { extraMonthlyCents: 10000, payoffDate: '2025-03-15' } } } as MessageEvent)
+          }, 0)
+        } else {
+          const req = data as PaymentRecommendationWorkerRequest
+          recRequests.push(req)
+          const deliver = (payload: unknown) => this.onmessage?.({ data: payload } as MessageEvent)
+          deliverRecs.push(deliver)
+          if (!deferRecs) {
+            deliver({ generation: req.generation, recommendations: recommendPayments(req.loans, req.request) })
+          }
+        }
+      }
+      terminate() {}
+    }
+    vi.stubGlobal('Worker', StubWorker)
+    try {
+      render([loan, other])
+      await oneTime('100')
+      await wrapper.get('#payoff-goal-month').setValue('2025-03')
+      await vi.runAllTimersAsync()
+
+      const details = wrapper.get<HTMLDetailsElement>('.plan-comparison').element
+      details.open = true
+      const monthlyBtn = wrapper.get<HTMLButtonElement>('[data-scenario-id="monthly"] button')
+      monthlyBtn.element.focus()
+      deferRecs = true
+      await monthlyBtn.trigger('click')
+
+      // While worker runs, comparison stays open, mounted, focused, and marked updating
+      expect(wrapper.get<HTMLDetailsElement>('.plan-comparison').element.open).toBe(true)
+      expect(document.activeElement).toBe(monthlyBtn.element)
+      expect(wrapper.get('[data-testid="extra-payment-results"]').attributes('aria-busy')).toBe('true')
+      expect(wrapper.get('.updating-note').text()).toBe('Updating options…')
+
+      // Settle worker and verify comparison remains open with updating cleared
+      const last = recRequests.at(-1)!
+      deliverRecs.at(-1)?.({ generation: last.generation, recommendations: recommendPayments(last.loans, last.request) })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get<HTMLDetailsElement>('.plan-comparison').element.open).toBe(true)
+      expect(wrapper.get('[data-testid="extra-payment-results"]').attributes('aria-busy')).toBeUndefined()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

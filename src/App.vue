@@ -63,7 +63,6 @@ const allocations = ref<CanonicalLoanAllocation[]>([])
 const activeTab = ref<WorkspaceTab>('plan')
 const highlightedLoanId = ref<string | null>(null)
 const actionAnnouncement = ref('')
-const preferActionAnnouncement = ref(false)
 const announcementSuppressed = ref(false)
 
 const overviewRef = ref<InstanceType<typeof LoanOverview> | null>(null)
@@ -100,15 +99,13 @@ const includedWarningLoans = computed(() =>
 )
 
 const announcement = computed(() => {
-  if (!portfolio.value) return `${lastAction.value} Enter a loan to see your estimate.`.trim()
+  if (!portfolio.value) return 'Enter a loan to see your estimate.'
   if (!visiblePortfolio.value) {
     const allHidden = loans.value.length === 1 ? 'Your loan is hidden.' : `All ${loans.value.length} loans are hidden.`
-    return `${lastAction.value} ${allHidden} Include a loan to see your estimate.`.trim()
+    return `${allHidden} Include a loan to see your estimate.`
   }
-  if (announcementSuppressed.value) {
-    return preferActionAnnouncement.value ? '' : lastAction.value
-  }
-  if (preferActionAnnouncement.value && actionAnnouncement.value) {
+  if (announcementSuppressed.value) return ''
+  if (actionAnnouncement.value) {
     const scenarioLabel = preview.value ? `${preview.value.label}.` : ''
     return [scenarioLabel, actionAnnouncement.value].filter(Boolean).join(' ')
   }
@@ -121,10 +118,9 @@ const announcement = computed(() => {
     : `${includedCount} of ${totalCount} loans included`
   const scenarioLabel = preview.value ? `${preview.value.label}.` : ''
   if (projection.status !== 'paid-off') {
-    return [lastAction.value, `${count}.`, scenarioLabel, 'At least one included loan does not pay off with the current payments.'].filter(Boolean).join(' ')
+    return [`${count}.`, scenarioLabel, 'At least one included loan does not pay off with the current payments.'].filter(Boolean).join(' ')
   }
   return [
-    lastAction.value,
     `${count}.`,
     scenarioLabel,
     `${money(projection.totalPaymentsCents)} estimated total to repay.`,
@@ -137,7 +133,6 @@ const announcement = computed(() => {
 function updateActionAnnouncement(text: string, suppressed: boolean) {
   actionAnnouncement.value = text
   announcementSuppressed.value = suppressed
-  preferActionAnnouncement.value = suppressed || Boolean(text)
 }
 
 async function closeEditor() {
@@ -150,7 +145,6 @@ async function closeEditor() {
 
 function recordPortfolioChange(message: string) {
   portfolioViewRevision.value++
-  preferActionAnnouncement.value = false
   if (message) lastAction.value = message
 }
 
@@ -206,7 +200,7 @@ function updateMinimum(id: string, cents: number) {
   const loan = savedLoans.value.find((loan) => loan.id === id)
   if (!loan || loan.monthlyPaymentCents === cents) return
   setLoans(savedLoans.value.map((item) => item.id === id ? { ...item, monthlyPaymentCents: cents, fromExample: false } : item))
-  recordPortfolioChange(`Updated the monthly minimum for ${loan.name}.`)
+  recordPortfolioChange(`Updated the monthly minimum for ${loan.name} to ${money(cents)}.`)
 }
 
 function updatePreview(portfolio: PortfolioProjection | null, label: string) {
@@ -217,7 +211,6 @@ async function recoverStorage(replace: boolean) {
   if (replace) replaceSavedCopy()
   else retrySaving()
   if (!storageIssue.value) {
-    preferActionAnnouncement.value = false
     lastAction.value = 'Saved in this browser.'
     await nextTick()
     addButton.value?.focus()
@@ -345,7 +338,8 @@ async function reviewMinimums() {
         @replace="recoverStorage(true)"
       />
 
-      <p class="sr-only" role="status" aria-live="polite" aria-atomic="true">{{ announcement }}</p>
+      <p class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="plan-status">{{ announcement }}</p>
+      <div class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="portfolio-status">{{ lastAction }}</div>
     </main>
   </div>
 </template>

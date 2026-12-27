@@ -67,6 +67,7 @@ const fullPayoff = shallowRef<(ReturnType<typeof payoffToday> & { requestedOneTi
 const lastValidRequest = ref<{ oneTimeCents: number; extraMonthlyCents: number; usedFullPayoffSource: 'goal' | 'budget' | null; payoffBy?: string } | null>(null)
 type FullPayoffSnapshot = { oneTimeAmount: string; oneTimeEnabled: boolean; monthlyAmount: string; monthlyEnabled: boolean }
 let preFullPayoff: FullPayoffSnapshot | null = null
+let acceptedGoal: { oneTimeCents: number; extraMonthlyCents: number; payoffBy: string } | null = null
 
 const comparison = usePaymentComparison()
 
@@ -222,8 +223,12 @@ function matchesLastSettledAmounts() {
 function restoreComparisonAfterGoalAbort() {
   if (!props.loans.length || hasInvalidDraft.value || unavailable.value) return
   const sameAmounts = matchesLastSettledAmounts()
-  if (sameAmounts && lastValidRequest.value?.payoffBy) {
-    goalMonth.value = lastValidRequest.value.payoffBy.slice(0, 7)
+  if (
+    acceptedGoal
+    && enteredOneTimeCents.value === acceptedGoal.oneTimeCents
+    && enteredMonthlyCents.value === acceptedGoal.extraMonthlyCents
+  ) {
+    goalMonth.value = acceptedGoal.payoffBy.slice(0, 7)
   }
   void compare(false, sameAmounts, false, 'immediate')
 }
@@ -240,6 +245,7 @@ function updateAmount(id: number, value: string, source: MoneyChangeSource) {
       : 'immediate'
   card.amount = value
   const changed = total(card.kind) !== before
+  if (changed) acceptedGoal = null
   if (wasGoalBusy || changed) cancelGoal()
   if (card.kind === 'one-time' && changed) preFullPayoff = null
   if (wasGoalBusy && !changed) restoreComparisonAfterGoalAbort()
@@ -262,6 +268,7 @@ function toggleAmount(id: number) {
   nextChangeMode = 'immediate'
   card.enabled = !card.enabled
   const changed = total(card.kind) !== before
+  if (changed) acceptedGoal = null
   if (wasGoalBusy || changed) cancelGoal()
   if (wasGoalBusy && !changed) restoreComparisonAfterGoalAbort()
 }
@@ -273,6 +280,7 @@ function resetExtras() {
   fullPayoffSource.value = null
   fullPayoff.value = null
   preFullPayoff = null
+  acceptedGoal = null
   lastValidRequest.value = null
   recommendations.value = null
   errors.value = {}
@@ -309,6 +317,7 @@ function previewFullPayoffFromBudget() {
   if (oneTimeCents < quote.totalCents) return
   cancelGoal()
   comparison.cancel()
+  acceptedGoal = null
   fullPayoffSource.value = 'budget'
   fullPayoff.value = { ...quote, requestedOneTimeCents: oneTimeCents, requestedMonthlyCents: extraMonthlyCents }
   recommendations.value = null
@@ -326,9 +335,14 @@ function exitBudgetFullPayoff() {
 
 function selectScenario(scenario: ExtraScenarioId) {
   const wasGoalBusy = goalBusy.value
+  const hadGoal = acceptedGoal !== null || goalMonth.value !== ''
+  acceptedGoal = null
+  if (lastValidRequest.value?.payoffBy) {
+    lastValidRequest.value = { ...lastValidRequest.value, payoffBy: undefined }
+  }
   cancelGoal()
   selected.value = scenario
-  if (wasGoalBusy && !hasInvalidDraft.value) {
+  if ((wasGoalBusy || hadGoal) && !hasInvalidDraft.value) {
     void compare(false, true, false, 'immediate')
   }
 }
@@ -343,7 +357,7 @@ function focusRecommendation() {
 function setGoal(month: string) {
   const wasGoalBusy = goalBusy.value
   cancelGoal()
-  if (!month || !props.loans.length) { if (wasGoalBusy) restoreComparisonAfterGoalAbort(); return }
+  if (!month || !props.loans.length) { acceptedGoal = null; if (wasGoalBusy) restoreComparisonAfterGoalAbort(); return }
   try { goalMonthEnd(month) } catch { goalStatus.value = 'Choose a valid payoff month.'; if (wasGoalBusy) restoreComparisonAfterGoalAbort(); return }
   if (month < goalAnchor.value.slice(0, 7)) { goalStatus.value = 'Choose this month or later.'; if (wasGoalBusy) restoreComparisonAfterGoalAbort(); return }
   const date = today()
@@ -410,6 +424,11 @@ function setGoal(month: string) {
     const lumpUnchanged = previousEffectiveLump === nextEffectiveLump
     monthly.enabled = true
     goalMonth.value = message.result.payoffDate.slice(0, 7)
+    acceptedGoal = {
+      oneTimeCents: nextEffectiveLump ?? 0,
+      extraMonthlyCents: message.result.extraMonthlyCents,
+      payoffBy: goalMonthEnd(goalMonth.value),
+    }
     const unchanged = previousEffectiveMonthly === message.result.extraMonthlyCents
     monthly.amount = (message.result.extraMonthlyCents / 100).toFixed(2)
     if ((unchanged && lumpUnchanged) || wasFullPayoff !== fullPayoffMode.value) {
@@ -590,9 +609,13 @@ watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonth
   const mode: ComparisonScheduleMode = loansChanged ? 'immediate' : nextChangeMode
   nextChangeMode = 'immediate'
 
-  if (termsChanged && lastValidRequest.value?.payoffBy) {
-    lastValidRequest.value = { ...lastValidRequest.value, payoffBy: undefined }
+  if (termsChanged) {
+    acceptedGoal = null
+    if (lastValidRequest.value?.payoffBy) {
+      lastValidRequest.value = { ...lastValidRequest.value, payoffBy: undefined }
+    }
   }
+  if (!loans.length) acceptedGoal = null
   if (termsChanged || (!loansChanged && !applyingGoal)) cancelGoal()
 
   if (loansChanged) {
@@ -706,7 +729,7 @@ defineExpose({ stopMotion })
     />
 
     <details
-      v-if="result && !hasInvalidDraft && !comparison.isUpdating.value && !goalBusy && result.request.oneTimeCents > 0 && result.request.extraMonthlyCents > 0"
+      v-if="result && !hasInvalidDraft && !goalBusy && result.request.oneTimeCents > 0 && result.request.extraMonthlyCents > 0"
       class="plan-comparison"
     >
       <summary>Compare payment options</summary>
@@ -714,6 +737,7 @@ defineExpose({ stopMotion })
         v-if="comparisonResult"
         :result="comparisonResult"
         :selected="selected"
+        :updating="comparison.isUpdating.value"
         @select="selectScenario"
         @view-answer="focusRecommendation"
       />
