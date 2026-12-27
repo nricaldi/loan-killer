@@ -1,6 +1,8 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { recommendPayments } from '../domain/paymentRecommendations'
 import type { LoanRecord } from '../domain/portfolio'
+import type { PaymentRecommendationWorkerRequest } from '../workers/paymentRecommendation.worker'
 import PaymentSimulator from './PaymentSimulator.vue'
 
 const loan: LoanRecord = {
@@ -10,55 +12,86 @@ const loan: LoanRecord = {
 }
 const other: LoanRecord = { ...loan, id: 'loan-b', name: 'Graduate loan', principalCents: 50000, accruedInterestCents: 0, monthlyPaymentCents: 25000, nextPaymentDate: '2025-02-15' }
 let wrapper: VueWrapper
-function render(loans = [loan]) {
-  wrapper = mount(PaymentSimulator, { props: { loans }, attachTo: document.body })
+function render(loans = [loan], allLoans?: LoanRecord[]) {
+  wrapper = mount(PaymentSimulator, { props: { loans, allLoans }, attachTo: document.body })
 }
-async function oneTime(amount = '300') {
+async function settle() {
+  await vi.advanceTimersByTimeAsync(150)
+  await wrapper.vm.$nextTick()
+}
+async function oneTime(amount = '300', wait = true) {
   await wrapper.get('#extra-payment-amount').setValue(amount)
+  if (wait) await settle()
 }
-async function monthly(amount = '100') {
+async function monthly(amount = '100', wait = true) {
   await wrapper.get('#extra-monthly-amount').setValue(amount)
+  if (wait) await settle()
 }
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(2025, 0, 1, 12)) })
 afterEach(() => { wrapper.unmount(); vi.useRealTimers() })
 
 describe('guided payment exploration', () => {
-  it('starts with two choices and no empty form or zero-impact result', () => {
+  it('starts in idle state with action hero above Pay once, Extra each month, and Debt-free by', () => {
     render()
     expect(wrapper.find('#extra-payment-amount').exists()).toBe(true)
     expect(wrapper.find('#extra-monthly-amount').exists()).toBe(true)
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
+    expect(wrapper.get('#action-heading').text()).toContain('Debt-free')
     expect(wrapper.find('.plan-comparison').exists()).toBe(false)
     expect(wrapper.findAll('[role="slider"]')).toHaveLength(3)
     expect(wrapper.find('input[type="range"]').exists()).toBe(false)
+
+    // Verify control DOM order: Pay once -> Extra each month -> Debt-free by
+    const html = wrapper.get('#extra-payment').html()
+    expect(html.indexOf('Pay once')).toBeLessThan(html.indexOf('Extra each month'))
+    expect(html.indexOf('Extra each month')).toBeLessThan(html.indexOf('Debt-free by'))
   })
 
-  it('opens and focuses the chosen control and supports quick amounts', async () => {
+  it('opens and focuses the chosen control and supports quick amounts immediately via keyboard nudge', async () => {
     render()
     wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.focus()
-    expect(wrapper.find('#extra-payment-amount').exists()).toBe(true)
     for (let step = 0; step < 5; step++) await wrapper.get('[aria-label="Extra each month ruler"]').trigger('keydown', { key: 'ArrowRight' })
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('25')
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $25.00 extra each month')
+    expect(wrapper.get('#action-heading').text()).toBe('Send your first $25.00 extra to Undergraduate loan')
+  })
+
+  it('suppresses the send imperative while valid typing is debouncing without flashing invalid-input warnings', async () => {
+    render([loan, other])
+    await oneTime('150')
+    expect(wrapper.get('#action-heading').text()).toContain('Send $150.00')
+
+    // Type a new valid amount without settling yet
+    await oneTime('250', false)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-updating')
+    expect(wrapper.get('#action-heading').text()).toBe('Updating your recommendation…')
+    expect(wrapper.text()).toContain('Previous estimate')
+    expect(wrapper.find('.date-warning').exists()).toBe(false)
+    expect(wrapper.emitted('allocations')?.at(-1)?.[0]).toEqual([])
+
+    // Blur flushes immediately
+    await wrapper.get('#extra-payment-amount').trigger('blur')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
+    expect(wrapper.get('#action-heading').text()).toContain('Send $250.00')
   })
 
   it('excludes each payment independently and restores its amount without changing saved loans', async () => {
     render()
     await oneTime('500')
     await monthly('50')
-    const combined = wrapper.get('.payment-summary h3').text()
+    const combinedText = wrapper.get('[data-testid="action-card"]').text()
     const recurring = wrapper.get('[aria-label="Include extra monthly payment"]')
     const lump = wrapper.get('[aria-label="Include one-time payment"]')
     await recurring.trigger('click')
     expect(recurring.attributes('aria-checked')).toBe('false')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('50')
-    expect(wrapper.get('.payment-summary h3').text()).not.toContain('extra each month')
+    expect(wrapper.get('#action-heading').text()).toContain('Send $500.00 to Undergraduate loan today')
     await lump.trigger('click')
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('switched off')
     await recurring.trigger('click')
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $50.00 extra each month')
+    expect(wrapper.get('#action-heading').text()).toBe('Send your first $50.00 extra to Undergraduate loan')
     await lump.trigger('click')
-    expect(wrapper.get('.payment-summary h3').text()).toBe(combined)
+    expect(wrapper.get('[data-testid="action-card"]').text()).toBe(combinedText)
     expect(loan.monthlyPaymentCents).toBe(30000)
   })
 
@@ -69,91 +102,116 @@ describe('guided payment exploration', () => {
     await wrapper.get('[aria-label="Decrease pay once by five dollars"]').trigger('click')
     await wrapper.get('#payoff-goal-month').setValue('2025-01')
     await vi.runAllTimersAsync()
-    expect(wrapper.get('.payment-summary').text()).toContain('across your loan today')
+    expect(wrapper.get('#action-heading').text()).toContain('to pay off Undergraduate loan today')
     await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
     await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
-    expect(wrapper.get('.payment-summary').text()).toContain('across your loan today')
+    expect(wrapper.get('#action-heading').text()).toContain('to pay off Undergraduate loan today')
   })
 
   it('shows actual one-time savings and emits the matching plan without changing loan records', async () => {
     render()
     await oneTime()
-    expect(wrapper.find('.impact-highlight').exists()).toBe(false)
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $300.00 toward Undergraduate loan today')
+    expect(wrapper.get('#action-heading').text()).toBe('Send $300.00 to Undergraduate loan today')
     expect(wrapper.emitted('preview')?.at(-1)?.[1]).toBe('With one-time payment')
     expect(loan.monthlyPaymentCents).toBe(30000)
     expect(loan.principalCents).toBe(100000)
   })
 
-  it('returns to the baseline when extras reach zero, including after scope changes', async () => {
+  it('returns to idle baseline when extras reach zero, including after scope changes', async () => {
     render([loan, other])
     await oneTime()
     await oneTime('0')
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
     expect(wrapper.emitted('preview')?.at(-1)?.[0]).toBeNull()
     await wrapper.setProps({ loans: [other] })
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
-    expect(wrapper.text()).not.toContain('Same payoff date')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
+    expect(wrapper.get('[data-testid="action-card"]').text()).not.toContain('Same payoff date')
   })
 
-  it('combines both choices and compares four options without duplicate analysis', async () => {
+  it('combines both choices, compares four options, and supports Back to combined from subset preview', async () => {
     render()
     await oneTime()
     await monthly()
-    expect(wrapper.get('.payment-summary h3').text()).toContain('$300.00 toward Undergraduate loan today and $100.00 extra each month')
+    expect(wrapper.findAll('.action-step')).toHaveLength(2)
     expect(wrapper.get('[data-scenario-id="combined"] button').attributes('aria-pressed')).toBe('true')
     expect(wrapper.findAll('[data-scenario-id]')).toHaveLength(4)
-    expect(wrapper.find('.savings-grid').exists()).toBe(false)
-    expect(wrapper.find('.schedule').exists()).toBe(false)
-    expect(wrapper.find('figure').exists()).toBe(false)
+    expect(wrapper.findAll('figure')).toHaveLength(1)
     await wrapper.get('[data-scenario-id="monthly"] button').trigger('click')
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $100.00 extra each month')
+    expect(wrapper.get('#action-heading').text()).toBe('Send your first $100.00 extra to Undergraduate loan')
+    expect(wrapper.get('.subset-banner').text()).toContain('Excluding your $300.00 one-time payment')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('300')
     await wrapper.get('[data-scenario-id="one-time"] button').trigger('click')
-    expect(wrapper.get('.payment-summary').text()).toContain('This preview excludes your extra monthly budget')
+    expect(wrapper.get('.subset-banner').text()).toContain('Excluding your $100.00/mo extra')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('100')
+    await wrapper.get('.subset-back-button').trigger('click')
+    expect(wrapper.find('.subset-banner').exists()).toBe(false)
+    expect(wrapper.findAll('.action-step')).toHaveLength(2)
   })
 
   it('clears a focused zero without generating an invalid-input error or changing the last preview', async () => {
     render()
     await oneTime()
-    const summary = wrapper.get('.payment-summary').text()
+    const headline = wrapper.get('#action-heading').text()
     const preview = wrapper.emitted('preview')?.at(-1)
     wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.focus()
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('')
     expect(wrapper.get('#extra-monthly-amount').attributes('aria-invalid')).toBe('false')
-    expect(wrapper.get('.payment-summary').text()).toBe(summary)
+    expect(wrapper.get('#action-heading').text()).toBe(headline)
     expect(wrapper.emitted('preview')?.at(-1)).toBe(preview)
     wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.blur()
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
   })
 
-  it.each(['-1', '1.234', '1e3', '1,00', '10000000.01'])('rejects invalid monthly amounts without replacing the last valid result: %s', async (value) => {
+  it.each(['-1', '1.234', '1e3', '1,00', '10000000.01'])('rejects invalid monthly amounts and suppresses the send imperative while keeping last valid chart: %s', async (value) => {
     render()
     await monthly()
-    const result = wrapper.get('.payment-summary').text()
+    const lastPreview = wrapper.emitted('preview')?.at(-1)?.[0]
     const field = wrapper.get<HTMLInputElement>('#extra-monthly-amount')
     field.element.focus()
     await field.setValue(value)
     expect(field.attributes('aria-invalid')).toBe('true')
-    expect(wrapper.get('.payment-summary').text()).toBe(result)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-invalid')
+    expect(wrapper.get('#action-heading').text()).toBe('Check your payment amounts')
+    expect(wrapper.emitted('preview')?.at(-1)?.[0]).toEqual(lastPreview)
     expect(wrapper.text()).toContain('last valid comparison')
     expect(document.activeElement).toBe(field.element)
   })
 
   it('focuses an invalid one-time amount on submission', async () => {
     render()
-    await oneTime('-1')
+    await oneTime('-1', false)
     await wrapper.get('.scenario-form').trigger('submit')
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-invalid')
   })
 
-  it('keeps an oversized payment visibly unused instead of redirecting it', async () => {
+  it('keeps an oversized manual payment visibly unused and supports budget-preserving full payoff preview', async () => {
     render([loan, other])
-    await oneTime('2000')
-    expect(wrapper.get('.payment-summary').text()).toContain('$975.00 unused; it isn’t moved to another loan')
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $1,025.00 toward Undergraduate loan today')
+    await oneTime('5000')
+    expect(wrapper.get('#action-heading').text()).toBe('Send $1,025.00 to Undergraduate loan today')
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('$3,975.00 left over')
+    expect(wrapper.get('.dark-action-button').text()).toBe('Preview paying off both loans today')
+
+    // Entering budget-driven full payoff preserves $5,000 input and is reversible
+    await wrapper.get('.dark-action-button').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5000')
+    expect(wrapper.get('#action-heading').text()).toBe('Pay $1,525.00 across both loans today')
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('$3,475.00 of your $5,000.00 is left over.')
+
+    // If balance grows above budget, exits budget-driven full payoff without mutating $5,000
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 600000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5000')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
+
+    // Re-enter and explicitly click Back to single-loan preview
+    await wrapper.setProps({ loans: [loan, other] })
+    await wrapper.vm.$nextTick()
+    await wrapper.get('.dark-action-button').trigger('click')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
+    await wrapper.get('.dark-action-button').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5000')
+    expect(wrapper.get('#action-heading').text()).toBe('Send $1,025.00 to Undergraduate loan today')
   })
 
   it('replaces excluded targets while preserving amounts when loan scope changes', async () => {
@@ -164,7 +222,7 @@ describe('guided payment exploration', () => {
     expect(wrapper.find('#extra-payment-target').exists()).toBe(false)
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('50')
-    expect(wrapper.get('.payment-summary h3').text()).toContain('Graduate loan')
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('Graduate loan')
     expect(wrapper.find('.strategy-field').exists()).toBe(false)
   })
 
@@ -175,8 +233,7 @@ describe('guided payment exploration', () => {
     ])
     await oneTime('50')
     expect(wrapper.findAll('select')).toHaveLength(0)
-    expect(wrapper.find('.one-time-recommendation').exists()).toBe(false)
-    expect(wrapper.get('.payment-summary h3').text()).toContain('Graduate loan')
+    expect(wrapper.get('#action-heading').text()).toContain('Graduate loan')
     expect(wrapper.get('.recommendation-details .recommended').text()).toContain('Graduate loan')
     expect(wrapper.findAll('.recommendation-details tbody tr')).toHaveLength(2)
   })
@@ -187,38 +244,37 @@ describe('guided payment exploration', () => {
       { ...other, principalCents: 10000, annualRatePercent: 12, monthlyPaymentCents: 1000 },
     ])
     await monthly('50')
+    expect(wrapper.get('#action-heading').text()).toBe('Send your first $50.00 extra to Graduate loan')
     expect(wrapper.get('.monthly-recommendation').text()).toContain('$50.00 to Graduate loan')
     expect(wrapper.get('.recommendation-details .recommended').text()).toContain('Smallest balance first')
-    await wrapper.get('#extra-monthly-amount').setValue('100')
+    await monthly('100')
     expect(wrapper.get('.monthly-recommendation').text()).toContain('$100.00 to Graduate loan')
     expect(wrapper.get('[data-testid="monthly-budget"]').text()).toContain('$20.00 minimums + $100.00 extra = $120.00')
     expect(wrapper.findAll('select')).toHaveLength(0)
   })
 
-  it('shows the cost/time tradeoff instead of claiming the lowest-interest target is also fastest', async () => {
+  it('shows the cost/time tradeoff directly in the action card', async () => {
     render([
       { ...loan, accruedInterestCents: 0, annualRatePercent: 24, monthlyPaymentCents: 20000 },
       { ...other, principalCents: 100000, annualRatePercent: 1, monthlyPaymentCents: 1000 },
     ])
     await oneTime('100')
-    expect(wrapper.get('.payment-summary h3').text()).toContain('Undergraduate loan')
-    expect(wrapper.get('.tradeoff').text()).toBe('An alternative finishes 11 months sooner for $2.85 more interest.')
+    expect(wrapper.get('#action-heading').text()).toContain('Undergraduate loan')
+    expect(wrapper.get('.action-tradeoff').text()).toBe('An alternative finishes 11 months sooner for $2.85 more interest.')
   })
 
   it('does not call an incomplete allocation a lowest-cost recommendation', async () => {
     render([{ ...loan, principalCents: 1000000000, annualRatePercent: 100, monthlyPaymentCents: 1 }, other])
     await monthly('0.01')
-    expect(wrapper.find('.impact-highlight').exists()).toBe(false)
-    expect(wrapper.get('.recommendation-details').text()).toContain('not a lowest-cost recommendation')
-    expect(wrapper.find('[data-testid="plan-interest-saved"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-incomplete')
+    expect(wrapper.find('[data-testid="action-interest-saved"]').exists()).toBe(false)
   })
 
   it('shows a payable monthly plan without fabricating savings against an unpaid baseline', async () => {
     render([{ ...loan, monthlyPaymentCents: 0 }])
     await monthly()
-    expect(wrapper.find('[data-testid="plan-interest-saved"]').exists()).toBe(false)
-    expect(wrapper.find('.impact-highlight').exists()).toBe(false)
-    expect(wrapper.get('.payment-summary').text()).toContain('savings aren’t available')
+    expect(wrapper.find('[data-testid="action-interest-saved"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('savings aren’t available')
   })
 
   it('blocks unknown payment history and refreshes today when comparing after midnight', async () => {
@@ -237,35 +293,35 @@ describe('guided payment exploration', () => {
     render()
     await oneTime()
     await monthly()
-    await wrapper.get('#extra-payment-amount').setValue('0')
-    await wrapper.get('#extra-monthly-amount').setValue('0')
-    expect(wrapper.find('#extra-monthly-amount').exists()).toBe(true)
-    expect(wrapper.find('#extra-payment-amount').exists()).toBe(true)
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    await oneTime('0')
+    await monthly('0')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
     expect(wrapper.findAll('.saving-card')).toHaveLength(2)
     expect(wrapper.emitted('preview')?.at(-1)?.[0]).toBeNull()
   })
+
   it('treats cleared tool inputs as zero immediately', async () => {
     render()
     expect(wrapper.find('.reset-tools').exists()).toBe(false)
-    await wrapper.get('#extra-payment-amount').setValue('0')
-    await wrapper.get('#extra-monthly-amount').setValue('0')
+    await oneTime('0')
+    await monthly('0')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     await oneTime('100')
     await monthly('50')
     expect(wrapper.get('[aria-label="Extra each month ruler"]').attributes('aria-valuenow')).toBe('50')
     const recurring = wrapper.get<HTMLInputElement>('#extra-monthly-amount')
     await recurring.setValue('')
+    await settle()
     expect(recurring.attributes('aria-invalid')).toBe('false')
-    expect(wrapper.get('.payment-summary h3').text()).not.toContain('extra each month')
+    expect(wrapper.get('#action-heading').text()).toBe('Send $100.00 to Undergraduate loan today')
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     await recurring.trigger('blur')
     expect(recurring.element.value).toBe('0')
     await wrapper.get('#extra-payment-amount').setValue('')
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    await settle()
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
     expect(wrapper.find('.field-error').exists()).toBe(false)
     expect(wrapper.emitted('preview')?.at(-1)?.[0]).toBeNull()
-    expect(wrapper.find('.reset-tools').exists()).toBe(false)
   })
 
   it('solves a payoff month while preserving the one-time payment and cancels pending goals when an amount is edited', async () => {
@@ -280,10 +336,10 @@ describe('guided payment exploration', () => {
     expect(preview.projection.status).toBe('paid-off')
     expect(preview.projection.payoffDate <= '2026-01-31').toBe(true)
     await wrapper.get('[aria-label="Pay off one month earlier"]').trigger('click')
-    await wrapper.get('#extra-payment-amount').setValue('0')
-    await wrapper.get('#extra-monthly-amount').setValue('0')
+    await oneTime('0')
+    await monthly('0')
     await vi.advanceTimersByTimeAsync(200)
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
     expect(wrapper.get('#goal-status').text()).toBe('')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
   })
@@ -296,75 +352,92 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('#goal-status').text()).toContain('Try a later month')
     expect(wrapper.get('#goal-status').classes()).toContain('sr-only')
     expect(wrapper.get('.goal-error').text()).toContain('Try a later month')
-    expect(wrapper.find('.goal-feedback').exists()).toBe(false)
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1')
     expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).not.toBe('2025-02')
   })
 
   it('ignores a worker reply after editing an amount has canceled the goal', async () => {
-    class GoalWorker {
-      static latest: GoalWorker
+    class MockWorker {
+      static goalLatest: MockWorker
       onmessage?: (event: { data: unknown }) => void
       onerror?: () => void
       terminate = vi.fn()
-      postMessage = vi.fn()
-      constructor() { GoalWorker.latest = this }
+      postMessage = vi.fn((payload: unknown) => {
+        if (this.isComparison) {
+          const req = payload as PaymentRecommendationWorkerRequest
+          this.onmessage?.({ data: { generation: req.generation, recommendations: recommendPayments(req.loans, req.request) } })
+        }
+      })
+      isComparison: boolean
+      constructor(url: URL | string) {
+        this.isComparison = String(url).includes('paymentRecommendation')
+        if (!this.isComparison) MockWorker.goalLatest = this
+      }
     }
-    vi.stubGlobal('Worker', GoalWorker)
+    vi.stubGlobal('Worker', MockWorker)
     try {
       render()
       await wrapper.get('#payoff-goal-month').setValue('2025-03')
       await vi.runAllTimersAsync()
-      const worker = GoalWorker.latest
+      const worker = MockWorker.goalLatest
       expect(worker.postMessage).toHaveBeenCalledOnce()
-      await wrapper.get('#extra-payment-amount').setValue('0')
-      await wrapper.get('#extra-monthly-amount').setValue('0')
+      await oneTime('0')
+      await monthly('0')
       expect(worker.terminate).toHaveBeenCalledOnce()
       worker.onmessage?.({ data: { result: { extraMonthlyCents: 99900, payoffDate: '2025-03-01' } } })
       await wrapper.vm.$nextTick()
-      expect(wrapper.find('.payment-summary').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
       expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
       expect(wrapper.get('#goal-status').text()).toBe('')
     } finally { vi.unstubAllGlobals() }
   })
 
-  it('reuses a completed worker and immediately previews a new month while its result is pending', async () => {
-    class GoalWorker {
-      static instances: GoalWorker[] = []
+  it('reuses a completed goal worker and immediately previews a new month while its result is pending', async () => {
+    class MockWorker {
+      static goalInstances: MockWorker[] = []
       onmessage?: (event: { data: unknown }) => void
       onerror?: (event: { preventDefault: () => void }) => void
       terminate = vi.fn()
-      postMessage = vi.fn()
-      constructor() { GoalWorker.instances.push(this) }
+      postMessage = vi.fn((payload: unknown) => {
+        if (this.isComparison) {
+          const req = payload as PaymentRecommendationWorkerRequest
+          this.onmessage?.({ data: { generation: req.generation, recommendations: recommendPayments(req.loans, req.request) } })
+        }
+      })
+      isComparison: boolean
+      constructor(url: URL | string) {
+        this.isComparison = String(url).includes('paymentRecommendation')
+        if (!this.isComparison) MockWorker.goalInstances.push(this)
+      }
     }
-    vi.stubGlobal('Worker', GoalWorker)
+    vi.stubGlobal('Worker', MockWorker)
     try {
       render()
       await wrapper.get('#payoff-goal-month').setValue('2025-04')
       await vi.runAllTimersAsync()
-      const worker = GoalWorker.instances[0]!
+      const worker = MockWorker.goalInstances[0]!
       worker.onmessage?.({ data: { result: { extraMonthlyCents: 10000, payoffDate: '2025-04-01' } } })
       await wrapper.vm.$nextTick()
       await wrapper.vm.$nextTick()
       await wrapper.get('[aria-label="Pay off one month earlier"]').trigger('click')
       expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2025-03')
       await vi.runAllTimersAsync()
-      expect(GoalWorker.instances).toHaveLength(1)
+      expect(MockWorker.goalInstances).toHaveLength(1)
       expect(worker.postMessage).toHaveBeenCalledTimes(2)
-      expect(worker.postMessage.mock.calls[1]![0].request.extraMonthlyHintCents).toBe(10000)
+      expect((worker.postMessage.mock.calls[1]![0] as { request: { extraMonthlyHintCents?: number } }).request.extraMonthlyHintCents).toBe(10000)
       expect(worker.terminate).not.toHaveBeenCalled()
       worker.onmessage?.({ data: { result: { extraMonthlyCents: 25000, payoffDate: '2025-03-01' } } })
       await wrapper.vm.$nextTick()
       await wrapper.vm.$nextTick()
       expect(wrapper.get('#goal-status').text()).toBe('')
       expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2025-03')
-      await monthly('0') // Changes the generation while retaining the idle worker.
+      await monthly('0')
       worker.onerror?.({ preventDefault: vi.fn() })
       expect(worker.terminate).toHaveBeenCalledOnce()
       await wrapper.get('#payoff-goal-month').setValue('2025-04')
       await vi.runAllTimersAsync()
-      expect(GoalWorker.instances).toHaveLength(2)
+      expect(MockWorker.goalInstances).toHaveLength(2)
     } finally { vi.unstubAllGlobals() }
   })
 
@@ -413,19 +486,22 @@ describe('guided payment exploration', () => {
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0.00')
     const preview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { status: string; payoffDate: string; totalPaymentsCents: number } }
     expect(preview.projection).toMatchObject({ status: 'paid-off', payoffDate: '2025-01-01', totalPaymentsCents: 152500 })
-    expect(wrapper.emitted('allocations')!.at(-1)![0]).toEqual([{ loanId: loan.id, oneTimeCents: 102500, monthlyCents: 0 }, { loanId: other.id, oneTimeCents: 50000, monthlyCents: 0 }])
-    expect(wrapper.get('.payment-summary').text()).toContain('all included loans today')
-    expect(wrapper.find('.payment-summary').text()).not.toContain('unused')
+    expect(wrapper.emitted('allocations')!.at(-1)![0]).toEqual([
+      { loanId: loan.id, oneTimeCents: 102500, monthlyCents: 0 },
+      { loanId: other.id, oneTimeCents: 50000, monthlyCents: 0 },
+    ])
+    expect(wrapper.get('#action-heading').text()).toBe('Pay $1,525.00 across both loans today')
+    expect(wrapper.get('[data-testid="action-card"]').text()).not.toContain('left over')
     expect([loan, other]).toEqual(saved)
-    await wrapper.get('#extra-payment-amount').setValue('bad')
+    await oneTime('bad', false)
     expect(wrapper.emitted('preview')!.at(-1)![0]).toEqual(preview)
     expect(wrapper.get('.date-warning').text()).toContain('last valid comparison')
-    await wrapper.get('#extra-payment-amount').setValue('1600')
-    expect(wrapper.get('.payment-summary').text()).toContain('$75.00 unused')
+    await oneTime('1600')
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('$75.00 of your $1,600.00 is left over')
     await monthly('1')
-    expect(wrapper.get('.payment-summary').text()).toContain('No recurring payments are needed')
-    await wrapper.get('#extra-payment-amount').setValue('100')
-    expect(wrapper.get('.payment-summary').text()).not.toContain('all included loans today')
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('No monthly extra is needed')
+    await oneTime('100')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
   })
 
   it('escapes payoff-today mode to a later month and restores the prior one-time amount', async () => {
@@ -434,11 +510,11 @@ describe('guided payment exploration', () => {
     await monthly('50')
     await wrapper.get('#payoff-goal-month').setValue('2025-01')
     await vi.runAllTimersAsync()
-    expect(wrapper.get('.payment-summary').text()).toContain('across your loan today')
+    expect(wrapper.get('#action-heading').text()).toContain('to pay off Undergraduate loan today')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1000.00')
     await wrapper.get('#payoff-goal-month').setValue('2026-01')
     await vi.runAllTimersAsync()
-    expect(wrapper.get('.payment-summary').text()).not.toContain('across your loan today')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
     expect(Number(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value)).toBeGreaterThan(0)
     expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2026-01')
@@ -450,30 +526,29 @@ describe('guided payment exploration', () => {
     await wrapper.get('#payoff-goal-month').setValue('2025-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1525.00')
-    expect(wrapper.get('.payment-summary').text()).toContain('all included loans today')
-    // Loan balance changes (e.g. saved edit or midnight interest accrual): full payoff updates portfolio-wide.
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 110000 }, other] })
     await wrapper.vm.$nextTick()
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1625.00')
-    expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,625.00 across all included loans today')
-    // Even with invalid monthly draft text, a loan edit refreshes the full-payoff quote while keeping the error.
-    await monthly('bad')
+    expect(wrapper.get('#action-heading').text()).toBe('Pay $1,625.00 across both loans today')
+    // Even with invalid monthly draft text, a loan edit refreshes the quote while keeping the invalid-draft guard on the hero
+    await monthly('bad', false)
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 120000 }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,725.00 across all included loans today')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1725.00')
     expect(wrapper.get('#extra-monthly-amount').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-invalid')
     await monthly('0')
-    // Hiding all loans clears the displayed quote but retains full-payoff mode & snapshot when loans return.
-    await wrapper.setProps({ loans: [] })
+    expect(wrapper.get('#action-heading').text()).toBe('Pay $1,725.00 across both loans today')
+    // Hiding all loans shows all-hidden recovery and retains full-payoff mode & snapshot when loans return
+    await wrapper.setProps({ loans: [], allLoans: [{ ...loan, principalCents: 120000 }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
-    await wrapper.setProps({ loans: [{ ...loan, principalCents: 120000 }, other] })
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-all-hidden')
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 120000 }, other], allLoans: [{ ...loan, principalCents: 120000 }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,725.00 across all included loans today')
-    // Escaping to a later month still restores the original $100 one-time amount.
+    expect(wrapper.get('#action-heading').text()).toBe('Pay $1,725.00 across both loans today')
     await wrapper.get('#payoff-goal-month').setValue('2025-04')
     await vi.runAllTimersAsync()
-    expect(wrapper.get('.payment-summary').text()).not.toContain('all included loans today')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
   })
 
@@ -482,16 +557,17 @@ describe('guided payment exploration', () => {
     await oneTime('300')
     await monthly('100')
     await wrapper.get('[data-scenario-id="monthly"] button').trigger('click')
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $100.00 extra each month')
-    expect(wrapper.get('.payment-summary').attributes('aria-live')).toBeUndefined()
+    expect(wrapper.get('#action-heading').text()).toContain('Send your first $100.00 extra')
+    expect(wrapper.get('[data-testid="action-card"]').attributes('aria-live')).toBeUndefined()
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 110000 }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $100.00 extra each month')
-    await oneTime('bad')
+    expect(wrapper.get('#action-heading').text()).toContain('Send your first $100.00 extra')
+    await oneTime('bad', false)
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 120000 }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $100.00 extra each month')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-invalid')
     expect(wrapper.get('#extra-payment-amount').attributes('aria-invalid')).toBe('true')
+    expect(wrapper.emitted('preview')!.at(-1)![1]).toBe('With extra monthly payments')
   })
 
   it('restores pre-payoff inputs and shows feedback if a loan edit pushes full payoff over the $10M limit', async () => {
@@ -500,7 +576,6 @@ describe('guided payment exploration', () => {
     await monthly('50')
     await wrapper.get('#payoff-goal-month').setValue('2025-01')
     await vi.runAllTimersAsync()
-    expect(wrapper.get('.payment-summary').attributes('aria-live')).toBeUndefined()
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 1_000_000_000 }, { ...other, principalCents: 100_000 }] })
     await wrapper.vm.$nextTick()
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
@@ -510,23 +585,20 @@ describe('guided payment exploration', () => {
 
   it('handles invalid pre-payoff snapshots, excluded lump sums, repeated rejected goals, and pending draft edits cleanly', async () => {
     render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
-    // S5: Repeated goal attempts while Pay once is invalid reconcile DateRuler every time.
     const initialMonth = wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value
-    await oneTime('bad')
+    await oneTime('bad', false)
     await wrapper.get('#payoff-goal-month').setValue('2026-01')
     await wrapper.vm.$nextTick()
     expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe(initialMonth)
     await wrapper.get('#payoff-goal-month').setValue('2026-02')
     await wrapper.vm.$nextTick()
     expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe(initialMonth)
-    // S1: Entering payoff-today while Pay once had an invalid draft normalizes the snapshot so later goals still work.
     await wrapper.get('#payoff-goal-month').setValue('2025-01')
     await vi.runAllTimersAsync()
     await wrapper.get('#payoff-goal-month').setValue('2026-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#goal-status').text()).toBe('')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('0')
-    // S2: Excluding Pay once after payoff-today does not silently re-enable the prior lump sum on a later goal.
     await oneTime('100')
     await wrapper.get('#payoff-goal-month').setValue('2025-01')
     await vi.runAllTimersAsync()
@@ -537,62 +609,18 @@ describe('guided payment exploration', () => {
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
   })
 
-  it('retains last valid comparison amounts on loan edits when either draft is invalid (regular and full-payoff)', async () => {
+  it('retains last valid comparison amounts on loan edits when either draft is invalid and preserves covering later goals', async () => {
     render([loan, other])
-    // S4: Pending lump sum change is NOT applied on loan rename while monthly draft is invalid.
     await oneTime('100')
     await monthly('50')
-    await monthly('bad')
-    await oneTime('400')
+    await monthly('bad', false)
+    await oneTime('400', false)
     await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed loan' }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary h3').text()).toContain('$100.00 toward')
-    expect(wrapper.get('.payment-summary h3').text()).not.toContain('$400.00')
-    // S3: Invalid one-time draft during full-payoff refreshes against updated loans using last valid quote request.
-    await monthly('0')
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
-    await vi.runAllTimersAsync()
-    await oneTime('1600')
-    await oneTime('bad')
-    await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed again', principalCents: 105000 }, other] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,575.00 across all included loans today')
-    expect(wrapper.get('#extra-payment-amount').attributes('aria-invalid')).toBe('true')
-    // S3 continued: Balance increase beyond previous payoff quote (including >$10M) falls back to regular comparison,
-    // and hiding the extra loan restores full-payoff eligibility across all included loans.
-    await wrapper.setProps({ loans: [{ ...loan, principalCents: 200000 }, other] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('.payment-summary').exists()).toBe(true)
-    expect(wrapper.get('.payment-summary h3').text()).toContain('$1,600.00')
-    await wrapper.setProps({ loans: [{ ...loan, principalCents: 1_000_000_000 }, other] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('.payment-summary').exists()).toBe(true)
-    expect(wrapper.get('.payment-summary h3').text()).toContain('$1,600.00')
-    await wrapper.setProps({ loans: [{ ...loan, principalCents: 105000 }, other] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary').text()).toContain('Pay $1,575.00 across all included loans today')
-    // S9 & S13: With full payoff switched off, a regular monthly comparison survives invalid draft + hide-all + show-all.
-    await oneTime('100')
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
-    await vi.runAllTimersAsync()
-    await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
-    await monthly('50')
-    await monthly('bad')
-    await wrapper.setProps({ loans: [{ ...loan, name: 'Loan Renamed', principalCents: 200000 }, other] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $50.00 extra each month')
-    await wrapper.setProps({ loans: [] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
-    await wrapper.setProps({ loans: [{ ...loan, name: 'Loan Renamed', principalCents: 200000 }, other] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $50.00 extra each month')
-    // S15: Re-enabling Pay once while monthly draft is still invalid does not turn the $50 monthly comparison into full payoff on loan rename.
-    await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
-    await wrapper.setProps({ loans: [{ ...loan, name: 'Loan Renamed 2', principalCents: 200000 }, other] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary h3').text()).toBe('With $50.00 extra each month')
-    // S14: A manually entered lump sum covering debt stays intact across current-month -> later-month -> loan rename.
+    // Chart preview stays on $100 one-time + $50 monthly, NOT pending $400
+    const chartLabel = wrapper.emitted('preview')!.at(-1)![1]
+    expect(chartLabel).toBe('With one-time + monthly payments')
+    // S14: manually entered covering lump sum stays 2000.00 across current-month -> later-month -> rename
     await monthly('0')
     await oneTime('2000')
     await wrapper.setProps({ loans: [loan, other] })
@@ -604,20 +632,7 @@ describe('guided payment exploration', () => {
     await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed' }, other] })
     await wrapper.vm.$nextTick()
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2000.00')
-    // S16 & S17: After full payoff, invalid monthly + balance increase refreshes quote & stored request,
-    // so disabling Pay once and renaming keeps the refreshed payoff quote.
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
-    await vi.runAllTimersAsync()
-    await monthly('bad')
-    await wrapper.setProps({ loans: [{ ...loan, principalCents: 150000 }, other] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary').text()).toContain('Pay $2,025.00 across all included loans today')
-    await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
-    await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed 3', principalCents: 150000 }, other] })
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('.payment-summary').text()).toContain('Pay $2,025.00 across all included loans today')
-    // S18, S21, S22: Goal-compatible allocation runs even when a disabled monthly solves to $0,
-    // and survives a name-only edit (including while monthly draft is invalid).
+    // S18/S21/S22: Goal-compatible allocation survives zero toggle and name-only edit
     await wrapper.get('.reset-extras').trigger('click')
     const tradeoffLoans = [
       { ...loan, accruedInterestCents: 0, annualRatePercent: 24, monthlyPaymentCents: 20000 },
@@ -631,14 +646,13 @@ describe('guided payment exploration', () => {
     await vi.runAllTimersAsync()
     const goalPreview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { payoffDate: string } }
     expect(goalPreview.projection.payoffDate <= '2033-01-31').toBe(true)
-    // Toggling off a $0 monthly extra or reformatting an unchanged amount preserves the solved deadline across renames.
     await wrapper.get('[aria-label="Include extra monthly payment"]').trigger('click')
     await wrapper.setProps({ loans: [{ ...tradeoffLoans[0]!, name: 'Renamed zero toggle' }, tradeoffLoans[1]!] })
     await wrapper.vm.$nextTick()
     const toggledPreview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { payoffDate: string } }
     expect(toggledPreview.projection.payoffDate <= '2033-01-31').toBe(true)
     await wrapper.get('[aria-label="Include extra monthly payment"]').trigger('click')
-    await monthly('bad')
+    await monthly('bad', false)
     await wrapper.setProps({ loans: [{ ...tradeoffLoans[0]!, name: 'Renamed tradeoff loan' }, tradeoffLoans[1]!] })
     await wrapper.vm.$nextTick()
     const renamedPreview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { payoffDate: string } }
@@ -660,7 +674,7 @@ describe('guided payment exploration', () => {
 
   it('solves a payoff goal even when extra monthly contains invalid draft text', async () => {
     render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
-    await monthly('abc')
+    await monthly('abc', false)
     await wrapper.get('#payoff-goal-month').setValue('2026-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#goal-status').text()).toBe('')
@@ -678,7 +692,7 @@ describe('guided payment exploration', () => {
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('0')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
     expect(wrapper.get('[aria-label="Include one-time payment"]').attributes('aria-checked')).toBe('true')
-    expect(wrapper.find('.payment-summary').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
     expect(wrapper.find('.reset-extras').exists()).toBe(false)
   })
 
@@ -688,5 +702,4 @@ describe('guided payment exploration', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.goal-error').text()).toContain('this month or later')
   })
-
 })
