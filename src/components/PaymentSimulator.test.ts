@@ -587,6 +587,21 @@ describe('guided payment exploration', () => {
     await wrapper.setProps({ loans: [{ ...loan, name: 'Loan Renamed', principalCents: 200000 }, other] })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.payment-summary h3').text()).toBe('With $50.00 extra each month')
+    // S15: Re-enabling Pay once while monthly draft is still invalid does not turn the $50 monthly comparison into full payoff on loan rename.
+    await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
+    await wrapper.setProps({ loans: [{ ...loan, name: 'Loan Renamed 2', principalCents: 200000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.payment-summary h3').text()).toBe('With $50.00 extra each month')
+    // S14: A manually entered lump sum covering debt on a later goal is not overwritten on loan edits.
+    await monthly('0')
+    await oneTime('2000')
+    await wrapper.setProps({ loans: [loan, other] })
+    await wrapper.get('#payoff-goal-month').setValue('2025-04')
+    await vi.runAllTimersAsync()
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2000.00')
+    await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed' }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2000.00')
   })
 
   it('does not cancel an active goal when focusing and blurring a zero MoneyRuler', async () => {

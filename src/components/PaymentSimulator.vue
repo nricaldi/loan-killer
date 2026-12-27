@@ -33,7 +33,7 @@ const selected = ref<ExtraScenarioId>('one-time')
 const recommendations = shallowRef<PaymentRecommendations | null>(null)
 const fullPayoffMode = ref(false)
 const fullPayoff = shallowRef<(ReturnType<typeof payoffToday> & { requestedOneTimeCents: number; requestedMonthlyCents: number }) | null>(null)
-const lastValidRequest = ref<{ oneTimeCents: number; extraMonthlyCents: number } | null>(null)
+const lastValidRequest = ref<{ oneTimeCents: number; extraMonthlyCents: number; usedFullPayoff: boolean } | null>(null)
 type FullPayoffSnapshot = { oneTimeAmount: string; oneTimeEnabled: boolean; monthlyAmount: string; monthlyEnabled: boolean }
 let preFullPayoff: FullPayoffSnapshot | null = null
 const activeRecommendation = computed(() => recommendations.value?.plans[selected.value])
@@ -222,7 +222,7 @@ function setGoal(month: string) {
     const monthly = cards.value.find(card => card.kind === 'monthly')!
     const wasFullPayoff = fullPayoffMode.value
     const enteringFullPayoff = message.result.oneTimeCents !== undefined
-    if (enteringFullPayoff && (!wasFullPayoff || preFullPayoff === null)) {
+    if (enteringFullPayoff && isCurrentMonth && (!wasFullPayoff || preFullPayoff === null)) {
       preFullPayoff = {
         oneTimeAmount: parseExtraAmount(lump.amount) !== null ? lump.amount : '0',
         oneTimeEnabled: lump.enabled,
@@ -311,9 +311,10 @@ function applyComparison(
   extraMonthlyCents: number,
   preserveSelection: boolean,
   allowExitFullPayoff: boolean,
+  allowFullPayoff = true,
 ) {
   const lumpEnabled = cards.value.find(card => card.kind === 'one-time')!.enabled
-  if (fullPayoffMode.value && lumpEnabled) {
+  if (allowFullPayoff && fullPayoffMode.value && lumpEnabled) {
     try {
       const quote = payoffToday(props.loans, paymentDate.value)
       if (oneTimeCents >= quote.totalCents) {
@@ -361,10 +362,10 @@ async function compare(focusErrors = true, preserveSelection = false, loansChang
   if ((oneTimeCents || extraMonthlyCents) && unavailable.value) errors.value.general = unavailable.value
   if (Object.keys(errors.value).length || oneTimeCents === null || extraMonthlyCents === null) {
     if (loansChanged && !unavailable.value && lastValidRequest.value) {
-      const effectiveOneTime = oneTimeCents !== null && fullPayoffMode.value && preFullPayoff !== null
+      const effectiveOneTime = lastValidRequest.value.usedFullPayoff && oneTimeCents !== null && fullPayoffMode.value && preFullPayoff !== null
         ? oneTimeCents
         : lastValidRequest.value.oneTimeCents
-      applyComparison(effectiveOneTime, lastValidRequest.value.extraMonthlyCents, preserveSelection, false)
+      applyComparison(effectiveOneTime, lastValidRequest.value.extraMonthlyCents, preserveSelection, false, lastValidRequest.value.usedFullPayoff)
     } else if (loansChanged) {
       fullPayoff.value = null
     }
@@ -381,8 +382,8 @@ async function compare(focusErrors = true, preserveSelection = false, loansChang
     firstError?.focus()
     return
   }
-  lastValidRequest.value = { oneTimeCents, extraMonthlyCents }
-  applyComparison(oneTimeCents, extraMonthlyCents, preserveSelection, true)
+  applyComparison(oneTimeCents, extraMonthlyCents, preserveSelection, true, true)
+  lastValidRequest.value = { oneTimeCents, extraMonthlyCents, usedFullPayoff: fullPayoff.value !== null }
 }
 
 </script>
