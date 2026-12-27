@@ -17,9 +17,8 @@ const currentPaid = computed(() => current.value.status === 'paid-off' ? current
 const balanceCents = computed(() => props.portfolio.principalCents + props.portfolio.accruedInterestCents)
 const interestSaved = computed(() => paidOffProjection.value && currentPaid.value
   ? paidOffProjection.value.totalPaymentsCents - currentPaid.value.totalPaymentsCents : null)
-const newInterestCents = computed(() => currentPaid.value ? Math.max(0, currentPaid.value.totalPaymentsCents - balanceCents.value) : 0)
 const extraCostCents = computed(() => interestSaved.value !== null && interestSaved.value < 0 ? Math.abs(interestSaved.value) : 0)
-const barInterestCents = computed(() => Math.max(0, newInterestCents.value - extraCostCents.value))
+const barInterestCents = computed(() => currentPaid.value ? Math.max(0, currentPaid.value.totalPaymentsCents - balanceCents.value - extraCostCents.value) : 0)
 const scaleCents = computed(() => Math.max(paidOffProjection.value?.totalPaymentsCents ?? 0, currentPaid.value?.totalPaymentsCents ?? 0, balanceCents.value, 1))
 const debtPercent = computed(() => balanceCents.value / scaleCents.value * 100)
 const interestPercent = computed(() => barInterestCents.value / scaleCents.value * 100)
@@ -32,14 +31,10 @@ function monthsSpan(start: string, end: string): number {
   return addMonths(start, raw) < end ? raw + 1 : raw
 }
 
-function formatHorizon(months: number): string {
-  const years = Math.floor(months / 12)
-  const remainingMonths = months % 12
-  const parts: string[] = []
-  if (years) parts.push(`${years} ${years === 1 ? 'year' : 'years'}`)
-  if (remainingMonths) parts.push(`${remainingMonths} ${remainingMonths === 1 ? 'month' : 'months'}`)
-  return parts.join(', ')
-}
+const formatHorizon = (months: number) => ([[Math.floor(months / 12), 'year'], [months % 12, 'month']] as const)
+  .filter(([count]) => count > 0)
+  .map(([count, unit]) => `${count} ${count === 1 ? unit : `${unit}s`}`)
+  .join(', ')
 
 const horizonMonths = computed(() => {
   const baselineUnpaid = props.portfolio.projection.status !== 'paid-off'

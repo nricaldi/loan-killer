@@ -64,10 +64,7 @@ const ticks = computed(() => [1, 0.75, 0.5, 0.25, 0].map((fraction) => ({
 })))
 const midpointDate = computed(() => {
   if (endDate.value === props.balanceDate) return null
-  const start = parseDate(props.balanceDate)
-  const end = parseDate(endDate.value)
-  if (!start || !end) return null
-  const mid = new Date(Math.round((start.getTime() + end.getTime()) / 2)).toISOString().slice(0, 10)
+  const mid = new Date(Math.round((parseDate(props.balanceDate)!.getTime() + parseDate(endDate.value)!.getTime()) / 2)).toISOString().slice(0, 10)
   const label = formatDate(mid, true)
   return label !== formatDate(props.balanceDate, true) && label !== formatDate(endDate.value, true) ? mid : null
 })

@@ -49,15 +49,6 @@ function loadHiddenLoanIds(validIds: Set<string>): string[] {
   }
 }
 
-function saveHiddenLoanIds(ids: readonly string[]) {
-  try {
-    if (!ids.length) window.localStorage.removeItem(HIDDEN_LOANS_STORAGE_KEY)
-    else window.localStorage.setItem(HIDDEN_LOANS_STORAGE_KEY, JSON.stringify(ids))
-  } catch {
-    /* Ignore inaccessible storage for UI preference state. */
-  }
-}
-
 const editingId = ref<string | null>(null)
 const hiddenLoanIds = ref<string[]>(loadHiddenLoanIds(new Set(savedLoans.value.map(loan => loan.id))))
 const allocations = ref<{ loanId: string; monthlyCents: number; oneTimeCents: number }[]>([])
@@ -67,7 +58,12 @@ watch(() => savedLoans.value.map(loan => loan.id), (ids) => {
   const pruned = hiddenLoanIds.value.filter(id => valid.has(id))
   if (pruned.length !== hiddenLoanIds.value.length) hiddenLoanIds.value = pruned
 })
-watch(hiddenLoanIds, (ids) => { saveHiddenLoanIds(ids) })
+watch(hiddenLoanIds, (ids) => {
+  try {
+    if (!ids.length) window.localStorage.removeItem(HIDDEN_LOANS_STORAGE_KEY)
+    else window.localStorage.setItem(HIDDEN_LOANS_STORAGE_KEY, JSON.stringify(ids))
+  } catch { /* Ignore inaccessible storage for UI preference state. */ }
+})
 const editorOpen = ref(false)
 const addButton = ref<HTMLButtonElement | null>(null)
 let editorTrigger: HTMLElement | null = null
