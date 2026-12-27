@@ -477,15 +477,35 @@ describe('guided payment exploration', () => {
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
   })
 
-  it('preserves an explicitly selected single-tool plan across loan-only refreshes', async () => {
+  it('preserves an explicitly selected single-tool plan across loan-only refreshes and invalid drafts', async () => {
     render([loan, other])
     await oneTime('300')
     await monthly('100')
     await wrapper.get('[data-scenario-id="monthly"] button').trigger('click')
     expect(wrapper.get('.payment-summary h3').text()).toBe('With $100.00 extra each month')
+    expect(wrapper.get('.payment-summary').attributes('aria-live')).toBeUndefined()
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 110000 }, other] })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.payment-summary h3').text()).toBe('With $100.00 extra each month')
+    await oneTime('bad')
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 120000 }, other] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.payment-summary h3').text()).toBe('With $100.00 extra each month')
+    expect(wrapper.get('#extra-payment-amount').attributes('aria-invalid')).toBe('true')
+  })
+
+  it('restores pre-payoff inputs and shows feedback if a loan edit pushes full payoff over the $10M limit', async () => {
+    render([loan])
+    await oneTime('100')
+    await monthly('50')
+    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await vi.runAllTimersAsync()
+    expect(wrapper.get('.payment-summary').attributes('aria-live')).toBeUndefined()
+    await wrapper.setProps({ loans: [{ ...loan, principalCents: 1_000_000_000 }, { ...other, principalCents: 100_000 }] })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
+    expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('50')
+    expect(wrapper.get('.goal-error').text()).toContain('supported one-time payment limit')
   })
 
   it('does not cancel an active goal when focusing and blurring a zero MoneyRuler', async () => {

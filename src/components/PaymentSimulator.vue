@@ -62,6 +62,7 @@ const chartLabel = computed(() => {
 watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonthly], [previousLoans, previousAmount, previousMonthly]) => {
   const loansChanged = loans !== previousLoans
   const loansOnlyChanged = loansChanged && nextAmount === previousAmount && nextMonthly === previousMonthly
+  const previousRequest = loansChanged ? result.value?.request ?? null : null
   if (loansChanged || !applyingGoal) cancelGoal()
   if (loansChanged) {
     recommendations.value = null
@@ -76,14 +77,26 @@ watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonth
           const nextAmountValue = (quote.totalCents / 100).toFixed(2)
           if (lump.amount !== nextAmountValue) lump.amount = nextAmountValue
         }
-      } catch {
+      } catch (error) {
+        const snapshot = preFullPayoff
         fullPayoffMode.value = false
         fullPayoff.value = null
         preFullPayoff = null
+        if (snapshot) {
+          applyingGoal = true
+          const lump = cards.value.find(card => card.kind === 'one-time')!
+          const monthly = cards.value.find(card => card.kind === 'monthly')!
+          lump.enabled = snapshot.oneTimeEnabled
+          lump.amount = snapshot.oneTimeAmount
+          monthly.enabled = snapshot.monthlyEnabled
+          monthly.amount = snapshot.monthlyAmount
+          void nextTick(() => { applyingGoal = false })
+        }
+        goalStatus.value = error instanceof Error ? error.message : 'Full payoff today is unavailable.'
       }
     }
   }
-  void compare(false, loansOnlyChanged, loansChanged)
+  void compare(false, loansOnlyChanged, loansChanged, previousRequest)
 })
 watch([result, selected, fullPayoff], () => emit('preview', fullPayoff.value?.portfolio ?? selectedPlan.value?.portfolio ?? null, fullPayoff.value ? 'With full payoff today' : chartLabel.value))
 const allocations = computed(() => {
@@ -285,7 +298,12 @@ const controlBindings = computed(() => ({
   onAmount: updateAmount, onToggle: toggleAmount, onGoal: setGoal, onGoalError: setGoalError, onReset: resetExtras, onSubmit: () => { void compare() },
 }))
 onBeforeUnmount(() => { cancelGoal(); goalWorker?.terminate(); goalWorker = undefined })
-async function compare(focusErrors = true, preserveSelection = false, loansChanged = false) {
+async function compare(
+  focusErrors = true,
+  preserveSelection = false,
+  loansChanged = false,
+  previousRequest: { oneTimeCents: number; extraMonthlyCents: number } | null = null,
+) {
   if (!props.loans.length) { recommendations.value = null; fullPayoff.value = null; errors.value = {}; return }
   paymentDate.value = today()
   const oneTimeCents = parseMoney(amount.value)
@@ -313,6 +331,21 @@ async function compare(focusErrors = true, preserveSelection = false, loansChang
         }
       } else {
         fullPayoff.value = null
+      }
+    } else if (loansChanged && previousRequest && !unavailable.value) {
+      const fallbackOneTime = oneTimeCents ?? previousRequest.oneTimeCents
+      const fallbackMonthly = extraMonthlyCents ?? previousRequest.extraMonthlyCents
+      if (fallbackOneTime > 0 || fallbackMonthly > 0) {
+        recommendations.value = recommendPayments(props.loans, {
+          oneTimeCents: fallbackOneTime,
+          extraMonthlyCents: fallbackMonthly,
+          date: paymentDate.value,
+          payoffBy: goalMonth.value ? goalMonthEnd(goalMonth.value) : undefined,
+          rollFreedMinimums: false,
+        })
+        if (!preserveSelection || !recommendations.value.plans[selected.value]) {
+          selected.value = fallbackMonthly > 0 ? fallbackOneTime > 0 ? 'combined' : 'monthly' : 'one-time'
+        }
       }
     }
     if (!focusErrors) return
@@ -362,7 +395,7 @@ async function compare(focusErrors = true, preserveSelection = false, loansChang
 <template>
   <div class="payment-workspace">
     <slot :controls="controlBindings"><PaymentControls v-bind="controlBindings" /></slot>
-    <section v-if="fullPayoff" class="payment-summary impact-area" aria-live="polite">
+    <section v-if="fullPayoff" class="payment-summary impact-area">
       <h3 class="full-payoff-heading">Pay <strong>{{ money(fullPayoff.totalCents) }}</strong> across {{ loans.length === 1 ? 'your loan' : 'all included loans' }} today</h3>
       <p v-if="fullPayoff.requestedOneTimeCents > fullPayoff.totalCents" class="full-payoff-note">{{ money(fullPayoff.requestedOneTimeCents - fullPayoff.totalCents) }} unused.</p>
       <p v-if="fullPayoff.requestedMonthlyCents > 0" class="full-payoff-note">No recurring payments are needed after this payoff.</p>
