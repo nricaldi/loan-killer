@@ -70,23 +70,26 @@ function currentScrollY() {
   return typeof window !== 'undefined' ? window.scrollY || 0 : 0
 }
 
+function scrollToActionCard() {
+  const card = document.querySelector<HTMLElement>('[data-testid="action-card"]')
+  const heading = document.getElementById('action-heading')
+  safeScrollIntoView(card ?? heading)
+  heading?.focus({ preventScroll: true })
+}
+
 async function switchTab(nextTab: WorkspaceTab, options: { restoreScroll?: boolean; focusPlanHeading?: boolean } = {}) {
   const { restoreScroll = true, focusPlanHeading = false } = options
   if (isDesktop.value) {
     if (nextTab === 'plan' && focusPlanHeading) {
       await nextTick()
-      const heading = document.getElementById('action-heading')
-      safeScrollIntoView(heading)
-      heading?.focus({ preventScroll: true })
+      scrollToActionCard()
     }
     return
   }
 
   if (nextTab === props.activeTab) {
     if (nextTab === 'plan') {
-      const heading = document.getElementById('action-heading')
-      safeScrollIntoView(heading)
-      heading?.focus({ preventScroll: true })
+      scrollToActionCard()
     }
     return
   }
@@ -176,9 +179,7 @@ async function navigateToPlanTop() {
     return
   }
   await nextTick()
-  const heading = document.getElementById('action-heading')
-  safeScrollIntoView(heading)
-  heading?.focus({ preventScroll: true })
+  scrollToActionCard()
 }
 
 function handleMediaChange(event: MediaQueryListEvent) {

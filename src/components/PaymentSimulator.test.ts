@@ -765,4 +765,15 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('.goal-error').text()).toContain('this month or later')
     expect(wrapper.get('[data-testid="action-card"]').text()).toContain('$300.00')
   })
+
+  it('switches to combined when a failed goal interrupts a newly added monthly extra (A1)', async () => {
+    render([{ ...loan, nextPaymentDate: '2028-01-01' }])
+    await oneTime('100')
+    expect(wrapper.get('#action-heading').text()).toBe('Send $100.00 to Undergraduate loan today')
+    await monthly('50', false)
+    await wrapper.get('#payoff-goal-month').setValue('2025-02')
+    await vi.runAllTimersAsync()
+    expect(wrapper.get('#action-heading').text()).toBe('Your two-part payment plan')
+    expect(wrapper.get('[data-testid="action-card"]').text()).toContain('$50.00')
+  })
 })

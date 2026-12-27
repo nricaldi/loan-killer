@@ -73,6 +73,7 @@ const activeTab = ref<WorkspaceTab>('plan')
 const highlightedLoanId = ref<string | null>(null)
 const actionAnnouncement = ref('')
 const preferActionAnnouncement = ref(false)
+const announcementSuppressed = ref(false)
 
 const overviewRef = ref<InstanceType<typeof LoanOverview> | null>(null)
 const simulatorRef = ref<InstanceType<typeof PaymentSimulator> | null>(null)
@@ -108,9 +109,12 @@ const announcement = computed(() => {
     const allHidden = loans.value.length === 1 ? 'Your loan is hidden.' : `All ${loans.value.length} loans are hidden.`
     return `${lastAction.value} ${allHidden} Include a loan to see your estimate.`.trim()
   }
-  if (preferActionAnnouncement.value && actionAnnouncement.value) {
-    const scenarioLabel = preview.value ? `${preview.value.label}.` : ''
-    return [scenarioLabel, actionAnnouncement.value].filter(Boolean).join(' ')
+  if (preferActionAnnouncement.value) {
+    if (announcementSuppressed.value) return ''
+    if (actionAnnouncement.value) {
+      const scenarioLabel = preview.value ? `${preview.value.label}.` : ''
+      return [scenarioLabel, actionAnnouncement.value].filter(Boolean).join(' ')
+    }
   }
   const active = preview.value?.portfolio ?? visiblePortfolio.value
   const { projection } = active
@@ -134,10 +138,10 @@ const announcement = computed(() => {
   ].filter(Boolean).join(' ')
 })
 
-function updateActionAnnouncement(text: string) {
+function updateActionAnnouncement(text: string, suppressed: boolean) {
   actionAnnouncement.value = text
-  if (text) preferActionAnnouncement.value = true
-  else preferActionAnnouncement.value = false
+  announcementSuppressed.value = suppressed
+  preferActionAnnouncement.value = suppressed || Boolean(text)
 }
 
 async function closeEditor() {

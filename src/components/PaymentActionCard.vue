@@ -228,6 +228,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 
 <style scoped>
 .action-card {
+  scroll-margin-top: 4.5rem;
   border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border);

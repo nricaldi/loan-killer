@@ -26,7 +26,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   preview: [portfolio: PortfolioProjection | null, label: string]
   allocations: [items: CanonicalLoanAllocation[]]
-  announcement: [text: string]
+  announcement: [text: string, suppressed: boolean]
   inspectLoan: [loanId: string]
   reviewMinimums: []
   includeAll: []
@@ -199,8 +199,8 @@ watch(() => actionPlan.value.allocations, (value) => {
   emit('allocations', value)
 }, { immediate: true })
 
-watch(() => actionPlan.value.announcement, (text) => {
-  emit('announcement', text)
+watch(() => [actionPlan.value.announcement, actionPlan.value.hero.kind] as const, ([text, kind]) => {
+  emit('announcement', text, kind === 'invalid' || kind === 'updating')
 }, { immediate: true })
 
 onBeforeUnmount(() => {
@@ -210,7 +210,7 @@ onBeforeUnmount(() => {
   comparison.dispose()
   emit('preview', null, '')
   emit('allocations', [])
-  emit('announcement', '')
+  emit('announcement', '', false)
 })
 
 function cancelGoal(clearMonth = true) {
@@ -220,6 +220,12 @@ function cancelGoal(clearMonth = true) {
   goalBusy.value = false
   goalStatus.value = ''
   if (clearMonth) goalMonth.value = ''
+}
+
+function matchesLastSettledAmounts() {
+  return lastValidRequest.value !== null
+    && enteredOneTimeCents.value === lastValidRequest.value.oneTimeCents
+    && enteredMonthlyCents.value === lastValidRequest.value.extraMonthlyCents
 }
 
 function updateAmount(id: number, value: string, source: MoneyChangeSource) {
@@ -237,7 +243,7 @@ function updateAmount(id: number, value: string, source: MoneyChangeSource) {
   if (wasGoalBusy || changed) cancelGoal()
   if (card.kind === 'one-time' && changed) preFullPayoff = null
   if (wasGoalBusy && !changed && !hasInvalidDraft.value) {
-    void compare(false, true, false, 'immediate')
+    void compare(false, matchesLastSettledAmounts(), false, 'immediate')
   }
 }
 
@@ -264,7 +270,7 @@ function toggleAmount(id: number) {
   const changed = total(card.kind) !== before
   if (wasGoalBusy || changed) cancelGoal()
   if (wasGoalBusy && !changed && !hasInvalidDraft.value) {
-    void compare(false, true, false, 'immediate')
+    void compare(false, matchesLastSettledAmounts(), false, 'immediate')
   }
 }
 
@@ -286,7 +292,7 @@ function setGoalError(message: string) {
   cancelGoal(false)
   goalStatus.value = message
   if (wasGoalBusy && !hasInvalidDraft.value) {
-    void compare(false, true, false, 'immediate')
+    void compare(false, matchesLastSettledAmounts(), false, 'immediate')
   }
 }
 
@@ -338,8 +344,9 @@ function selectScenario(scenario: ExtraScenarioId) {
 }
 
 function focusRecommendation() {
+  const card = document.querySelector<HTMLElement>('[data-testid="action-card"]')
   const heading = document.getElementById('action-heading')
-  heading?.scrollIntoView({ behavior: 'auto', block: 'start' })
+  ;(card ?? heading)?.scrollIntoView({ behavior: 'auto', block: 'start' })
   heading?.focus({ preventScroll: true })
 }
 
@@ -348,7 +355,7 @@ function setGoal(month: string) {
   cancelGoal()
   const restoreComparisonIfCanceled = () => {
     if (wasGoalBusy && props.loans.length && !hasInvalidDraft.value && !unavailable.value) {
-      void compare(false, true, false, 'immediate')
+      void compare(false, matchesLastSettledAmounts(), false, 'immediate')
     }
   }
   if (!month || !props.loans.length) { restoreComparisonIfCanceled(); return }
@@ -384,7 +391,7 @@ function setGoal(month: string) {
     if (!message.result) {
       goalMonth.value = ''
       goalStatus.value = message.error ?? 'This date cannot be reached with the entered payment dates. Try a later month.'
-      if (!hasInvalidDraft.value) void compare(false, true, false, 'immediate')
+      if (!hasInvalidDraft.value) void compare(false, matchesLastSettledAmounts(), false, 'immediate')
       return
     }
     if (request.date !== today()) { setGoal(month); return }
@@ -657,7 +664,8 @@ watch([() => props.loans, amount, monthlyAmount], ([loans, nextAmount, nextMonth
       }
     }
   }
-  void compare(false, loansOnlyChanged, loansChanged, mode)
+  const preserveOnLoanRefresh = loansOnlyChanged && (hasInvalidDraft.value || matchesLastSettledAmounts())
+  void compare(false, preserveOnLoanRefresh, loansChanged, mode)
 })
 
 function stopMotion() {

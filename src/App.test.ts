@@ -793,8 +793,14 @@ describe('guided payoff flow', () => {
 
     // Active recommendation View loan link jumps to the exact target loan card heading
     await wrapper.get('#extra-payment-amount').setValue('150')
+    // While updating (debounced) or invalid, live region stays silent instead of reading stale totals (A2)
+    expect(wrapper.get('main > p.sr-only[role="status"]').text()).toBe('')
     await settleExtras()
     expect(wrapper.get('main > p.sr-only[role="status"]').text()).toContain('Send $150.00 to Direct Loan 01 today')
+    await wrapper.get('#extra-payment-amount').setValue('bad')
+    expect(wrapper.get('main > p.sr-only[role="status"]').text()).toBe('')
+    await wrapper.get('#extra-payment-amount').setValue('150')
+    await settleExtras()
     await wrapper.get('.view-loan-button').trigger('click')
     await flushPromises()
     expect(wrapper.get('#tab-loans').attributes('aria-selected')).toBe('true')
