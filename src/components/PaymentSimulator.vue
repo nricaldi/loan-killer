@@ -54,6 +54,9 @@ const simulator = usePaymentSimulator(
 
 const {
   cards,
+  preferences,
+  preferenceNotice,
+  earlyGoalNotice,
   errors,
   selected,
   activeRecommendation,
@@ -140,12 +143,18 @@ defineExpose({ stopMotion })
       :errors="errors"
       :has-invalid-draft="hasInvalidWithSavedChart"
       :can-reset="canReset"
+      :loans="loans"
+      :ordinals="actionPlan.ordinals"
+      :preferences="preferences"
+      :preference-notice="preferenceNotice"
+      :early-goal-notice="earlyGoalNotice"
       @amount="simulator.updateAmount"
       @dragging="simulator.handleDragging"
       @commit="simulator.flushComparison"
       @toggle="simulator.toggleAmount"
       @goal="simulator.setGoal"
       @goal-error="simulator.setGoalError"
+      @apply-preferences="simulator.applyPreferences"
       @reset="simulator.resetExtras"
       @submit="simulator.submit"
     />
@@ -155,8 +164,6 @@ defineExpose({ stopMotion })
       ref="instructionsRef"
       :model="actionPlan.instructions"
       @inspect-loan="emit('inspectLoan', $event)"
-      @preview-full-payoff="simulator.previewFullPayoffFromBudget"
-      @exit-full-payoff="simulator.exitBudgetFullPayoff"
       @back-to-combined="simulator.selectScenario('combined')"
     >
       <template #why>

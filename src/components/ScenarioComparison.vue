@@ -5,10 +5,33 @@ import { formatDate, money } from '../format'
 
 const props = defineProps<{ result: PaymentScenarios; selected: ExtraScenarioId; updating?: boolean }>()
 const emit = defineEmits<{ select: [scenario: ExtraScenarioId]; viewAnswer: [] }>()
-const plans = computed(() => props.result.scenarios.filter(({ id }) => id === 'minimum'
-  || (id === 'one-time' && props.result.request.oneTimeCents > 0)
-  || (id === 'monthly' && props.result.request.extraMonthlyCents > 0)
-  || (id === 'combined' && props.result.request.oneTimeCents > 0 && props.result.request.extraMonthlyCents > 0)))
+
+const collapsesFullPayoff = computed(() =>
+  Boolean(props.result.oneTimePlan?.allPaidOffToday)
+  && props.result.request.oneTimeCents > 0
+  && props.result.request.extraMonthlyCents > 0,
+)
+
+const plans = computed(() => {
+  if (collapsesFullPayoff.value) {
+    return props.result.scenarios
+      .filter(({ id }) => id === 'minimum' || id === 'monthly' || id === 'combined')
+      .map((plan) => (plan.id === 'combined'
+        ? { ...plan, label: `Pay off today (${money(props.result.oneTimePlan!.totalAppliedCents)})` }
+        : plan))
+  }
+  return props.result.scenarios.filter(({ id }) => id === 'minimum'
+    || (id === 'one-time' && props.result.request.oneTimeCents > 0)
+    || (id === 'monthly' && props.result.request.extraMonthlyCents > 0)
+    || (id === 'combined' && props.result.request.oneTimeCents > 0 && props.result.request.extraMonthlyCents > 0))
+})
+
+function isSelected(id: string): boolean {
+  if (collapsesFullPayoff.value && id === 'combined') {
+    return props.selected === 'combined' || props.selected === 'one-time'
+  }
+  return props.selected === id
+}
 </script>
 
 <template>
@@ -19,9 +42,9 @@ const plans = computed(() => props.result.scenarios.filter(({ id }) => id === 'm
     </div>
     <p v-if="updating" class="updating-note">Updating options…</p>
     <div class="plan-list">
-      <article v-for="plan in plans" :key="plan.id" class="plan-row" :class="{ 'selected-plan': selected === plan.id }" :data-scenario-id="plan.id">
+      <article v-for="plan in plans" :key="plan.id" class="plan-row" :class="{ 'selected-plan': isSelected(plan.id) }" :data-scenario-id="plan.id">
         <h4 v-if="plan.id === 'minimum'">Minimum payments</h4>
-        <button v-else type="button" :aria-pressed="selected === plan.id" :aria-disabled="updating || undefined" @click="!updating && emit('select', plan.id)">{{ plan.label }}</button>
+        <button v-else type="button" :aria-pressed="isSelected(plan.id)" :aria-disabled="updating || undefined" @click="!updating && emit('select', plan.id)">{{ plan.label }}</button>
         <dl>
           <div><dt>Debt-free</dt><dd>{{ plan.portfolio.projection.status === 'paid-off' ? formatDate(plan.portfolio.projection.payoffDate) : 'No payoff estimate' }}</dd></div>
           <div><dt>Interest</dt><dd>{{ plan.portfolio.projection.status === 'paid-off' ? money(plan.portfolio.projection.remainingInterestCents) : 'Not available' }}</dd></div>

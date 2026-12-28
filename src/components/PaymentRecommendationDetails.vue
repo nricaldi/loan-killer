@@ -6,12 +6,13 @@ import type { PaymentRecommendation, RecommendedOption } from '../domain/payment
 import {
   explainRecommendationChoice,
   type HigherRateComparisonExplanation,
+  type ManualStrategyComparisonExplanation,
   type MonthlyStrategyExplanation,
   type RecommendationExplanation,
 } from '../domain/recommendationExplanation'
 import { strategyNames } from '../domain/recurringPayments'
 import { dateDistance, formatDate, money } from '../format'
-import { formatLoanName } from '../presenters/actionPlan'
+import { formatLoanName, strategyShortLabel } from '../presenters/actionPlan'
 
 const props = withDefaults(defineProps<{
   recommendation: PaymentRecommendation
@@ -52,6 +53,21 @@ const higherRateComparison = computed<HigherRateComparisonExplanation | null>(()
 const monthlyStrategyComparison = computed<MonthlyStrategyExplanation | null>(() =>
   resolvedExplanation.value?.kind === 'monthly-strategy' ? resolvedExplanation.value : null,
 )
+const manualComparison = computed<ManualStrategyComparisonExplanation | null>(() =>
+  resolvedExplanation.value?.kind === 'manual-vs-auto' ? resolvedExplanation.value : null,
+)
+const isManualStrategy = computed(() => props.recommendation.preferences.strategy.kind !== 'auto')
+
+const chosenStrategyLabel = computed(() => {
+  const strategy = props.recommendation.preferences.strategy
+  if (strategy.kind === 'target-loan') {
+    const loan = props.recommendation.result.oneTime.baseline.loans.find(({ loan: item }) => item.id === strategy.loanId)?.loan
+    return loan ? `${formatLoanName(loan, props.ordinals)} first` : 'Target loan'
+  }
+  if (strategy.kind === 'highest-rate') return 'Highest rate first'
+  if (strategy.kind === 'smallest-balance') return 'Smallest balance first'
+  return strategyShortLabel(strategy)
+})
 
 const targetPayoffChange = computed(() => {
   if (!includesOneTime.value || !plan.value) return null
@@ -208,6 +224,43 @@ const allOptionsLabel = computed(() => {
         </button>
       </div>
 
+      <div v-else-if="manualComparison" class="pairwise-section" data-testid="manual-vs-auto-explanation">
+        <div class="comparison-rows">
+          <div class="comparison-row">
+            <div class="row-top">
+              <span class="row-loan">
+                <span class="row-dot" :class="{ 'winner-dot': manualComparison.extraInterestCents === 0 }" aria-hidden="true" />
+                <strong>Your plan ({{ chosenStrategyLabel }})</strong>
+              </span>
+              <span class="row-payment strong-payment">
+                <span class="row-interest-label">Plan interest:</span>
+                {{ manualComparison.chosenInterestCents === null ? 'Not available' : money(manualComparison.chosenInterestCents) }}
+              </span>
+            </div>
+            <div class="row-bottom">
+              <span>Selected strategy</span>
+              <span>{{ manualComparison.chosenPayoffDate ? `Debt-free ${formatDate(manualComparison.chosenPayoffDate)}` : 'No payoff estimate' }}</span>
+            </div>
+          </div>
+          <div class="comparison-row is-winner recommended">
+            <div class="row-top">
+              <span class="row-loan">
+                <span class="row-dot winner-dot" aria-hidden="true" />
+                <strong>Auto (lowest projected interest)</strong>
+              </span>
+              <span class="row-payment">
+                <span class="row-interest-label">Plan interest:</span>
+                {{ manualComparison.autoInterestCents === null ? 'Not available' : money(manualComparison.autoInterestCents) }}
+              </span>
+            </div>
+            <div class="row-bottom">
+              <span>{{ manualComparison.payoffBy ? 'Lowest interest meeting your goal' : 'Lowest projected interest compared' }}</span>
+              <span>{{ manualComparison.autoPayoffDate ? `Debt-free ${formatDate(manualComparison.autoPayoffDate)}` : 'No payoff estimate' }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div v-else-if="monthlyStrategyComparison" class="pairwise-section" data-testid="monthly-strategy-explanation">
         <div class="comparison-rows">
           <div class="comparison-row is-winner recommended">
@@ -236,7 +289,7 @@ const allOptionsLabel = computed(() => {
       <p v-if="monthlyExtraCents > 0" class="monthly-budget" data-testid="monthly-budget">
         {{ money(minimumCents) }} minimums + {{ money(monthlyExtraCents) }} extra = <strong>{{ money(minimumCents + monthlyExtraCents) }} starting monthly budget</strong>
       </p>
-      <p v-if="includesOneTime" class="impact-note">
+      <p v-if="includesOneTime && recommendation.oneTimePlan.allocations.length === 1" class="impact-note">
         {{ money(recommendation.result.oneTime.appliedCents) }} applied to {{ targetName }}.<template v-if="targetPayoffChange && recommendation.result.oneTime.baseline.loans.length > 1"> This loan’s payoff: <strong>{{ targetPayoffChange }}</strong>.</template>
       </p>
       <p v-if="recommendation.firstMonthlyPayments.length" class="monthly-recommendation">
@@ -244,11 +297,12 @@ const allOptionsLabel = computed(() => {
       </p>
 
       <p v-if="recommendation.option.payoffDate === null">None of the compared options has a complete payoff estimate. The chart is a preview, not a lowest-cost recommendation. Try a larger payment.</p>
-      <p v-else-if="recommendation.payoffBy">This plan meets {{ formatDate(recommendation.payoffBy) }} with the lowest projected interest among the compared options that meet that date.</p>
+      <p v-else-if="isManualStrategy">Auto chooses the lowest projected interest among the compared plans{{ recommendation.payoffBy ? ` that meet ${formatDate(recommendation.payoffBy)}` : '' }}.</p>
+      <p v-else-if="recommendation.payoffBy">Auto chooses the lowest projected interest among the compared plans that meet {{ formatDate(recommendation.payoffBy) }}.</p>
       <p v-else-if="recommendation.alternatives.length === 1">There’s one loan in this view, so your extra payment has only one destination. Payments cover unpaid interest before principal.</p>
       <p v-else-if="recommendation.tied">More than one option ties for the lowest projected interest and the same overall payoff date. The tied options give the same modeled outcome.</p>
       <p v-else-if="!higherRateComparison">We compared {{ recommendation.alternatives.length }} options using these amounts and payment dates. This has the lowest projected total interest among options with a complete payoff estimate; an earlier overall payoff breaks an interest tie.</p>
-      <p v-if="selected !== 'monthly'">The one-time payment goes to one loan. Excess above that loan’s payoff amount stays unused.</p>
+      <p v-if="selected !== 'monthly'">One-time payments spill over to remaining loans in priority order. Only money above your total payoff stays unused.</p>
 
       <div v-if="primaryInspectTarget" class="why-target-action">
         <button
@@ -260,7 +314,7 @@ const allOptionsLabel = computed(() => {
         </button>
       </div>
 
-      <details v-if="recommendation.alternatives.length > 1 && selected !== 'monthly'" class="all-options-details">
+      <details v-if="!isManualStrategy && recommendation.alternatives.length > 1 && selected !== 'monthly'" class="all-options-details">
         <summary>{{ allOptionsLabel }}</summary>
         <div class="comparison-rows all-options-list" role="region" aria-label="Compared payment allocations" tabindex="0">
           <div

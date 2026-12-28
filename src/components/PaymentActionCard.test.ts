@@ -3,7 +3,6 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { recommendPayments } from '../domain/paymentRecommendations'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
-import { payoffToday } from '../domain/payoffToday'
 import { projectPortfolio, type LoanRecord } from '../domain/portfolio'
 import { money } from '../format'
 import { buildActionPlan, type ActionPlanInput } from '../presenters/actionPlan'
@@ -48,7 +47,7 @@ function mountActionSurface(
     ...overrides,
   })
   const Harness = defineComponent({
-    emits: ['inspectLoan', 'reviewMinimums', 'includeAll', 'viewPlan', 'previewFullPayoff', 'exitFullPayoff', 'backToCombined'],
+    emits: ['inspectLoan', 'reviewMinimums', 'includeAll', 'viewPlan', 'backToCombined'],
     setup(_, { emit }) {
       return () => h('div', [
         h(PaymentActionCard, {
@@ -62,8 +61,6 @@ function mountActionSurface(
           ? h(PaymentInstructionsCard, {
               model: plan.instructions,
               onInspectLoan: (id: string) => emit('inspectLoan', id),
-              onPreviewFullPayoff: () => emit('previewFullPayoff'),
-              onExitFullPayoff: () => emit('exitFullPayoff'),
               onBackToCombined: () => emit('backToCombined'),
             }, activeRecommendation
               ? {
@@ -143,15 +140,14 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     wrapper.unmount()
   })
 
-  it('caps the displayed payment at the amount applied and emits budget full-payoff preview intent', async () => {
+  it('automatically transitions to full payoff today when a lump sum spills across all loans with leftover cash', () => {
     const other: LoanRecord = { ...loan, id: 'loan-b', name: 'Loan B', principalCents: 50000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 25000 }
-    const quote = payoffToday([loan, other], loan.balanceDate)
-    const { wrapper } = mountActionSurface([loan, other], { oneTimeCents: 200000 }, 'one-time', { payoffTodayTotalCents: quote.totalCents })
-    expect(wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Send $1,025.00 to Loan A')
-    expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $1,025.00 to Loan A today')
-    expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$975.00 left over')
-    await wrapper.get('.plan-action-button').trigger('click')
-    expect(wrapper.emitted('previewFullPayoff')).toHaveLength(1)
+    const { wrapper } = mountActionSurface([loan, other], { oneTimeCents: 200000 }, 'one-time')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
+    expect(wrapper.get('#action-heading').text()).toBe('Debt-free today')
+    expect(wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Pay $1,525.00 across both loans')
+    expect(wrapper.get('#payment-plan-heading').text()).toBe('Pay $1,525.00 across both loans today')
+    expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$475.00 of your $2,000.00 is left over.')
     wrapper.unmount()
   })
 
@@ -186,14 +182,15 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     wrapper.unmount()
   })
 
-  it('uses applied amounts in pairwise copy when the winner caps the one-time budget and labels monthly strategy rows with Plan interest', () => {
-    const smallLower: LoanRecord = { ...loan, id: 'loan-x', name: 'Loan X', principalCents: 10_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 500 }
-    const largeHigher: LoanRecord = { ...loan, id: 'loan-y', name: 'Loan Y', principalCents: 40_000, accruedInterestCents: 0, annualRatePercent: 7, monthlyPaymentCents: 40_000 }
-    const capped = mountActionSurface([smallLower, largeHigher], { oneTimeCents: 50_000 }, 'one-time')
-    expect(capped.wrapper.get('#payment-plan-heading').text()).toBe('Send $100.00 to Loan X today')
-    expect(capped.wrapper.get('[data-testid="pairwise-explanation"]').text()).toContain('Sending $100.00 to Loan X')
-    expect(capped.wrapper.get('[data-testid="pairwise-explanation"]').text()).not.toContain('Sending $500.00 to Loan X')
-    capped.wrapper.unmount()
+  it('renders multi-loan spillover recipients with Pays off pills and labels monthly strategy rows with Plan interest', () => {
+    const loanA: LoanRecord = { ...loan, id: 'loan-x', name: 'Loan X', principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 6.8, monthlyPaymentCents: 13_000 }
+    const loanB: LoanRecord = { ...loan, id: 'loan-y', name: 'Loan Y', principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 5.5, monthlyPaymentCents: 12_000 }
+    const split = mountActionSurface([loanA, loanB], { oneTimeCents: 1_000_000 }, 'one-time')
+    expect(split.wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Split $10,000.00 across 2 loans')
+    expect(split.wrapper.get('#payment-plan-heading').text()).toBe('Split $10,000.00 across 2 loans today')
+    expect(split.wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('Pays off')
+    expect(split.wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$2,000.00 left')
+    split.wrapper.unmount()
 
     const monthly = mountActionSurface(
       [

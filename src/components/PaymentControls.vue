@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { DEFAULT_PLAN_PREFERENCES, type PlanPreferences } from '../domain/oneTimePayment'
+import type { LoanRecord } from '../domain/portfolio'
 import type { ExtraChangeSource } from '../domain/simulatorState'
 import { buildSliderSteps, sliderMaxCents } from '../domain/sliderScale'
+import { formatLoanName, strategyShortLabel } from '../presenters/actionPlan'
 import MoneySliderRow from './MoneySliderRow.vue'
 import PayoffDateControl from './PayoffDateControl.vue'
+import StrategySheetDialog from './StrategySheetDialog.vue'
 
 const props = withDefaults(defineProps<{
   cards: { id: number; kind: 'monthly' | 'one-time'; amount: string; enabled: boolean }[]
@@ -20,8 +24,18 @@ const props = withDefaults(defineProps<{
   errors: { amount?: string; monthly?: string; general?: string }
   hasInvalidDraft: boolean
   canReset: boolean
+  loans?: readonly LoanRecord[]
+  ordinals?: Record<string, number>
+  preferences?: PlanPreferences
+  preferenceNotice?: string
+  earlyGoalNotice?: string
 }>(), {
   hasFullPayoffQuote: false,
+  loans: () => [],
+  ordinals: () => ({}),
+  preferences: () => DEFAULT_PLAN_PREFERENCES,
+  preferenceNotice: '',
+  earlyGoalNotice: '',
 })
 
 const emit = defineEmits<{
@@ -31,6 +45,7 @@ const emit = defineEmits<{
   toggle: [id: number]
   goal: [month: string]
   goalError: [message: string]
+  applyPreferences: [preferences: PlanPreferences]
   reset: []
   submit: []
 }>()
@@ -38,12 +53,32 @@ const emit = defineEmits<{
 const containerRef = ref<HTMLElement | null>(null)
 const moneyRows = ref<InstanceType<typeof MoneySliderRow>[]>([])
 const dateControl = ref<InstanceType<typeof PayoffDateControl> | null>(null)
+const strategyTriggerRef = ref<HTMLButtonElement | null>(null)
+const strategySheetOpen = ref(false)
 const suppressingResetBlur = ref(false)
 
 const draggingCards = new Set<number>()
 let preparingGoal = false
 let goalIntent = 0
 let cleanupResetPointerListeners: (() => void) | null = null
+
+const showStrategyRow = computed(() => props.loans.length >= 2)
+
+const strategyLabel = computed(() => strategyShortLabel(props.preferences.strategy))
+const rolloverSummary = computed(() => (props.preferences.rollFreedMinimums ? 'Rollover on' : 'Rollover off'))
+
+const strategyAccessibleName = computed(() => {
+  const { strategy } = props.preferences
+  let strategySpeech = 'Auto'
+  if (strategy.kind === 'highest-rate') strategySpeech = 'Highest rate first'
+  else if (strategy.kind === 'smallest-balance') strategySpeech = 'Smallest balance first'
+  else if (strategy.kind === 'target-loan') {
+    const loan = props.loans.find((item) => item.id === strategy.loanId)
+    strategySpeech = loan ? `${formatLoanName(loan, props.ordinals)} first` : 'Target loan'
+  }
+  const rolloverSpeech = props.preferences.rollFreedMinimums ? 'rollover on' : 'rollover off'
+  return `Strategy, ${strategySpeech}, ${rolloverSpeech}. Change strategy.`
+})
 
 const onceSteps = computed(() =>
   buildSliderSteps(sliderMaxCents('one-time', props.balanceCents, props.minimumCents)),
@@ -117,6 +152,38 @@ async function chooseGoal(month: string) {
   }
 }
 
+async function openStrategySheet() {
+  if (props.disabled || !showStrategyRow.value || strategySheetOpen.value) return
+  // Trigger-focused blur reconciliation so any focused money input commits cleanly first.
+  strategyTriggerRef.value?.focus({ preventScroll: true })
+  await nextTick()
+  if (props.disabled || !showStrategyRow.value || strategySheetOpen.value) return
+  stopMoney()
+  strategySheetOpen.value = true
+}
+
+function closeStrategySheet(restoreFocus = true) {
+  if (!strategySheetOpen.value) return
+  strategySheetOpen.value = false
+  if (restoreFocus) {
+    void nextTick(() => {
+      if (strategyTriggerRef.value && !strategyTriggerRef.value.disabled) {
+        strategyTriggerRef.value.focus({ preventScroll: true })
+      } else {
+        const fallback = containerRef.value?.querySelector<HTMLElement>('#payoff-goal-month, #extra-payment-amount')
+        fallback?.focus({ preventScroll: true })
+      }
+    })
+  }
+}
+
+function handleApplyPreferences(next: PlanPreferences) {
+  closeStrategySheet(true)
+  goalIntent++
+  void dateControl.value?.reset()
+  emit('applyPreferences', next)
+}
+
 function prepareResetPointerDown(event: PointerEvent) {
   if (props.disabled || !props.canReset) return
   if (event.pointerType === 'mouse' && event.button !== 0) return
@@ -146,6 +213,7 @@ function handleResetClick(event: MouseEvent) {
   if (props.disabled || !props.canReset) return
   clearResetPointerListeners()
   suppressingResetBlur.value = false
+  closeStrategySheet(false)
   moneyRows.value.forEach(row => row.discardDraft())
   stopMoney()
   goalIntent++
@@ -164,6 +232,7 @@ function handleResetClick(event: MouseEvent) {
 function stopAll() {
   clearResetPointerListeners()
   suppressingResetBlur.value = false
+  closeStrategySheet(false)
   stopMoney()
   dateControl.value?.cancelMotion()
 }
@@ -238,10 +307,35 @@ defineExpose({ stop: stopAll })
             {{ goalBusy ? 'Calculating monthly extra…' : goalStatus }}
           </p>
         </section>
+
+        <template v-if="showStrategyRow">
+          <div class="row-divider strategy-divider" aria-hidden="true" />
+          <button
+            ref="strategyTriggerRef"
+            class="strategy-trigger"
+            type="button"
+            :disabled="disabled"
+            :aria-label="strategyAccessibleName"
+            aria-haspopup="dialog"
+            :aria-expanded="strategySheetOpen"
+            data-testid="strategy-trigger"
+            @click="openStrategySheet"
+          >
+            <span class="strategy-trigger-label">Strategy</span>
+            <span class="strategy-trigger-summary">
+              <span class="strategy-summary-name">{{ strategyLabel }}</span>
+              <span class="strategy-summary-sep" aria-hidden="true">·</span>
+              <span class="strategy-summary-rollover">{{ rolloverSummary }}</span>
+              <svg class="strategy-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+          </button>
+        </template>
       </div>
 
       <div
-        v-if="errors.amount || errors.monthly || errors.general || (goalStatus && !goalBusy) || hasInvalidDraft"
+        v-if="errors.amount || errors.monthly || errors.general || (goalStatus && !goalBusy) || hasInvalidDraft || preferenceNotice || earlyGoalNotice"
         class="controls-feedback"
       >
         <p v-if="errors.amount" id="extra-payment-amount-error" class="field-error">
@@ -259,8 +353,23 @@ defineExpose({ stop: stopAll })
         <p v-if="hasInvalidDraft" class="date-warning" role="status">
           Invalid inputs aren’t applied; the chart still shows your last valid comparison.
         </p>
+        <p v-if="earlyGoalNotice && !goalBusy" class="plan-feedback-note" role="status" data-testid="early-goal-notice">
+          {{ earlyGoalNotice }}
+        </p>
+        <p v-if="preferenceNotice" class="plan-feedback-note" role="status" data-testid="preference-notice">
+          {{ preferenceNotice }}
+        </p>
       </div>
     </form>
+
+    <StrategySheetDialog
+      :open="strategySheetOpen"
+      :loans="loans"
+      :ordinals="ordinals"
+      :preferences="preferences"
+      @close="closeStrategySheet(true)"
+      @apply="handleApplyPreferences"
+    />
   </section>
 </template>
 
@@ -342,8 +451,80 @@ defineExpose({ stop: stopAll })
   margin: 2px 0 12px;
 }
 
+.strategy-divider {
+  margin: 12px 0 2px;
+}
+
 .goal-control {
   min-width: 0;
+}
+
+.strategy-trigger {
+  width: calc(100% + 12px);
+  margin: 0 -6px -6px;
+  padding: 0 6px;
+  min-height: var(--size-touch-target);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.strategy-trigger:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.strategy-trigger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.strategy-trigger-label {
+  font-size: 0.875rem;
+  line-height: 1.18;
+  font-weight: 650;
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.strategy-trigger-summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.84375rem;
+  line-height: 1.2;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.strategy-summary-name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.strategy-summary-sep,
+.strategy-summary-rollover {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.strategy-chevron {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex-shrink: 0;
+  color: var(--text-muted);
 }
 
 .controls-feedback {
@@ -361,7 +542,8 @@ defineExpose({ stop: stopAll })
   line-height: 1.45;
 }
 
-.date-warning {
+.date-warning,
+.plan-feedback-note {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--font-xs);
@@ -371,6 +553,14 @@ defineExpose({ stop: stopAll })
 @container plan (max-width: 21rem) {
   .controls-card {
     --card-pad: 12px;
+  }
+
+  .strategy-trigger-label {
+    font-size: 0.8125rem;
+  }
+
+  .strategy-trigger-summary {
+    font-size: 0.78125rem;
   }
 }
 
