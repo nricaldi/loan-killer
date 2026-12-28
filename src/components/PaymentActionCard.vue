@@ -176,7 +176,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--font-xs);
-  font-weight: 600;
+  font-weight: 700;
   color: #b5b5b5;
   line-height: 1.4;
 }
@@ -281,7 +281,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 
 .metric-label {
   font-size: var(--font-xs);
-  font-weight: 500;
+  font-weight: 650;
   color: #b5b5b5;
   line-height: 1.3;
   overflow-wrap: break-word;

@@ -224,7 +224,7 @@ defineExpose({ focusPlan })
 .plan-eyebrow {
   margin: 0;
   font-size: var(--font-xs);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-muted);
   line-height: 1.4;
 }
@@ -316,7 +316,7 @@ defineExpose({ focusPlan })
 
 .step-label {
   font-size: var(--font-xs);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text-muted);
 }
 
