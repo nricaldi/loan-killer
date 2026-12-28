@@ -57,12 +57,17 @@ describe('actionPlan presenter', () => {
     expect(invalid.hero.headline).not.toContain('Send')
     expect(invalid.allocations).toEqual([])
 
-    // Tier 4: updating suppresses send imperative and surfaces previous summary
+    // Tier 4: updating keeps the previous settled card layout intact to avoid layout shift, while marking it updating and clearing allocations/announcements
+    const settled = buildActionPlan(baseInput({ activeRecommendation: rec }))
     const updating = buildActionPlan(baseInput({ activeRecommendation: rec, isUpdating: true }))
-    expect(updating.hero.kind).toBe('updating')
-    expect(updating.hero.headline).toBe('Updating your recommendation…')
-    expect(updating.hero.previousSummary).toContain('Previous estimate')
+    expect(updating.hero.kind).toBe('active')
+    expect(updating.hero.updating).toBe(true)
+    expect(updating.hero.badge).toEqual({ text: 'Updating…', tone: 'muted' })
+    expect(updating.hero.headline).toBe(settled.hero.headline)
+    expect(updating.hero.impact).toEqual(settled.hero.impact)
+    expect(updating.hero.footer).toEqual(settled.hero.footer)
     expect(updating.allocations).toEqual([])
+    expect(updating.announcement).toBe('')
   })
 
   it('frames one-time recommendations unmistakably and exposes oversized budget payoff preview CTA', () => {

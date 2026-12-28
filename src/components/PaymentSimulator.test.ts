@@ -55,22 +55,28 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('#action-heading').text()).toBe('Send your first $25.00 extra to Undergraduate loan')
   })
 
-  it('suppresses the send imperative while valid typing is debouncing without flashing invalid-input warnings', async () => {
+  it('keeps the settled card layout stable while valid typing is debouncing without flashing invalid-input warnings', async () => {
     render([loan, other])
     await oneTime('150')
     expect(wrapper.get('#action-heading').text()).toContain('Send $150.00')
 
     // Type a new valid amount without settling yet
     await oneTime('250', false)
-    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-updating')
-    expect(wrapper.get('#action-heading').text()).toBe('Updating your recommendation…')
-    expect(wrapper.text()).toContain('Previous estimate')
+    const card = wrapper.get('[data-testid="action-card"]')
+    expect(card.classes()).toContain('kind-active')
+    expect(card.classes()).toContain('is-updating')
+    expect(card.attributes('aria-busy')).toBe('true')
+    expect(wrapper.get('.action-badge').text()).toBe('Updating…')
+    expect(wrapper.get('#action-heading').text()).toContain('Send $150.00')
+    expect(wrapper.find('[data-testid="action-interest-saved"]').exists()).toBe(true)
+    expect(wrapper.find('.action-card-footer').exists()).toBe(true)
     expect(wrapper.find('.date-warning').exists()).toBe(false)
     expect(wrapper.emitted('allocations')?.at(-1)?.[0]).toEqual([])
 
     // Blur flushes immediately
     await wrapper.get('#extra-payment-amount').trigger('blur')
-    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).not.toContain('is-updating')
+    expect(wrapper.get('[data-testid="action-card"]').attributes('aria-busy')).toBeUndefined()
     expect(wrapper.get('#action-heading').text()).toContain('Send $250.00')
   })
 

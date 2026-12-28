@@ -81,8 +81,8 @@ watch(() => actionPlan.value.allocations, (value) => {
   emit('allocations', value)
 }, { immediate: true })
 
-watch(() => [actionPlan.value.announcement, actionPlan.value.hero.kind] as const, ([text, kind]) => {
-  emit('announcement', text, kind === 'invalid' || kind === 'updating')
+watch(() => [actionPlan.value.announcement, actionPlan.value.hero.kind, Boolean(actionPlan.value.hero.updating)] as const, ([text, kind, updating]) => {
+  emit('announcement', text, kind === 'invalid' || updating)
 }, { immediate: true })
 
 onBeforeUnmount(() => {

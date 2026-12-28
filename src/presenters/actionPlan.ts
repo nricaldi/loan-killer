@@ -60,7 +60,8 @@ export interface StaleBalanceNotice {
 }
 
 export interface ActionCardModel {
-  kind: 'empty' | 'all-hidden' | 'invalid' | 'updating' | 'full-payoff' | 'incomplete' | 'active' | 'idle'
+  kind: 'empty' | 'all-hidden' | 'invalid' | 'full-payoff' | 'incomplete' | 'active' | 'idle'
+  updating?: boolean
   eyebrow: string
   badge?: { text: string; tone: 'savings' | 'warning' | 'muted' }
   subsetBanner?: string
@@ -74,7 +75,6 @@ export interface ActionCardModel {
   impact?: ActionImpactSummary
   tieNote?: string
   tradeoffNote?: string
-  previousSummary?: string
   inlineFullPayoffAllocations?: ActionRecipientItem[]
   fullPayoffAllocations?: ActionRecipientItem[]
   previewFullPayoffCta?: string
@@ -154,38 +154,6 @@ function describeAllocationScope(count: number, hasHidden: boolean): string {
   if (count === 1) return hasHidden ? 'your included loan' : 'your loan'
   if (count === 2) return hasHidden ? 'both included loans' : 'both loans'
   return hasHidden ? `all ${count} included loans` : `all ${count} loans`
-}
-
-function summarizePrevious(
-  recommendation: PaymentRecommendation | null,
-  selected: ExtraScenarioId,
-  fullPayoff: ActionPlanInput['fullPayoff'],
-  includedCount: number,
-  hasHidden: boolean,
-  ordinals: Record<string, number>,
-): string | undefined {
-  if (fullPayoff) {
-    return `Previous estimate · ${money(fullPayoff.totalCents)} full payoff across ${describeAllocationScope(includedCount, hasHidden)}`
-  }
-  if (!recommendation) return undefined
-  const { result, firstMonthlyPayments } = recommendation
-  const includesOneTime = selected !== 'monthly' && result.request.oneTimeCents > 0 && result.oneTime.appliedCents > 0
-  const includesMonthly = selected !== 'one-time' && result.request.extraMonthlyCents > 0
-  const parts: string[] = []
-  if (includesOneTime) {
-    const target = result.oneTime.targetBaseline.loan
-    parts.push(`${money(result.oneTime.appliedCents)} toward ${formatLoanName(target, ordinals)}`)
-  }
-  if (includesMonthly) {
-    if (firstMonthlyPayments.length === 1) {
-      const first = firstMonthlyPayments[0]!
-      parts.push(`${money(first.amountCents)} first extra toward ${formatLoanName({ id: first.loanId, name: first.loanName }, ordinals)}`)
-    } else if (firstMonthlyPayments.length > 1) {
-      const total = firstMonthlyPayments.reduce((sum, item) => sum + item.amountCents, 0)
-      parts.push(`${money(total)} first extra split across ${firstMonthlyPayments.length} loans`)
-    }
-  }
-  return parts.length ? `Previous estimate · ${parts.join(' + ')}` : undefined
 }
 
 function buildStaleNotice(
@@ -321,19 +289,18 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     })
   }
 
-  // Tier 4: Goal calculation or worker comparison in flight
-  if (goalBusy || isUpdating) {
-    const headline = goalBusy ? 'Calculating your plan…' : 'Updating your recommendation…'
-    const previousSummary = summarizePrevious(activeRecommendation, selected, fullPayoff, includedCount, hasHidden, ordinals)
-    return idleResult({
-      kind: 'updating',
-      eyebrow: `UPDATING PLAN · ${loanCountScope(includedCount, allCount)}`,
-      badge: { text: goalBusy ? 'Calculating…' : 'Recalculating…', tone: 'muted' },
-      headline,
-      previousSummary,
-      notes: [],
-      footer: { kind: 'none', label: '' },
-    })
+  const withUpdatingState = (output: ActionPlanOutput): ActionPlanOutput => {
+    if (!goalBusy && !isUpdating) return output
+    return {
+      ...output,
+      hero: {
+        ...output.hero,
+        updating: true,
+        badge: { text: goalBusy ? 'Calculating…' : 'Updating…', tone: 'muted' },
+      },
+      allocations: [],
+      announcement: '',
+    }
   }
 
   // Tier 5: Valid full-payoff quote (current-month goal OR budget-driven preview)
@@ -356,7 +323,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       monthlyCents: 0,
     }))
     const showInline = recipients.length <= 3
-    return {
+    return withUpdatingState({
       hero: {
         kind: 'full-payoff',
         eyebrow: hasHidden ? `ESTIMATED PAYOFF TODAY · ${loanCountScope(includedCount, allCount)}` : 'ESTIMATED PAYOFF TODAY',
@@ -376,7 +343,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       ordinals,
       explanation: null,
       announcement: [headline, ...notes].join(' '),
-    }
+    })
   }
 
   // Tier 6 & 7: Settled recommendation exists
@@ -436,7 +403,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         const subline = isInsufficient
           ? 'At least one included loan isn’t reducing its balance. Increase your extra monthly payment or review minimums in Loans.'
           : 'A balance remains after 1,200 monthly payments. Increase your monthly payment to reach a payoff date.'
-        return {
+        return withUpdatingState({
           hero: {
             kind: 'incomplete',
             eyebrow: `PREVIEW ONLY · ${loanCountScope(includedCount, allCount)}`,
@@ -453,7 +420,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           ordinals,
           explanation: null,
           announcement: `${headline}. ${subline}`,
-        }
+        })
       }
 
       // Tier 7: Valid active recommendation with complete payoff
@@ -626,7 +593,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           }
         : { kind: 'why' as const, label: 'Why this plan?' }
 
-      return {
+      return withUpdatingState({
         hero: {
           kind: 'active',
           eyebrow,
@@ -649,7 +616,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         ordinals,
         explanation,
         announcement: announcementParts.join(' '),
-      }
+      })
     }
   }
 
@@ -681,7 +648,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       ? `${staleCount} ${staleCount === 1 ? 'balance' : 'balances'} to check`
       : `${money(baselinePortfolio.monthlyPaymentCents)}/mo`
 
-  return {
+  return withUpdatingState({
     hero: {
       kind: 'idle',
       eyebrow: `${loanCountScope(includedCount, allCount)} · ${money(balanceCents)} OWED`,
@@ -700,5 +667,5 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     ordinals,
     explanation: null,
     announcement: '',
-  }
+  })
 }

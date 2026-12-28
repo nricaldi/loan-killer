@@ -171,8 +171,6 @@ export function usePaymentSimulator(
       || currentLoans.length < 2
       || activeRecommendation.value.result.oneTime.unusedCents <= 0
       || hasInvalidDraft.value
-      || isUpdating.value
-      || goalBusy.value
       || unavailable.value
     ) {
       return null

@@ -39,7 +39,8 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   <section
     v-if="model.kind !== 'empty'"
     class="action-card"
-    :class="[`kind-${model.kind}`, { 'is-pulsing': pulsing }]"
+    :class="[`kind-${model.kind}`, { 'is-updating': model.updating, 'is-pulsing': pulsing }]"
+    :aria-busy="model.updating || undefined"
     aria-labelledby="action-heading"
     data-testid="action-card"
   >
@@ -108,8 +109,6 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
           </button>
         </li>
       </ul>
-
-      <p v-if="model.previousSummary" class="previous-summary">{{ model.previousSummary }}</p>
 
       <p v-for="note in model.notes" :key="note" class="action-note">{{ note }}</p>
 
@@ -296,14 +295,19 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 
 .action-eyebrow-row {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+  min-height: 1.375rem;
 }
 
 .action-eyebrow {
   margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.1em;
@@ -315,6 +319,8 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 .action-badge {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 2px 8px;
   border-radius: var(--radius-full);
   font-size: 0.6875rem;
@@ -411,18 +417,23 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   margin-block: -6px;
 }
 
+.action-card.is-updating .action-headline,
+.action-card.is-updating .recipient-meta,
+.action-card.is-updating .action-subline,
+.action-card.is-updating .action-steps,
+.action-card.is-updating .action-metrics,
+.action-card.is-updating .action-card-footer {
+  opacity: 0.62;
+  transition: opacity 120ms ease;
+}
+
 .action-subline,
 .action-note,
-.previous-summary,
 .action-tradeoff {
   margin: 0;
   font-size: var(--font-sm);
   line-height: 1.45;
   color: var(--highlight-muted);
-}
-
-.previous-summary {
-  color: #bdbdbd;
 }
 
 .action-steps {
