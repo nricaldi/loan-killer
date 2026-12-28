@@ -161,10 +161,10 @@ function compareWithProjector(
     const monthly = monthlyCache.get(choice) ?? project(undefined, choice)
     if (!monthly) throw new Error('Add a loan before comparing payments.')
     monthlyCache.set(choice, monthly)
-    const combined = request.extraMonthlyCents === 0
-      ? oneTimePortfolio
-      : request.oneTimeCents === 0
-        ? monthly
+    const combined = request.oneTimeCents === 0
+      ? monthly
+      : request.extraMonthlyCents === 0
+        ? oneTimePortfolio
         : project(oneTimeTargeted.length ? oneTimeTargeted : undefined, choice)
     if (!combined) throw new Error('Add a loan before comparing payments.')
     return {

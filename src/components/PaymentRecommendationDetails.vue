@@ -117,7 +117,12 @@ function label(option: RecommendedOption, selected: ExtraScenarioId) {
   const policyText = policyLabel(option.recurringPolicy, option.strategy)
   if (selected === 'monthly') return policyText
   const targetText = oneTimeTargetLabel(option)
-  return selected === 'one-time' ? targetText : `${targetText} today · ${policyText}`
+  const showRolloverPolicy = selected === 'one-time'
+    && props.recommendation.preferences.rollFreedMinimums
+    && props.recommendation.result.oneTime.baseline.loans.length >= 2
+  return selected === 'one-time' && !showRolloverPolicy
+    ? targetText
+    : `${targetText} today · ${policyText}`
 }
 
 function formatBaselineEnd(date: string | null, sameMonthCollision: boolean, status: string) {

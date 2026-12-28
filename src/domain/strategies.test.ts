@@ -118,6 +118,7 @@ describe('repayment strategies', () => {
       expect(rolling.payoffDate < base.payoffDate).toBe(true)
       expect(rolling.remainingInterestCents).toBeLessThan(base.remainingInterestCents)
     }
+    expect(onResult.strategies[0]?.combined.portfolio).toEqual(onResult.strategies[0]?.monthly.portfolio)
 
     // S6: comparePaymentScenarios().oneTime reflects spillover allocations identically to oneTimePlan
     const twoSmall: LoanRecord[] = [

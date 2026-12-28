@@ -326,6 +326,22 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     expect(allRowsText).toContain('Small Loan (highest rate next)')
     spillDupSurface.unmount()
 
+    // S9 with rollover ON: one-time options that differ by rollover policy include the recurring policy in labels
+    const rollDupRec = recommendPayments([smallStart, midSecond, highThird], {
+      oneTimeCents: 50_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+    }).plans['one-time']!
+    const rollDupSurface = mount(PaymentRecommendationDetails, {
+      props: { recommendation: rollDupRec, selected: 'one-time', embedded: true },
+      attachTo: document.body,
+    })
+    const rollRowsText = rollDupSurface.findAll('.all-options-list .row-loan strong').map((n) => n.text())
+    expect(new Set(rollRowsText).size).toBe(rollRowsText.length)
+    expect(rollRowsText.some((text) => text.includes('today · Highest rate first'))).toBe(true)
+    rollDupSurface.unmount()
+
     // S13: Multi-loan rollover plan where all strategies produce identical schedules does not say "There's one loan"
     const identicalA: LoanRecord = { ...loan, id: 'eq-a', name: 'Equal A', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 10_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
     const identicalB: LoanRecord = { ...loan, id: 'eq-b', name: 'Equal B', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 10_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
