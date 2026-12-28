@@ -368,10 +368,9 @@ defineExpose({ stop: stopAll })
   line-height: 1.45;
 }
 
-@container plan (max-width: 22rem) {
+@container plan (max-width: 21rem) {
   .controls-card {
     --card-pad: 12px;
-    --control-right-width: 154px;
   }
 }
 

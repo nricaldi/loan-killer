@@ -496,7 +496,11 @@ defineExpose({ stop, discardDraft, flushSuppressedBlur })
   cursor: not-allowed;
 }
 
-@container plan (max-width: 22rem) {
+@container plan (max-width: 21rem) {
+  .money-header {
+    gap: 4px;
+  }
+
   .money-label {
     font-size: 0.8125rem;
   }

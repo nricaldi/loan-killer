@@ -137,6 +137,11 @@ function closePicker(restoreFocus: boolean) {
 
 async function openPicker() {
   if (props.disabled || pickerOpen.value) return
+  // Move focus onto the trigger first so any focused money input commits its
+  // blur before the dialog opens (preventing blur-driven resets from closing it).
+  triggerRef.value?.focus({ preventScroll: true })
+  await nextTick()
+  if (props.disabled || pickerOpen.value) return
   emit('engage')
   activeTodayMonth.value = today().slice(0, 7)
 
@@ -623,17 +628,13 @@ defineExpose({ reset, cancelMotion })
   }
 }
 
-@container plan (max-width: 22rem) {
+@container plan (max-width: 21rem) {
+  .date-row {
+    gap: 4px;
+  }
+
   .date-label {
     font-size: 0.8125rem;
-  }
-
-  .date-segment {
-    grid-template-columns: 32px minmax(0, 1fr) 32px;
-  }
-
-  .seg-picker {
-    font-size: 0.84375rem;
   }
 
   .date-text-full {

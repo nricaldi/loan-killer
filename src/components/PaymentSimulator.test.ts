@@ -955,4 +955,20 @@ describe('guided payment exploration', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('commits a focused trailing-decimal draft without closing the payoff month picker when opening it', async () => {
+    render()
+    const input = wrapper.get<HTMLInputElement>('#extra-payment-amount')
+    input.element.focus()
+    await input.trigger('focus')
+    input.element.value = '123.'
+    await input.trigger('input')
+
+    await wrapper.get('#payoff-goal-month').trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('dialog.month-dialog').exists()).toBe(true)
+    expect(input.attributes('aria-invalid')).toBe('true')
+  })
 })
