@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { ActionCardModel } from '../presenters/actionPlan'
 import { money } from '../format'
 
@@ -13,8 +13,14 @@ const emit = defineEmits<{
   backToCombined: []
 }>()
 
+const headlineRef = ref<HTMLHeadingElement | null>(null)
 const pulsing = ref(false)
 let pulseTimer: ReturnType<typeof setTimeout> | undefined
+
+function handleBackToCombined() {
+  emit('backToCombined')
+  void nextTick(() => { headlineRef.value?.focus({ preventScroll: true }) })
+}
 
 watch(() => props.model.targetKey, (nextKey, prevKey) => {
   if (!nextKey || !prevKey || nextKey === prevKey) return
@@ -43,7 +49,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
         <button
           class="subset-back-button"
           type="button"
-          @click="emit('backToCombined')"
+          @click="handleBackToCombined"
         >
           Back to combined
         </button>
@@ -54,7 +60,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
         <span v-if="model.badge" class="action-badge" :class="`tone-${model.badge.tone}`">{{ model.badge.text }}</span>
       </div>
 
-      <h2 id="action-heading" tabindex="-1" class="action-headline">
+      <h2 id="action-heading" ref="headlineRef" tabindex="-1" class="action-headline">
         {{ model.headline }}
       </h2>
 

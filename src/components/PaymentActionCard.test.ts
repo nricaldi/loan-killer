@@ -47,6 +47,7 @@ function mountActionCard(
     ...overrides,
   })
   const wrapper = mount(PaymentActionCard, {
+    attachTo: document.body,
     props: { model: plan.hero },
     slots: activeRecommendation
       ? {
@@ -137,8 +138,10 @@ describe('PaymentActionCard', () => {
 
     const subset = mountActionCard([loan], { oneTimeCents: 30000, extraMonthlyCents: 10000 }, 'one-time')
     expect(subset.wrapper.text()).toContain('Excluding your $100.00/mo extra')
+    subset.wrapper.get<HTMLButtonElement>('.subset-back-button').element.focus()
     await subset.wrapper.get('.subset-back-button').trigger('click')
     expect(subset.wrapper.emitted('backToCombined')).toHaveLength(1)
+    expect(document.activeElement).toBe(subset.wrapper.get('#action-heading').element)
     subset.wrapper.unmount()
   })
 
