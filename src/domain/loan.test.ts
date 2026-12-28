@@ -175,7 +175,29 @@ describe('single-loan payoff projection', () => {
     { balanceDate: '1899-01-01' },
     { nextPaymentDate: '2101-01-01' },
     { nextPaymentDate: '2024-12-31' },
+    { dueDay: 0 },
+    { dueDay: 32 },
+    { dueDay: 15.5 },
+    { nextPaymentDate: '2025-03-15', dueDay: 31 },
+    { nextPaymentDate: '2024-02-28', dueDay: 29 },
   ])('rejects invalid model input: %j', (changes) => {
     expect(() => projectLoan({ ...loan, ...changes })).toThrow()
+  })
+
+  it('preserves a clamped month-end dueDay across subsequent months', () => {
+    const result = projectLoan({
+      ...loan,
+      balanceDate: '2025-02-15',
+      nextPaymentDate: '2025-02-28',
+      dueDay: 31,
+      monthlyPaymentCents: 25_000,
+    })
+    expect(result.status).toBe('paid-off')
+    expect(result.schedule.slice(0, 4).map((payment) => payment.date)).toEqual([
+      '2025-02-28',
+      '2025-03-31',
+      '2025-04-30',
+      '2025-05-31',
+    ])
   })
 })

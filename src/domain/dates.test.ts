@@ -21,7 +21,10 @@ describe('calendar dates', () => {
   it('clamps short months without shifting the original due day', () => {
     expect(addMonths('2025-01-31', 1)).toBe('2025-02-28')
     expect(addMonths('2025-01-31', 2)).toBe('2025-03-31')
+    expect(addMonths('2025-02-28', 1, 31)).toBe('2025-03-31')
+    expect(addMonths('2025-02-28', 2, 31)).toBe('2025-04-30')
     expect(addMonths('2024-01-31', 1)).toBe('2024-02-29')
+    expect(addMonths('2024-02-29', 1, 31)).toBe('2024-03-31')
     expect(addMonths('2025-12-31', 1)).toBe('2026-01-31')
   })
 

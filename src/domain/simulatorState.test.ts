@@ -4,6 +4,7 @@ import type { LoanRecord } from './portfolio'
 import {
   createSimulatorState,
   effectiveCents,
+  loanTermsKey,
   reduceSimulator,
   selectActiveRecommendation,
   selectCanReset,
@@ -707,5 +708,22 @@ describe('simulatorState reducer', () => {
     if (t.state.mode.kind === 'full-payoff-goal') {
       expect(t.state.mode.preFullPayoff?.oneTimeAmount).toBe('100')
     }
+  })
+
+  it('invalidates accepted goal when only nominal dueDay changes on a clamped date', () => {
+    const clamped31 = { ...loanA, balanceDate: '2025-02-15', nextPaymentDate: '2025-02-28', dueDay: 31 }
+    const clamped28 = { ...clamped31, dueDay: 28 }
+    expect(loanTermsKey([clamped31])).not.toBe(loanTermsKey([clamped28]))
+    let state = createSimulatorState([clamped31], '2025-02-15')
+    let t = step(state, { type: 'GoalRequested', month: '2026-06' }, [clamped31], '2025-02-15')
+    t = step(t.state, {
+      type: 'GoalResolved',
+      generation: t.state.goalGeneration,
+      result: { extraMonthlyCents: 15_000, payoffDate: '2026-05-31' },
+    }, [clamped31], '2025-02-15')
+    state = t.state
+    expect(state.acceptedGoal).not.toBeNull()
+    t = step(state, { type: 'LoansUpdated', loans: [clamped28] }, [clamped28], '2025-02-15')
+    expect(t.state.acceptedGoal).toBeNull()
   })
 })

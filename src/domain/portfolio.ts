@@ -1,4 +1,4 @@
-import { daysBetween } from './dates'
+import { daysBetween, effectiveDueDay } from './dates'
 import { projectLoan, type Loan, type Payment, type Projection, type PaidOffProjection, type OneTimePayment } from './loan'
 
 export interface TargetedOneTimePayment extends OneTimePayment {
@@ -113,6 +113,14 @@ function combineSchedules(loans: ProjectedLoan[]): PaidOffProjection {
     remainingInterestCents,
     totalPaymentsCents,
   }
+}
+
+export function loanTermsKey(list: readonly LoanRecord[]): string {
+  return list
+    .map((loan) =>
+      `${loan.id}:${loan.type}:${loan.principalCents}:${loan.accruedInterestCents}:${loan.annualRatePercent}:${loan.monthlyPaymentCents}:${loan.balanceDate}:${loan.nextPaymentDate}:${effectiveDueDay(loan)}`)
+    .sort()
+    .join('|')
 }
 
 export function validatePortfolio(records: readonly LoanRecord[]): void {

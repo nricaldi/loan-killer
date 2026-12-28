@@ -1,4 +1,4 @@
-import { addMonths } from './dates'
+import { addMonths, effectiveDueDay } from './dates'
 import { balanceAtDate, calculatePayment, validateLoan, type LoanBalance, type Payment, type Projection } from './loan'
 import {
   projectPortfolio,
@@ -34,14 +34,26 @@ interface LoanLedger {
   schedule: Payment[]
 }
 
+function recurringStartAnchor(loans: readonly LoanRecord[]): { date: string; dueDay: number } | null {
+  let best: { date: string; dueDay: number } | null = null
+  for (const loan of loans) {
+    const dueDay = effectiveDueDay(loan)
+    if (!best || loan.nextPaymentDate < best.date || (loan.nextPaymentDate === best.date && dueDay < best.dueDay)) {
+      best = { date: loan.nextPaymentDate, dueDay }
+    }
+  }
+  return best
+}
+
 export function recurringStartDate(loans: readonly LoanRecord[]): string | null {
-  return loans.reduce<string | null>((first, loan) => first === null || loan.nextPaymentDate < first ? loan.nextPaymentDate : first, null)
+  return recurringStartAnchor(loans)?.date ?? null
 }
 
 function monthlyEvents(loans: readonly LoanRecord[]): Map<string, DueDate> {
   const events = new Map<string, DueDate>()
-  const start = recurringStartDate(loans)
+  const start = recurringStartAnchor(loans)
   if (!start) return events
+  const loanDueDays = loans.map((loan) => effectiveDueDay(loan))
   function eventOn(date: string): DueDate {
     let event = events.get(date)
     if (!event) {
@@ -51,8 +63,8 @@ function monthlyEvents(loans: readonly LoanRecord[]): Map<string, DueDate> {
     return event
   }
   for (let month = 0; month < 1_200; month++) {
-    eventOn(addMonths(start, month)).extraMonthly = true
-    loans.forEach((loan, index) => eventOn(addMonths(loan.nextPaymentDate, month)).loans.push(index))
+    eventOn(addMonths(start.date, month, start.dueDay)).extraMonthly = true
+    loans.forEach((loan, index) => eventOn(addMonths(loan.nextPaymentDate, month, loanDueDays[index])).loans.push(index))
   }
   return events
 }

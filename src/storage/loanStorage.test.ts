@@ -5,7 +5,7 @@ import { decodeLoans, encodeLoans, loadLoans, LOAN_STORAGE_KEY, saveLoans, type 
 const loan: LoanRecord = {
   id: 'loan-a', name: 'Direct Loan A', type: 'unsubsidized', fromExample: false,
   principalCents: 1_800_001, accruedInterestCents: 7_501, annualRatePercent: 5.1234,
-  monthlyPaymentCents: 20_001, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01',
+  monthlyPaymentCents: 20_001, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01', dueDay: 1,
 }
 
 function memoryStorage(initial: string | null = null) {
@@ -18,10 +18,44 @@ function memoryStorage(initial: string | null = null) {
 }
 
 describe('versioned local loan records', () => {
-  it('round-trips every loan field, integer cent, exact rate, ID and example flag', () => {
+  it('round-trips every loan field, integer cent, exact rate, ID, dueDay and example flag', () => {
     const records = [loan, { ...loan, id: 'loan-b', type: 'subsidized' as const, fromExample: true }]
     expect(decodeLoans(encodeLoans(records))).toEqual(records)
-    expect(JSON.parse(encodeLoans(records)).version).toBe(1)
+    expect(JSON.parse(encodeLoans(records)).version).toBe(2)
+  })
+
+  it('migrates version 1 records in memory without writing on load, including leap-day records', () => {
+    const { dueDay: _omitted, ...legacyLoan } = loan
+    void _omitted
+    const v1Raw = JSON.stringify({
+      version: 1,
+      loans: [
+        legacyLoan,
+        { ...legacyLoan, id: 'loan-leap', balanceDate: '2024-01-29', nextPaymentDate: '2024-02-29' },
+      ],
+    })
+    const store = memoryStorage(v1Raw)
+    const loaded = loadLoans(store.access)
+    expect(loaded.issue).toBeNull()
+    expect(loaded.raw).toBe(v1Raw)
+    expect(loaded.loans[0]?.dueDay).toBe(1)
+    expect(loaded.loans[1]?.dueDay).toBe(29)
+    expect(store.storage.setItem).not.toHaveBeenCalled()
+    // Next intentional save checks raw v1 concurrency and upgrades to v2 cleanly.
+    const saved = saveLoans(loaded.loans, loaded.raw, false, store.access)
+    expect(saved.ok).toBe(true)
+    expect(JSON.parse(store.value() ?? '').version).toBe(2)
+  })
+
+  it('rejects malformed or missing dueDay in version 2 without silently inferring', () => {
+    const { dueDay: _omitted, ...missingDueDay } = loan
+    void _omitted
+    expect(() => decodeLoans(JSON.stringify({ version: 2, loans: [missingDueDay] }))).toThrow()
+    expect(() => decodeLoans(JSON.stringify({ version: 2, loans: [{ ...loan, nextPaymentDate: '2025-03-15', dueDay: 31 }] }))).toThrow()
+    expect(() => decodeLoans(JSON.stringify({ version: 2, loans: [{ ...loan, nextPaymentDate: '2024-02-28', dueDay: 29 }] }))).toThrow()
+    // Valid clamped anchors pass:
+    expect(decodeLoans(JSON.stringify({ version: 2, loans: [{ ...loan, balanceDate: '2025-02-15', nextPaymentDate: '2025-02-28', dueDay: 31 }] }))[0]?.dueDay).toBe(31)
+    expect(decodeLoans(JSON.stringify({ version: 2, loans: [{ ...loan, balanceDate: '2024-02-15', nextPaymentDate: '2024-02-29', dueDay: 31 }] }))[0]?.dueDay).toBe(31)
   })
 
   it('saves and restores an explicit zero minimum without treating it as missing data', () => {
@@ -44,7 +78,7 @@ describe('versioned local loan records', () => {
     expect(decodeLoans(JSON.stringify({ version: 1, loans: [extended] }))).toEqual([loan])
   })
 
-  it.each(['not json', 'null', '[]', '{}', '{"version":2,"loans":[]}', '{"version":"1","loans":[]}', '{"version":1,"loans":{}}'])('rejects unreadable or unsupported saved formats: %s', (raw) => {
+  it.each(['not json', 'null', '[]', '{}', '{"version":3,"loans":[]}', '{"version":99,"loans":[]}', '{"version":"1","loans":[]}', '{"version":1,"loans":{}}'])('rejects unreadable or unsupported saved formats: %s', (raw) => {
     expect(() => decodeLoans(raw)).toThrow()
   })
 
@@ -88,7 +122,7 @@ describe('browser storage access', () => {
   })
 
   it('leaves unreadable and future-version data untouched', () => {
-    for (const raw of ['bad data', '{"version":2,"loans":[]}']) {
+    for (const raw of ['bad data', '{"version":3,"loans":[]}']) {
       const store = memoryStorage(raw)
       expect(loadLoans(store.access)).toEqual({ loans: [], raw, issue: 'load-error' })
       expect(store.value()).toBe(raw)

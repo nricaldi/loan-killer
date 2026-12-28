@@ -531,7 +531,7 @@ describe('local loan persistence', () => {
   })
 
   it('protects unsupported formats and explicitly warns before replacing them with an empty plan', async () => {
-    const future = '{"version":2,"loans":[]}'
+    const future = '{"version":3,"loans":[]}'
     localStorage.setItem(LOAN_STORAGE_KEY, future)
     remountApp()
     expect(localStorage.getItem(LOAN_STORAGE_KEY)).toBe(future)

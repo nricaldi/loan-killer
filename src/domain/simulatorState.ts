@@ -4,7 +4,7 @@ import type { PaymentRecommendation, PaymentRecommendations } from './paymentRec
 import type { ExtraScenarioId } from './paymentScenarios'
 import { goalMonthEnd, type monthlyExtraForGoal, type PayoffGoalRequest } from './payoffGoal'
 import { payoffToday } from './payoffToday'
-import { projectPortfolio, type LoanRecord, type PortfolioProjection } from './portfolio'
+import { loanTermsKey, projectPortfolio, type LoanRecord, type PortfolioProjection } from './portfolio'
 
 export type SavingCardKind = 'one-time' | 'monthly'
 export type ExtraChangeSource = 'input' | 'nudge' | 'ruler' | 'blur'
@@ -189,13 +189,7 @@ export function createInitialCards(): SavingCard[] {
   ]
 }
 
-export function loanTermsKey(list: readonly LoanRecord[]): string {
-  return list
-    .map(({ id, type, principalCents, accruedInterestCents, annualRatePercent, monthlyPaymentCents, balanceDate, nextPaymentDate }) =>
-      `${id}:${type}:${principalCents}:${accruedInterestCents}:${annualRatePercent}:${monthlyPaymentCents}:${balanceDate}:${nextPaymentDate}`)
-    .sort()
-    .join('|')
-}
+export { loanTermsKey }
 
 export function createSimulatorState(loans: readonly LoanRecord[], today: string): SimulatorState {
   return {

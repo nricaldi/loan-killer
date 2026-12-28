@@ -255,4 +255,43 @@ describe('explicit no-rollover payment plans', () => {
     expect(extraOn(rolling)).toBe(1100)
     expect(records.map(record => record.monthlyPaymentCents)).toEqual([1000, 1000])
   })
+
+  it('keeps monthly extra and scheduled payments aligned on a clamped month-end dueDay', () => {
+    const clamped = {
+      ...loan,
+      balanceDate: '2025-02-15',
+      nextPaymentDate: '2025-02-28',
+      dueDay: 31,
+      monthlyPaymentCents: 20_000,
+    }
+    const recurring = projectRecurringPayments([clamped], 5_000, undefined, 'highest-rate', false)!
+    const schedule = recurring.loans[0]!.projection.schedule
+    expect(schedule.filter((p) => p.kind === 'scheduled').slice(0, 3).map((p) => p.date)).toEqual([
+      '2025-02-28',
+      '2025-03-31',
+      '2025-04-30',
+    ])
+    expect(schedule.filter((p) => p.kind === 'monthly-extra').slice(0, 3).map((p) => p.date)).toEqual([
+      '2025-02-28',
+      '2025-03-31',
+      '2025-04-30',
+    ])
+    // Matches a single loan paying $250/mo fixed with the same anchor.
+    const singleFixed = projectRecurringPayments([{ ...clamped, monthlyPaymentCents: 25_000 }], 0)!
+    expect(recurring.projection.status === 'paid-off' && singleFixed.projection.status === 'paid-off').toBe(true)
+    if (recurring.projection.status === 'paid-off' && singleFixed.projection.status === 'paid-off') {
+      expect(recurring.projection.remainingInterestCents).toBe(singleFixed.projection.remainingInterestCents)
+      expect(recurring.projection.payoffDate).toBe(singleFixed.projection.payoffDate)
+    }
+  })
+
+  it('breaks equal earliest effective dates deterministically by smallest dueDay regardless of loan order', () => {
+    const a = { ...loan, id: 'a', balanceDate: '2025-02-15', nextPaymentDate: '2025-02-28', dueDay: 31, monthlyPaymentCents: 20_000 }
+    const b = { ...loan, id: 'b', balanceDate: '2025-02-15', nextPaymentDate: '2025-02-28', dueDay: 28, monthlyPaymentCents: 20_000 }
+    const forward = projectRecurringPayments([a, b], 5_000, undefined, 'highest-rate', false)!
+    const reversed = projectRecurringPayments([b, a], 5_000, undefined, 'highest-rate', false)!
+    const extraDates = (p: typeof forward) => [...new Set(p.loans.flatMap((l) => l.projection.schedule).filter((e) => e.kind === 'monthly-extra').map((e) => e.date))].slice(0, 3)
+    expect(extraDates(forward)).toEqual(['2025-02-28', '2025-03-28', '2025-04-28'])
+    expect(extraDates(reversed)).toEqual(extraDates(forward))
+  })
 })
