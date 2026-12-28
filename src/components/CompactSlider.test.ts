@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildSliderSteps } from '../domain/sliderScale'
+import { buildSliderSteps, centsToSliderFraction } from '../domain/sliderScale'
 import CompactSlider from './CompactSlider.vue'
 
 function mockTrackRect(el: HTMLElement, left = 0, width = 324) {
@@ -172,7 +172,7 @@ describe('CompactSlider', () => {
     wrapper.unmount()
   })
 
-  it('restores exact off-step origin on return during drag', () => {
+  it('restores exact off-step origin on return during a thumb drag', () => {
     const steps = buildSliderSteps(10_000_000)
     const wrapper = mount(CompactSlider, {
       props: { valueCents: 3_629_646, steps, label: 'Once amount', disabled: false },
@@ -180,7 +180,7 @@ describe('CompactSlider', () => {
     })
     mockTrackRect(wrapper.element as HTMLElement, 0, 324)
     const el = wrapper.element as HTMLElement
-    const startX = 240
+    const startX = 12 + centsToSliderFraction(3_629_646, steps) * 300
     el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: startX, clientY: 12 }))
     window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: startX - 40, clientY: 12 }))
     vi.advanceTimersByTime(16)
@@ -189,6 +189,30 @@ describe('CompactSlider', () => {
 
     window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: startX, clientY: 12 }))
     expect(wrapper.emitted('dragEnd')?.at(-1)).toEqual([3_629_646, false])
+    wrapper.unmount()
+  })
+
+  it('does not snap back to an off-step origin when a track drag crosses its initial press coordinate far from the thumb', () => {
+    const steps = buildSliderSteps(10_000_000)
+    const wrapper = mount(CompactSlider, {
+      props: { valueCents: 3_629_646, steps, label: 'Once amount', disabled: false },
+      attachTo: document.body,
+    })
+    mockTrackRect(wrapper.element as HTMLElement, 0, 324)
+    const el = wrapper.element as HTMLElement
+
+    // Thumb sits near ~240px; start a track drag far left at 60px (grabOffsetPx === null)
+    el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 60, clientY: 12 }))
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 90, clientY: 12 }))
+    vi.advanceTimersByTime(16)
+    expect(wrapper.emitted('dragStart')).toHaveLength(1)
+
+    // Cross back over the initial track press coordinate (60px) and release -> maps to ~60px on track, NOT $36,296.46
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 60, clientY: 12 }))
+    const [finalCents, changed] = wrapper.emitted('dragEnd')!.at(-1) as [number, boolean]
+    expect(finalCents).not.toBe(3_629_646)
+    expect(finalCents).toBeLessThan(100_000)
+    expect(changed).toBe(true)
     wrapper.unmount()
   })
 

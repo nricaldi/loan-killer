@@ -111,9 +111,9 @@ function centsForPointer(clientX: number): number {
   const metrics = trackMetrics()
   if (!metrics) return startCents
 
-  // Preserve exact in-range off-step origin when returning within a sub-step tolerance
+  // Preserve exact in-range off-step origin when returning the thumb within a sub-step tolerance
   const returnTolerance = Math.min(4, Math.max(1.5, metrics.usable / (props.steps.length * 2)))
-  if (startIsInRangeOffStep && Math.abs(clientX - startX) <= returnTolerance) {
+  if (startIsInRangeOffStep && grabOffsetPx !== null && Math.abs(clientX - startX) <= returnTolerance) {
     return startCents
   }
 
