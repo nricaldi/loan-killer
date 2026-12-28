@@ -17,7 +17,7 @@ describe('read-only tap-to-edit loan card', () => {
     expect(wrapper.text()).toContain('Loan 2')
     expect(wrapper.text()).toContain('$1,000.00')
     expect(wrapper.text()).toContain('$300.00/mo min')
-    expect(wrapper.text()).toContain('Ends Feb 2027')
+    expect(wrapper.text()).toContain('Ends Feb 2027 at min')
     await wrapper.trigger('click')
     expect(wrapper.emitted('edit')).toHaveLength(1)
     wrapper.unmount()
@@ -58,5 +58,16 @@ describe('read-only tap-to-edit loan card', () => {
     expect(targeted.attributes('aria-label')).toContain('$150.00 today')
     expect(targeted.attributes('aria-label')).toContain('Ends Feb 2027 at minimum')
     targeted.unmount()
+
+    const incompleteWithAllocation = mount(LoanPaymentChip, {
+      props: {
+        loan: { ...loan, principalCents: 761500, annualRatePercent: 6.3, monthlyPaymentCents: 500 },
+        isTarget: true,
+        allocation: { loanId: 'loan', oneTimeCents: 15_000, monthlyCents: 0 },
+      },
+    })
+    expect(incompleteWithAllocation.text()).toContain('$150.00 today')
+    expect(incompleteWithAllocation.text()).toContain('Minimum won’t pay off')
+    incompleteWithAllocation.unmount()
   })
 })

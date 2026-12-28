@@ -29,9 +29,17 @@ const statusSummary = computed(() => {
     return resolvedProjection.value.status === 'insufficient-payment' ? 'Minimum won’t pay off' : 'Over 100 yrs'
   }
   if (resolvedProjection.value.status === 'paid-off') {
-    return `Ends ${formatDate(resolvedProjection.value.payoffDate, true)}`
+    return `Ends ${formatDate(resolvedProjection.value.payoffDate, true)} at min`
   }
   return ''
+})
+
+const accessibleStatusSummary = computed(() => {
+  if (minimumWarning.value) return statusSummary.value
+  if (resolvedProjection.value.status === 'paid-off') {
+    return `Ends ${formatDate(resolvedProjection.value.payoffDate, true)} at minimum`
+  }
+  return null
 })
 
 const freshnessBadge = computed(() => {
@@ -49,7 +57,7 @@ const accessibleLabel = computed(() => {
     props.allocation?.oneTimeCents ? `${money(props.allocation.oneTimeCents)} today` : null,
     props.allocation?.monthlyCents ? `+${money(props.allocation.monthlyCents)} first extra` : null,
     freshnessBadge.value ? `Balance needs checking (${freshnessBadge.value})` : null,
-    minimumWarning.value ? statusSummary.value : (statusSummary.value ? `${statusSummary.value} at minimum` : null),
+    accessibleStatusSummary.value,
   ].filter(Boolean)
   return parts.join(', ')
 })
@@ -91,7 +99,7 @@ const accessibleLabel = computed(() => {
           class="allocation-pill monthly"
           :title="`First extra monthly allocation${allocation.recurringStartDate ? ` on ${formatDate(allocation.recurringStartDate)}` : ''}: ${money(allocation.monthlyCents)}`"
         >+{{ money(allocation.monthlyCents) }} first extra</span>
-        <span v-if="!allocation?.oneTimeCents && !allocation?.monthlyCents && minimumWarning" class="warning-label">{{ statusSummary }}</span>
+        <span v-if="minimumWarning" class="warning-label">{{ statusSummary }}</span>
         <span v-else-if="!allocation?.oneTimeCents && !allocation?.monthlyCents && statusSummary" class="payoff-label">{{ statusSummary }}</span>
         <span class="edit-chevron" aria-hidden="true">›</span>
       </span>
@@ -216,7 +224,9 @@ const accessibleLabel = computed(() => {
 .chip-status {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 6px;
   margin-left: auto;
   font-size: var(--font-xs);
   font-variant-numeric: tabular-nums;

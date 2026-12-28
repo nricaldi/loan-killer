@@ -145,12 +145,34 @@ describe('PaymentActionCard', () => {
     expect(wrapper.get('#action-heading').text()).toBe('Send $150.00 to Loan X today')
     expect(wrapper.get('.footer-summary-title').text()).toBe('Why Loan X over Loan Y?')
     expect(wrapper.get('[data-testid="why-subtitle"]').text()).toContain('Loan Y (6.8%) ends Mar 2026 at $300.00/mo minimum')
-    expect(wrapper.get('[data-testid="pairwise-explanation"]').text()).toContain('$26.89')
+    expect(wrapper.get('[data-testid="pairwise-explanation"]').text()).toContain('Sending $150.00 to Loan X costs $26.89 less in projected interest than sending it to Loan Y.')
+    expect(wrapper.get('.all-options-list').text()).toContain('Plan interest:')
     expect(wrapper.get('[data-testid="check-comparator-loan"]').text()).toContain('Check Loan Y’s $300.00/mo')
     expect(wrapper.get('[data-testid="plan-stale-notice"]').text()).toContain('2 balances need checking')
     await wrapper.get('.stale-review-link').trigger('click')
     expect(wrapper.emitted('inspectLoan')).toEqual([['loan-x']])
     wrapper.unmount()
+  })
+
+  it('uses applied amounts in pairwise copy when the winner caps the one-time budget and labels monthly strategy rows with Plan interest', () => {
+    const smallLower: LoanRecord = { ...loan, id: 'loan-x', name: 'Loan X', principalCents: 10_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 500 }
+    const largeHigher: LoanRecord = { ...loan, id: 'loan-y', name: 'Loan Y', principalCents: 40_000, accruedInterestCents: 0, annualRatePercent: 7, monthlyPaymentCents: 40_000 }
+    const capped = mountActionCard([smallLower, largeHigher], { oneTimeCents: 50_000 }, 'one-time')
+    expect(capped.wrapper.get('#action-heading').text()).toBe('Send $100.00 to Loan X today')
+    expect(capped.wrapper.get('[data-testid="pairwise-explanation"]').text()).toContain('Sending $100.00 to Loan X')
+    expect(capped.wrapper.get('[data-testid="pairwise-explanation"]').text()).not.toContain('Sending $500.00 to Loan X')
+    capped.wrapper.unmount()
+
+    const monthly = mountActionCard(
+      [
+        { ...loan, id: 'loan-x', name: 'Loan X', principalCents: 350_000, accruedInterestCents: 0, annualRatePercent: 6.1, monthlyPaymentCents: 8_500 },
+        { ...loan, id: 'loan-y', name: 'Loan Y', principalCents: 400_000, accruedInterestCents: 0, annualRatePercent: 6.8, monthlyPaymentCents: 30_000 },
+      ],
+      { oneTimeCents: 0, extraMonthlyCents: 10_000 },
+      'monthly',
+    )
+    expect(monthly.wrapper.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Plan interest:')
+    monthly.wrapper.unmount()
   })
 
   it('renders combined two-row plan, subset banner, and emits user navigation intents', async () => {

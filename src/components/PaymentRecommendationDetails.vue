@@ -90,25 +90,35 @@ const comparisonLead = computed(() => {
   if (!cmp) return null
   const winnerName = optionLoanName(cmp.winner.loanId, cmp.winner.loanName)
   const comparatorName = optionLoanName(cmp.comparator.loanId, cmp.comparator.loanName)
-  const amount = money(props.recommendation.result.request.oneTimeCents)
-  const strategyPrefix = cmp.mode === 'combined' ? 'With this monthly strategy, ' : ''
+  const requestedCents = props.recommendation.result.request.oneTimeCents
+  const winnerAppliedCents = cmp.winner.oneTimeEffect?.appliedCents ?? requestedCents
+  const comparatorAppliedCents = cmp.comparator.oneTimeEffect?.appliedCents ?? requestedCents
+  const winnerAmount = money(winnerAppliedCents)
+  const comparatorAmount = money(comparatorAppliedCents)
+  const sameApplied = winnerAppliedCents === comparatorAppliedCents
+  const sendVerb = cmp.mode === 'combined' ? 'With this monthly strategy, sending' : 'Sending'
+  const comparatorSend = sameApplied
+    ? `sending it to ${comparatorName}`
+    : `sending ${comparatorAmount} to ${comparatorName}`
 
   switch (cmp.rankingOutcome) {
     case 'exact-tie':
-      return `${strategyPrefix}sending ${amount} to ${winnerName} or ${comparatorName} produces the same total interest and payoff date.`
+      return sameApplied
+        ? `${sendVerb} ${winnerAmount} to ${winnerName} or ${comparatorName} produces the same total interest and payoff date.`
+        : `${sendVerb} ${winnerAmount} to ${winnerName} or ${comparatorAmount} to ${comparatorName} produces the same total interest and payoff date.`
     case 'complete-over-incomplete':
-      return `${strategyPrefix}sending ${amount} to ${winnerName} reaches a complete payoff estimate, while sending it to ${comparatorName} does not.`
+      return `${sendVerb} ${winnerAmount} to ${winnerName} reaches a complete payoff estimate, while ${comparatorSend} does not.`
     case 'meets-goal-date': {
       const goal = formatDate(cmp.payoffBy!, true)
       if (cmp.interestDeltaCents !== null && cmp.interestDeltaCents < 0) {
-        return `${strategyPrefix}sending ${amount} to ${winnerName} meets your ${goal} goal (costs ${money(Math.abs(cmp.interestDeltaCents))} more in projected interest than ${comparatorName}).`
+        return `${sendVerb} ${winnerAmount} to ${winnerName} meets your ${goal} goal (costs ${money(Math.abs(cmp.interestDeltaCents))} more in projected interest than ${comparatorSend}).`
       }
-      return `${strategyPrefix}sending ${amount} to ${winnerName} meets your ${goal} goal, while sending it to ${comparatorName} misses it.`
+      return `${sendVerb} ${winnerAmount} to ${winnerName} meets your ${goal} goal, while ${comparatorSend} misses it.`
     }
     case 'same-interest-earlier-payoff':
-      return `${strategyPrefix}total interest is the same, and ${winnerName} finishes the plan ${dateDistance(cmp.winner.optionPayoffDate!, cmp.comparator.optionPayoffDate!)} earlier than ${comparatorName}.`
+      return `${cmp.mode === 'combined' ? 'With this monthly strategy, total' : 'Total'} interest is the same, and sending ${winnerAmount} to ${winnerName} finishes the plan ${dateDistance(cmp.winner.optionPayoffDate!, cmp.comparator.optionPayoffDate!)} earlier than ${comparatorSend}.`
     default:
-      return `${strategyPrefix}sending ${amount} to ${winnerName} costs ${money(Math.abs(cmp.interestDeltaCents ?? 0))} less in projected interest than sending it to ${comparatorName}.`
+      return `${sendVerb} ${winnerAmount} to ${winnerName} costs ${money(Math.abs(cmp.interestDeltaCents ?? 0))} less in projected interest than ${comparatorSend}.`
   }
 })
 
@@ -203,7 +213,7 @@ const allOptionsLabel = computed(() => {
           <div class="comparison-row is-winner recommended">
             <div class="row-top">
               <span class="row-loan"><span class="row-dot winner-dot" aria-hidden="true" /><strong>{{ strategyNames[monthlyStrategyComparison.winningStrategy] }}</strong></span>
-              <span class="row-payment strong-payment">{{ monthlyStrategyComparison.winningInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.winningInterestCents) }}</span>
+              <span class="row-payment strong-payment"><span class="row-interest-label">Plan interest:</span> {{ monthlyStrategyComparison.winningInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.winningInterestCents) }}</span>
             </div>
             <div class="row-bottom">
               <span>Recommended monthly method</span>
@@ -213,7 +223,7 @@ const allOptionsLabel = computed(() => {
           <div class="comparison-row">
             <div class="row-top">
               <span class="row-loan"><span class="row-dot" aria-hidden="true" /><strong>{{ strategyNames[monthlyStrategyComparison.alternativeStrategy] }}</strong></span>
-              <span class="row-payment">{{ monthlyStrategyComparison.alternativeInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.alternativeInterestCents) }}</span>
+              <span class="row-payment"><span class="row-interest-label">Plan interest:</span> {{ monthlyStrategyComparison.alternativeInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.alternativeInterestCents) }}</span>
             </div>
             <div class="row-bottom">
               <span>Alternative monthly method</span>
@@ -264,7 +274,7 @@ const allOptionsLabel = computed(() => {
                 <span class="row-dot" :class="{ 'winner-dot': option === recommendation.option }" aria-hidden="true" />
                 <strong>{{ label(option, selected) }}</strong>
               </span>
-              <span class="row-payment">{{ option.interestCents === null ? 'Not available' : money(option.interestCents) }}</span>
+              <span class="row-payment"><span class="row-interest-label">Plan interest:</span> {{ option.interestCents === null ? 'Not available' : money(option.interestCents) }}</span>
             </div>
             <div class="row-bottom">
               <span>{{ option === recommendation.option ? (option.payoffDate ? (recommendation.tied ? 'Tied best' : 'Recommended') : 'Preview') : 'Alternative' }}</span>
@@ -369,6 +379,11 @@ p { margin: var(--space-2) 0; color: var(--text-secondary); line-height: 1.5; }
 .row-payment.strong-payment {
   color: var(--text);
   font-weight: 700;
+}
+
+.row-interest-label {
+  color: var(--text-muted);
+  font-weight: 500;
 }
 
 .row-bottom {
