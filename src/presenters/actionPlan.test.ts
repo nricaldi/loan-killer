@@ -38,7 +38,7 @@ function baseInput(overrides: Partial<ActionPlanInput> = {}): ActionPlanInput {
 }
 
 describe('actionPlan presenter', () => {
-  it('enforces the 8-tier precedence stack and suppresses send imperatives when invalid or updating', () => {
+  it('enforces the precedence stack and keeps settled layout stable while updating', () => {
     const rec = recommendPayments([loanA, loanB], { oneTimeCents: 15000, extraMonthlyCents: 0, date: '2025-01-01', rollFreedMinimums: false }).plans['one-time']!
 
     // Tier 1: empty
@@ -48,29 +48,31 @@ describe('actionPlan presenter', () => {
     const allHidden = buildActionPlan(baseInput({ includedLoans: [], baselinePortfolio: null, activeRecommendation: rec, hasInvalidDraft: true }))
     expect(allHidden.hero.kind).toBe('all-hidden')
     expect(allHidden.hero.footer).toEqual({ kind: 'include-all', label: 'Include all 2 loans' })
+    expect(allHidden.instructions).toBeNull()
     expect(allHidden.allocations).toEqual([])
 
     // Tier 3: invalid draft suppresses send imperative even when a previous recommendation exists
     const invalid = buildActionPlan(baseInput({ activeRecommendation: rec, hasInvalidDraft: true, invalidMessage: 'Enter a valid amount.' }))
     expect(invalid.hero.kind).toBe('invalid')
     expect(invalid.hero.headline).toBe('Check your payment amounts')
-    expect(invalid.hero.headline).not.toContain('Send')
+    expect(invalid.instructions).toBeNull()
     expect(invalid.allocations).toEqual([])
 
-    // Tier 4: updating keeps the previous settled card layout intact to avoid layout shift, while marking it updating and clearing allocations/announcements
+    // Updating keeps settled hero + instructions intact so the card height never jumps, while clearing allocations/announcements
     const settled = buildActionPlan(baseInput({ activeRecommendation: rec }))
     const updating = buildActionPlan(baseInput({ activeRecommendation: rec, isUpdating: true }))
     expect(updating.hero.kind).toBe('active')
     expect(updating.hero.updating).toBe(true)
     expect(updating.hero.badge).toEqual({ text: 'Updating…', tone: 'muted' })
     expect(updating.hero.headline).toBe(settled.hero.headline)
-    expect(updating.hero.impact).toEqual(settled.hero.impact)
+    expect(updating.hero.metrics).toEqual(settled.hero.metrics)
     expect(updating.hero.footer).toEqual(settled.hero.footer)
+    expect(updating.instructions?.updating).toBe(true)
     expect(updating.allocations).toEqual([])
     expect(updating.announcement).toBe('')
   })
 
-  it('frames one-time recommendations unmistakably and exposes oversized budget payoff preview CTA', () => {
+  it('keeps the top outcome card compact with a 1-line recipient footer and places full instructions + Why below', () => {
     const loans = [loanA, loanB]
     const quote = payoffToday(loans, '2025-01-01')
     const rec = recommendPayments(loans, { oneTimeCents: 200000, extraMonthlyCents: 0, date: '2025-01-01', rollFreedMinimums: false }).plans['one-time']!
@@ -80,12 +82,19 @@ describe('actionPlan presenter', () => {
       payoffTodayTotalCents: quote.totalCents,
     }))
     expect(out.hero.kind).toBe('active')
-    expect(out.hero.headline).toMatch(/^Send \$/)
-    expect(out.hero.notes[0]).toContain('left over')
-    expect(out.hero.previewFullPayoffCta).toBe('Preview paying off both loans today')
-    expect(out.hero.footer.kind).toBe('why')
-    expect(out.hero.footer.label).toBe('Why Loan A over Loan B?')
-    expect(out.hero.footer.subtitle).toContain('only owes $500.00')
+    expect(out.hero.headline).toMatch(/^Debt-free /)
+    expect(out.hero.footer).toMatchObject({
+      kind: 'view-plan',
+      label: 'Send $1,025.00 to Loan A',
+      actionText: 'Why',
+      openWhy: true,
+    })
+    expect(out.instructions?.headline).toBe('Send $1,025.00 to Loan A today')
+    expect(out.instructions?.notes[0]).toContain('left over')
+    expect(out.instructions?.previewFullPayoffCta).toBe('Preview paying off both loans today')
+    expect(out.instructions?.whyFooter?.kind).toBe('why')
+    expect(out.instructions?.whyFooter?.label).toBe('Why Loan A over Loan B?')
+    expect(out.instructions?.whyFooter?.subtitle).toContain('only owes $500.00')
   })
 
   it('derives monthly recipients strictly from firstMonthlyPayments including splits and partial first months', () => {
@@ -99,9 +108,10 @@ describe('actionPlan presenter', () => {
       activeRecommendation: rec,
       selected: 'monthly',
     }))
-    expect(split.hero.headline).toMatch(/^Split your first \$100\.00 extra on Feb 1, 2025$/)
-    expect(split.hero.headline).not.toContain('then')
-    expect(split.hero.steps?.[0]?.recipients).toHaveLength(2)
+    expect(split.hero.footer.label).toBe('Split $100.00 across 2 loans')
+    expect(split.instructions?.headline).toMatch(/^Split your first \$100\.00 extra on Feb 1, 2025$/)
+    expect(split.instructions?.headline).not.toContain('then')
+    expect(split.instructions?.steps?.[0]?.recipients).toHaveLength(2)
     expect(split.allocations).toHaveLength(2)
     expect(split.allocations.every(a => a.recurringStartDate === '2025-02-01')).toBe(true)
 
@@ -114,8 +124,9 @@ describe('actionPlan presenter', () => {
       activeRecommendation: partialRec,
       selected: 'monthly',
     }))
-    expect(partial.hero.headline).toBe('Send $40.00 extra to Loan A on Feb 1, 2025')
-    expect(partial.hero.subline).toContain('$60.00 of your $100.00/mo budget isn’t needed this month')
+    expect(partial.hero.footer.label).toBe('Send $40.00 extra to Loan A')
+    expect(partial.instructions?.headline).toBe('Send $40.00 extra to Loan A on Feb 1, 2025')
+    expect(partial.instructions?.subline).toContain('$60.00 of your $100.00/mo budget isn’t needed this month')
   })
 
   it('separates Today and First monthly extra rows in combined mode and suppresses recurring when none is needed', () => {
@@ -127,13 +138,13 @@ describe('actionPlan presenter', () => {
       activeRecommendation: rec,
       selected: 'combined',
     }))
-    expect(combined.hero.steps).toHaveLength(2)
-    expect(combined.hero.steps![0]!.label).toBe('Today')
-    expect(combined.hero.steps![0]!.paysOffBadge).toBe('Pays off')
-    expect(combined.hero.steps![1]!.headline).toContain('No monthly extra needed')
+    expect(combined.instructions?.steps).toHaveLength(2)
+    expect(combined.instructions?.steps![0]!.label).toBe('Today')
+    expect(combined.instructions?.steps![0]!.paysOffBadge).toBe('Pays off')
+    expect(combined.instructions?.steps![1]!.headline).toContain('No monthly extra needed')
   })
 
-  it('shows subset banner when viewing one-time or monthly subset of a combined input', () => {
+  it('shows subset banner on instructions when viewing one-time or monthly subset of a combined input', () => {
     const rec = recommendPayments([loanA], { oneTimeCents: 30000, extraMonthlyCents: 10000, date: '2025-01-01', rollFreedMinimums: false }).plans['one-time']!
     const out = buildActionPlan(baseInput({
       allSortedLoans: [loanA],
@@ -141,7 +152,7 @@ describe('actionPlan presenter', () => {
       activeRecommendation: rec,
       selected: 'one-time',
     }))
-    expect(out.hero.subsetBanner).toBe('Excluding your $100.00/mo extra')
+    expect(out.instructions?.subsetBanner).toBe('Excluding your $100.00/mo extra')
   })
 
   it('scopes payoff claims when loans are hidden and preserves stable duplicate ordinals', () => {
@@ -157,7 +168,7 @@ describe('actionPlan presenter', () => {
       baselinePortfolio: projectPortfolio([dup2]),
     }))
     expect(idleHidden.hero.eyebrow).toContain('1 OF 2 LOANS INCLUDED')
-    expect(idleHidden.hero.headline).toContain('Included loans paid off')
+    expect(idleHidden.hero.headline).toMatch(/^Paid off /)
     expect(idleHidden.hero.headline).not.toContain('Debt-free')
     expect(idleHidden.ordinals['dup-2']).toBe(2)
 
@@ -168,8 +179,11 @@ describe('actionPlan presenter', () => {
       activeRecommendation: rec,
       selected: 'one-time',
     }))
-    expect(activeHidden.hero.headline).toContain('Direct Loan #2')
-    expect(activeHidden.hero.impact?.payoffDateLabel).toBe('Included loans paid off')
+    expect(activeHidden.hero.headline).toMatch(/^Paid off /)
+    expect(activeHidden.hero.headline).not.toContain('Debt-free')
+    expect(activeHidden.hero.footer.label).toContain('Direct Loan #2')
+    expect(activeHidden.instructions?.headline).toContain('Direct Loan #2')
+    expect(activeHidden.announcement).toContain('Included loans paid off')
   })
 
   it('handles full payoff inline for <= 3 loans and expandable footer for > 3 loans', () => {
@@ -184,21 +198,23 @@ describe('actionPlan presenter', () => {
       fullPayoffSource: 'budget',
     }))
     expect(out4.hero.kind).toBe('full-payoff')
-    expect(out4.hero.inlineFullPayoffAllocations).toBeUndefined()
-    expect(out4.hero.fullPayoffAllocations).toHaveLength(4)
-    expect(out4.hero.footer).toEqual({ kind: 'full-payoff-details', label: 'View all 4 payoff amounts' })
-    expect(out4.hero.showExitBudgetFullPayoff).toBe(true)
-    expect(out4.hero.notes).toContain('$500.00 of your $1,500.00 is left over.')
-    expect(out4.hero.notes).toContain('No monthly extra is needed.')
+    expect(out4.hero.headline).toBe('Debt-free today')
+    expect(out4.hero.footer.kind).toBe('view-plan')
+    expect(out4.instructions?.inlineFullPayoffAllocations).toBeUndefined()
+    expect(out4.instructions?.fullPayoffAllocations).toHaveLength(4)
+    expect(out4.instructions?.whyFooter).toEqual({ kind: 'full-payoff-details', label: 'View all 4 payoff amounts' })
+    expect(out4.instructions?.showExitBudgetFullPayoff).toBe(true)
+    expect(out4.instructions?.notes).toContain('$500.00 of your $1,500.00 is left over.')
+    expect(out4.instructions?.notes).toContain('No monthly extra is needed.')
 
     const quote2 = payoffToday([loanA, loanB], '2025-01-01')
     const out2 = buildActionPlan(baseInput({
       fullPayoff: { ...quote2, requestedOneTimeCents: quote2.totalCents, requestedMonthlyCents: 0 },
       fullPayoffSource: 'goal',
     }))
-    expect(out2.hero.inlineFullPayoffAllocations).toHaveLength(2)
-    expect(out2.hero.footer.kind).toBe('none')
-    expect(out2.hero.showExitBudgetFullPayoff).toBe(false)
+    expect(out2.instructions?.inlineFullPayoffAllocations).toHaveLength(2)
+    expect(out2.instructions?.whyFooter).toBeUndefined()
+    expect(out2.instructions?.showExitBudgetFullPayoff).toBe(false)
   })
 
   it('distinguishes insufficient-payment vs projection-limit and handles disabled extra cards in idle state', () => {
@@ -212,7 +228,7 @@ describe('actionPlan presenter', () => {
     expect(idleGrowing.hero.kind).toBe('idle')
     expect(idleGrowing.hero.headline).toContain('pay down every loan')
     expect(idleGrowing.hero.footer.sublabel).toBe('1 needs attention')
-    expect(idleGrowing.hero.notes).toContain('$150.00 one-time payment is switched off.')
+    expect(idleGrowing.hero.subline).toContain('$150.00 one-time payment is switched off')
 
     const rec = recommendPayments([growing], { oneTimeCents: 100, extraMonthlyCents: 0, date: '2025-01-01', rollFreedMinimums: false }).plans['one-time']!
     const incomplete = buildActionPlan(baseInput({
@@ -237,7 +253,7 @@ describe('actionPlan presenter', () => {
       activeRecommendation: recGoal,
       selected: 'one-time',
     }))
-    expect(outTie.hero.tieNote).toBe('One of the lowest-interest options meeting your goal.')
+    expect(outTie.instructions?.tieNote).toBe('One of the lowest-interest options meeting your goal.')
 
     // Zero minimum baseline, payable monthly plan
     const zeroMin: LoanRecord = { ...loanA, monthlyPaymentCents: 0 }
@@ -248,8 +264,8 @@ describe('actionPlan presenter', () => {
       activeRecommendation: recZero,
       selected: 'monthly',
     }))
-    expect(outZero.hero.impact?.kind).toBe('plan-totals')
-    expect(outZero.hero.impact?.note).toContain('savings aren’t available')
+    expect(outZero.hero.metrics?.left.label).toBe('Plan interest')
+    expect(outZero.instructions?.notes).toContain('Minimum payments don’t produce a complete payoff estimate, so savings aren’t available.')
   })
 
   it('includes the payment date for full monthly extras and per-loan split details in announcements', () => {
@@ -278,7 +294,7 @@ describe('actionPlan presenter', () => {
       activeRecommendation: recSplit,
       selected: 'monthly',
     }))
-    expect(outSplit.hero.steps?.[0]?.recipients.length).toBeGreaterThan(1)
+    expect(outSplit.instructions?.steps?.[0]?.recipients.length).toBeGreaterThan(1)
     expect(outSplit.announcement).toContain('Feb 1, 2025')
     expect(outSplit.announcement).toContain('to Loan A')
     expect(outSplit.announcement).toContain('to Loan B')

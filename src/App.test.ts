@@ -712,7 +712,7 @@ describe('guided payoff flow', () => {
     expect(wrapper.findAll('[data-scenario-id]')).toHaveLength(4)
     expect(wrapper.get('[data-scenario-id="combined"] button').attributes('aria-pressed')).toBe('true')
     await wrapper.get('[data-scenario-id="one-time"] button').trigger('click')
-    expect(wrapper.get('#action-heading').text()).toBe('Send $300.00 to Direct Loan 01 today')
+    expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $300.00 to Direct Loan 01 today')
     expect(wrapper.get('.balance-chart title').text()).toContain('With one-time payment')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('100')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('300')
@@ -794,7 +794,8 @@ describe('guided payoff flow', () => {
     await wrapper.get('#extra-payment-amount').setValue('150')
     expect(wrapper.get('[data-testid="plan-status"]').text()).toBe('')
     await settleExtras()
-    expect(wrapper.get('#action-heading').text()).toBe('Send $150.00 to Loan X today')
+    expect(wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Send $150.00 to Loan X')
+    expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $150.00 to Loan X today')
     expect(wrapper.get('.footer-summary-title').text()).toBe('Why Loan X over Loan Y?')
     expect(wrapper.get('[data-testid="why-subtitle"]').text()).toContain('$300.00/mo')
     expect(wrapper.get('[data-testid="plan-stale-notice"]').text()).toContain('2 balances need checking')
@@ -809,7 +810,8 @@ describe('guided payoff flow', () => {
 
     // Preserved $150 extra now flips recommendation to Loan Y!
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('150')
-    expect(wrapper.get('#action-heading').text()).toBe('Send $150.00 to Loan Y today')
+    expect(wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Send $150.00 to Loan Y')
+    expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $150.00 to Loan Y today')
     expect(wrapper.get('.footer-summary-title').text()).toBe('Why this plan?')
     // Since trigger disappeared on mobile Plan tab, focus returns to #action-heading instead of hidden Loans panel.
     expect(document.activeElement).toBe(wrapper.get('#action-heading').element)

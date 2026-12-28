@@ -7,6 +7,7 @@ import type { CanonicalLoanAllocation } from '../presenters/actionPlan'
 import LoanTrajectory from './LoanTrajectory.vue'
 import PaymentActionCard from './PaymentActionCard.vue'
 import PaymentControls from './PaymentControls.vue'
+import PaymentInstructionsCard from './PaymentInstructionsCard.vue'
 import PaymentRecommendationDetails from './PaymentRecommendationDetails.vue'
 import ScenarioComparison from './ScenarioComparison.vue'
 
@@ -27,6 +28,7 @@ const emit = defineEmits<{
 }>()
 
 const controlsRef = ref<InstanceType<typeof PaymentControls> | null>(null)
+const instructionsRef = ref<InstanceType<typeof PaymentInstructionsCard> | null>(null)
 
 async function focusFirstError() {
   await nextTick()
@@ -99,6 +101,10 @@ function focusRecommendation() {
   heading?.focus({ preventScroll: true })
 }
 
+function viewPaymentPlan(openWhy: boolean) {
+  instructionsRef.value?.focusPlan({ openWhy })
+}
+
 function stopMotion() {
   controlsRef.value?.stop()
   simulator.stopMotion()
@@ -114,23 +120,8 @@ defineExpose({ stopMotion })
       @inspect-loan="emit('inspectLoan', $event)"
       @review-minimums="emit('reviewMinimums')"
       @include-all="emit('includeAll')"
-      @preview-full-payoff="simulator.previewFullPayoffFromBudget"
-      @exit-full-payoff="simulator.exitBudgetFullPayoff"
-      @back-to-combined="simulator.selectScenario('combined')"
-    >
-      <template #why>
-        <PaymentRecommendationDetails
-          v-if="activeRecommendation"
-          :recommendation="activeRecommendation"
-          :selected="selected"
-          :ordinals="actionPlan.ordinals"
-          :explanation="actionPlan.explanation"
-          embedded
-          @inspect-loan="emit('inspectLoan', $event)"
-          @edit-loan="(id, event) => emit('editLoan', id, event)"
-        />
-      </template>
-    </PaymentActionCard>
+      @view-plan="viewPaymentPlan"
+    />
 
     <PaymentControls
       ref="controlsRef"
@@ -157,9 +148,28 @@ defineExpose({ stopMotion })
       @submit="simulator.submit"
     />
 
-    <a v-if="loans.length" class="recommendation-jump" href="#action-heading" @click.prevent="focusRecommendation">
-      View recommendation ↑
-    </a>
+    <PaymentInstructionsCard
+      v-if="actionPlan.instructions"
+      ref="instructionsRef"
+      :model="actionPlan.instructions"
+      @inspect-loan="emit('inspectLoan', $event)"
+      @preview-full-payoff="simulator.previewFullPayoffFromBudget"
+      @exit-full-payoff="simulator.exitBudgetFullPayoff"
+      @back-to-combined="simulator.selectScenario('combined')"
+    >
+      <template #why>
+        <PaymentRecommendationDetails
+          v-if="activeRecommendation"
+          :recommendation="activeRecommendation"
+          :selected="selected"
+          :ordinals="actionPlan.ordinals"
+          :explanation="actionPlan.explanation"
+          embedded
+          @inspect-loan="emit('inspectLoan', $event)"
+          @edit-loan="(id, event) => emit('editLoan', id, event)"
+        />
+      </template>
+    </PaymentInstructionsCard>
 
     <LoanTrajectory
       v-if="baselinePortfolio"
@@ -190,22 +200,6 @@ defineExpose({ stopMotion })
   container-name: plan;
   container-type: inline-size;
   min-width: 0;
-}
-
-.recommendation-jump {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--size-touch-target);
-  color: var(--text-link);
-  font-size: var(--font-xs);
-  font-weight: 600;
-  text-underline-offset: 0.2em;
-}
-
-@media (min-width: 64rem) {
-  .recommendation-jump {
-    display: none;
-  }
 }
 
 .plan-comparison {
