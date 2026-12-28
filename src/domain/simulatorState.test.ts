@@ -627,4 +627,40 @@ describe('simulatorState reducer', () => {
     state = step(state, { type: 'LoansUpdated', loans: renamed }, renamed).state
     expect(state.cards.find(c => c.kind === 'one-time')?.amount).toBe('2000.00')
   })
+
+  it('refreshes overdue payment dates cleanly after midnight on goal abort, goal request with pending comparison, and Reset', () => {
+    const loans = [loanA]
+    const overdueDay = '2025-03-01' // past loanA.nextPaymentDate ('2025-02-01')
+
+    // S2: Aborting a goal after midnight runs evaluateComparison, refreshing paymentDate and surfacing overdue error
+    let state = createSimulatorState(loans, TODAY)
+    let t = step(state, { type: 'AmountEdited', cardId: 1, value: '100', source: 'nudge' }, loans, TODAY)
+    state = settleComparison(t.state, t.effects, loans, TODAY)
+    t = step(state, { type: 'GoalRequested', month: '2025-03' }, loans, TODAY)
+    t = step(t.state, { type: 'GoalFailed', generation: t.state.goalGeneration, message: 'Unavailable' }, loans, overdueDay)
+    expect(t.state.paymentDate).toBe(overdueDay)
+    expect(t.state.errors.general).toContain('next payment date is in the past')
+
+    // S3: Goal requested after midnight with a pending previous-day comparison cancels the pending comparison and dates the search today
+    state = createSimulatorState(loans, TODAY)
+    t = step(state, { type: 'AmountEdited', cardId: 1, value: '200', source: 'input' }, loans, TODAY)
+    expect(t.state.comparison.status).toBe('pending')
+    t = step(t.state, { type: 'GoalRequested', month: '2025-04' }, loans, overdueDay)
+    expect(t.effects).toContainEqual({ type: 'cancel-comparison' })
+    expect(t.effects).toContainEqual(expect.objectContaining({
+      type: 'start-goal-search',
+      request: expect.objectContaining({ date: overdueDay }),
+    }))
+    // When that search fails, restoreComparisonAfterGoalAbort reports the overdue date
+    t = step(t.state, { type: 'GoalFailed', generation: t.state.goalGeneration, message: 'Overdue' }, loans, overdueDay)
+    expect(t.state.paymentDate).toBe(overdueDay)
+    expect(t.state.errors.general).toContain('next payment date is in the past')
+
+    // S4: Reset after midnight refreshes paymentDate when loans exist
+    state = createSimulatorState(loans, TODAY)
+    t = step(state, { type: 'AmountEdited', cardId: 1, value: '100', source: 'nudge' }, loans, TODAY)
+    state = settleComparison(t.state, t.effects, loans, TODAY)
+    t = step(state, { type: 'Reset' }, loans, overdueDay)
+    expect(t.state.paymentDate).toBe(overdueDay)
+  })
 })

@@ -630,7 +630,7 @@ function evaluateComparison(
 function restoreComparisonAfterGoalAbort(state: SimulatorState, context: SimulatorContext): SimulatorTransition {
   if (!context.loans.length) return { state, effects: [] }
   if (selectHasInvalidDraft(state)) return { state, effects: [] }
-  if (oneTimePaymentAvailability(context.loans, context.today)) return { state, effects: [] }
+  if (oneTimePaymentAvailability(context.loans, state.paymentDate)) return { state, effects: [] }
 
   const sameAmounts = matchesLastSettledAmounts(state)
   const oneTimeCents = effectiveCents(state.cards, 'one-time')
@@ -831,7 +831,7 @@ export function reduceSimulator(
         }
       }
 
-      const unavailable = oneTimePaymentAvailability(context.loans, date)
+      const unavailable = oneTimePaymentAvailability(context.loans, state.paymentDate)
       if (unavailable) {
         return {
           state: { ...nextState, goalSearch: { status: 'failed', message: unavailable } },
@@ -1175,6 +1175,7 @@ export function reduceSimulator(
           acceptedGoal: null,
           lastValidRequest: null,
           errors: {},
+          paymentDate: context.loans.length ? context.today : canceledComp.state.paymentDate,
           isDragging: false,
         },
         effects: [...canceledGoal.effects, ...canceledComp.effects],
