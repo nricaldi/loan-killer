@@ -218,4 +218,31 @@ describe('recommendation explanation engine', () => {
     }).plans['one-time']!
     expect(explainRecommendationChoice(single, 'one-time')).toBeNull()
   })
+
+  it('holds the winning rollover policy constant when explaining one-time target savings with rollover on', () => {
+    const smallLow = makeLoan({ id: 'a-small', name: 'Small Low', principalCents: 60_000, annualRatePercent: 5.0, monthlyPaymentCents: 20_000 })
+    const midHigh = makeLoan({ id: 'b-high', name: 'High Fast', principalCents: 120_000, annualRatePercent: 8.0, monthlyPaymentCents: 45_000 })
+    const bigMid = makeLoan({ id: 'c-big', name: 'Big Mid', principalCents: 500_000, annualRatePercent: 6.5, monthlyPaymentCents: 10_000 })
+    const loans = [smallLow, midHigh, bigMid]
+    const rec = recommendPayments(loans, {
+      oneTimeCents: 60_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+    }).plans['one-time']!
+
+    const explanation = explainRecommendationChoice(rec, 'one-time')
+    if (explanation?.kind === 'lower-rate-beats-higher-rate') {
+      const winnerPolicy = rec.option.recurringPolicy ?? { kind: rec.option.strategy }
+      const samePolicyComparator = recommendPayments(loans, {
+        oneTimeCents: 60_000,
+        extraMonthlyCents: 0,
+        date: '2025-01-01',
+        preferences: { strategy: { kind: 'target-loan', loanId: explanation.comparator.loanId }, rollFreedMinimums: true },
+      }).plans['one-time']!
+      if (winnerPolicy.kind === 'highest-rate') {
+        expect(explanation.comparator.optionInterestCents).toBe(samePolicyComparator.option.interestCents)
+      }
+    }
+  })
 })

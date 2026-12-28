@@ -313,15 +313,17 @@ export function explainRecommendationChoice(
   const comparatorProjected = higherRateLoans[0]
   if (!comparatorProjected) return null
 
-  // In combined mode, hold the winning recurring policy constant to isolate today's choice.
+  // Hold the winning recurring policy constant in combined mode and whenever rollover is active
+  // so pairwise one-time savings isolate today's target choice rather than mixing policy changes.
+  const holdsRecurringPolicy = selected === 'combined' || recommendation.preferences.rollFreedMinimums
   const winningPolicy = recommendation.option.recurringPolicy ?? { kind: recommendation.option.strategy }
   const winningPolicyKey = recurringPolicyKey(winningPolicy)
   let comparatorOption = recommendation.alternatives.find((option) =>
     option.loanId === comparatorProjected.loan.id
-    && (selected === 'one-time'
+    && (!holdsRecurringPolicy
       || (option.recurringPolicy ? recurringPolicyKey(option.recurringPolicy) : option.strategy) === winningPolicyKey),
   )
-  if (!comparatorOption && selected === 'combined') {
+  if (!comparatorOption && holdsRecurringPolicy) {
     const loans = baselineLoans.map(({ loan }) => loan)
     const compPlan = allocateOneTimeSpillover(
       loans,
@@ -330,7 +332,7 @@ export function explainRecommendationChoice(
       { kind: 'target-loan', loanId: comparatorProjected.loan.id },
     )
     const summary = projectRecurringSummary(loans, {
-      extraMonthlyCents: recommendation.result.request.extraMonthlyCents,
+      extraMonthlyCents: selected === 'combined' ? recommendation.result.request.extraMonthlyCents : 0,
       extraPayments: planToTargetedPayments(compPlan),
       policy: winningPolicy,
       rollFreedMinimums: recommendation.preferences.rollFreedMinimums,
