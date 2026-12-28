@@ -798,7 +798,7 @@ export function reduceSimulator(
         return { state: nextState, effects }
       }
 
-      const anchor = goalAnchorDate(context.loans, context.today)
+      const anchor = goalAnchorDate(context.loans, state.paymentDate)
       if (event.month < anchor.slice(0, 7)) {
         nextState = { ...nextState, goalSearch: { status: 'failed', message: 'Choose this month or later.' } }
         if (wasGoalBusy) {
@@ -1162,6 +1162,8 @@ export function reduceSimulator(
     }
 
     case 'Reset': {
+      const changedAmounts = effectiveCents(state.cards, 'one-time') !== 0
+        || effectiveCents(state.cards, 'monthly') !== 0
       const canceledGoal = cancelGoalState(state, true)
       const canceledComp = cancelComparisonState(canceledGoal.state)
       return {
@@ -1175,7 +1177,7 @@ export function reduceSimulator(
           acceptedGoal: null,
           lastValidRequest: null,
           errors: {},
-          paymentDate: context.loans.length ? context.today : canceledComp.state.paymentDate,
+          paymentDate: context.loans.length && changedAmounts ? context.today : canceledComp.state.paymentDate,
           isDragging: false,
         },
         effects: [...canceledGoal.effects, ...canceledComp.effects],

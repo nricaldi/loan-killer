@@ -147,7 +147,7 @@ export function usePaymentSimulator(
     (baselinePortfolio.value?.loans ?? []).filter(({ projection }) => paymentWarning(projection) !== null).length,
   )
 
-  const goalAnchor = computed(() => goalAnchorDate(loans(), today()))
+  const goalAnchor = computed(() => goalAnchorDate(loans(), state.value.paymentDate))
   const goalMaxMonths = computed(() => {
     const baseline = baselinePortfolio.value?.projection
     return Math.min(1200, Math.max(12, baseline?.status === 'paid-off' ? monthDistance(goalAnchor.value, baseline.payoffDate) : 600))
