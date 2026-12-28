@@ -330,7 +330,9 @@ export function* payoffGoalSearch(
   }
 
   // 8. Bounded downward neighborhood scan for potentially non-monotonic strategies (Snowball / Auto).
-  // Completes a single budgeted scan and retains the smallest verified feasible amount found.
+  // Uses a fixed deterministic evaluation budget (DOWNWARD_NEIGHBORHOOD_CENTS + COARSE_PROBE_COUNT)
+  // and guarantees a verified feasible amount meeting goalMonth; at very large scales with narrow
+  // non-monotonic pockets far below the bracket, the verified result may slightly exceed the global minimum.
   const mayBeNonMonotonic = effPrefs.strategy.kind === 'smallest-balance' || effPrefs.strategy.kind === 'auto'
   if (mayBeNonMonotonic && bestFeasible > lMin) {
     const scanFloor = Math.max(lMin, bestFeasible - DOWNWARD_NEIGHBORHOOD_CENTS)

@@ -364,6 +364,18 @@ export function explainRecommendationChoice(
     comparatorOption,
     recommendation.payoffBy,
   )
+  // When a synthesized same-policy comparator falls outside Auto's candidate family and actually
+  // ranks ahead of the recommendation, suppress the winner-centric explanation rather than invert savings.
+  const comparatorBeatsWinner = (
+    (comparatorOption.interestCents !== null && recommendation.option.interestCents === null)
+    || (rankingOutcome === 'lower-interest' && interestDeltaCents !== null && interestDeltaCents < 0)
+    || (rankingOutcome === 'same-interest-earlier-payoff' && payoffDaysDelta !== null && payoffDaysDelta < 0)
+    || (recommendation.payoffBy !== undefined
+      && comparatorOption.payoffDate !== null
+      && comparatorOption.payoffDate <= recommendation.payoffBy
+      && (recommendation.option.payoffDate === null || recommendation.option.payoffDate > recommendation.payoffBy))
+  )
+  if (comparatorBeatsWinner) return null
   const cueKind = selectHeroCueKind(rankingOutcome, winner, comparator)
 
   return {

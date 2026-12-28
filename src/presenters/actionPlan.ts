@@ -960,14 +960,10 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       const targetKey = `${selected}:${recipientIds.join(',')}`
 
       const announcementParts: string[] = []
-      if (steps?.length) {
-        announcementParts.push(...steps.map((step) => {
-          const splitDetail = step.recipients.length > 1
-            ? ` (${step.recipients.map(r => `${money(r.amountCents)} to ${r.loanName}`).join(', ')})`
-            : ''
-          return `${step.label}: ${step.headline}${splitDetail}.`
-        }))
-      } else if (directiveHeadline) {
+      const isRedirectStep = (step: ActionStepRow) =>
+        step.label.startsWith('First redirect') || step.label.startsWith('Next redirect')
+      const hasPrimaryStep = Boolean(steps?.some((step) => !isRedirectStep(step)))
+      if (directiveHeadline && !hasPrimaryStep) {
         const monthlyDateSuffix = !includesOneTime
           && includesMonthly
           && monthlyRecipients.length === 1
@@ -976,6 +972,15 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           ? ` on ${firstDate}`
           : ''
         announcementParts.push(`${directiveHeadline}${monthlyDateSuffix}.`)
+      }
+      if (steps?.length) {
+        announcementParts.push(...steps.map((step) => {
+          const includeRecipients = step.recipients.length > 1 || (isRedirectStep(step) && step.recipients.length > 0)
+          const detail = includeRecipients
+            ? ` (${step.recipients.map(r => `${money(r.amountCents)} to ${r.loanName}`).join(', ')})`
+            : ''
+          return `${step.label}: ${step.headline}${detail}.`
+        }))
       }
       if (interestSpeech) announcementParts.push(interestSpeech)
       if (timeSpeech) announcementParts.push(timeSpeech)

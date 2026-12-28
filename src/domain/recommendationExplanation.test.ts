@@ -219,30 +219,46 @@ describe('recommendation explanation engine', () => {
     expect(explainRecommendationChoice(single, 'one-time')).toBeNull()
   })
 
-  it('holds the winning rollover policy constant when explaining one-time target savings with rollover on', () => {
-    const smallLow = makeLoan({ id: 'a-small', name: 'Small Low', principalCents: 60_000, annualRatePercent: 5.0, monthlyPaymentCents: 20_000 })
-    const midHigh = makeLoan({ id: 'b-high', name: 'High Fast', principalCents: 120_000, annualRatePercent: 8.0, monthlyPaymentCents: 45_000 })
-    const bigMid = makeLoan({ id: 'c-big', name: 'Big Mid', principalCents: 500_000, annualRatePercent: 6.5, monthlyPaymentCents: 10_000 })
-    const loans = [smallLow, midHigh, bigMid]
-    const rec = recommendPayments(loans, {
-      oneTimeCents: 60_000,
+  it('holds the winning rollover policy constant and suppresses inverted explanations when a synthesized comparator beats Auto', () => {
+    // 1. Lower-rate loan genuinely beats higher-rate loan under one-time + rollover ON
+    // (higher-rate loan has unpaid accrued interest so lump sum hits $0 principal there),
+    // and comparator must hold the winning rollover policy constant rather than mixing policies.
+    const lowPrincipal = makeLoan({ id: 'a-low', name: 'Low Principal', principalCents: 60_000, accruedInterestCents: 0, annualRatePercent: 6.0, monthlyPaymentCents: 15_000 })
+    const highAccrued = makeLoan({ id: 'b-high', name: 'High Accrued', principalCents: 200_000, accruedInterestCents: 50_000, annualRatePercent: 10.0, monthlyPaymentCents: 10_000 })
+    const midThird = makeLoan({ id: 'c-mid', name: 'Mid Third', principalCents: 180_000, accruedInterestCents: 0, annualRatePercent: 8.0, monthlyPaymentCents: 8_000 })
+    const loansRoll = [lowPrincipal, highAccrued, midThird]
+    const recRoll = recommendPayments(loansRoll, {
+      oneTimeCents: 15_000,
       extraMonthlyCents: 0,
       date: '2025-01-01',
       preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
     }).plans['one-time']!
+    expect(recRoll.option.loanId).toBe('a-low')
+    const rollExplanation = explainRecommendationChoice(recRoll, 'one-time')
+    expect(rollExplanation?.kind).toBe('lower-rate-beats-higher-rate')
+    if (rollExplanation?.kind !== 'lower-rate-beats-higher-rate') throw new Error('Expected pairwise explanation')
+    expect(rollExplanation.winner.loanId).toBe('a-low')
+    expect(rollExplanation.comparator.loanId).toBe('b-high')
+    expect(rollExplanation.interestDeltaCents).toBeGreaterThan(0)
+    const constantPolicyComparator = recommendPayments(loansRoll, {
+      oneTimeCents: 15_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'target-loan', loanId: 'b-high' }, rollFreedMinimums: true },
+    }).plans['one-time']!
+    expect(rollExplanation.comparator.optionInterestCents).toBe(constantPolicyComparator.option.interestCents)
 
-    const explanation = explainRecommendationChoice(rec, 'one-time')
-    if (explanation?.kind === 'lower-rate-beats-higher-rate') {
-      const winnerPolicy = rec.option.recurringPolicy ?? { kind: rec.option.strategy }
-      const samePolicyComparator = recommendPayments(loans, {
-        oneTimeCents: 60_000,
-        extraMonthlyCents: 0,
-        date: '2025-01-01',
-        preferences: { strategy: { kind: 'target-loan', loanId: explanation.comparator.loanId }, rollFreedMinimums: true },
-      }).plans['one-time']!
-      if (winnerPolicy.kind === 'highest-rate') {
-        expect(explanation.comparator.optionInterestCents).toBe(samePolicyComparator.option.interestCents)
-      }
-    }
+    // 2. Synthesized same-policy comparator that ranks ahead of Auto must suppress winner-centric copy.
+    const a = makeLoan({ id: 'loan-a', name: 'A', principalCents: 10_000, accruedInterestCents: 0, annualRatePercent: 12, monthlyPaymentCents: 11_000 })
+    const b = makeLoan({ id: 'loan-b', name: 'B', principalCents: 20_000, accruedInterestCents: 20_000, annualRatePercent: 10, monthlyPaymentCents: 4_000 })
+    const c = makeLoan({ id: 'loan-c', name: 'C', principalCents: 170_000, accruedInterestCents: 0, annualRatePercent: 8, monthlyPaymentCents: 12_000 })
+    const recInverted = recommendPayments([a, b, c], {
+      oneTimeCents: 6_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+    }).plans['one-time']!
+    expect(recInverted.option.loanId).toBe('loan-c')
+    expect(explainRecommendationChoice(recInverted, 'one-time')).toBeNull()
   })
 })

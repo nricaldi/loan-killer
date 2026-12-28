@@ -4,6 +4,7 @@ import type { LoanRecord } from '../domain/portfolio'
 import type { PayoffGoalResult } from '../domain/simulatorState'
 
 const NOT_FOUND_MESSAGE = 'We couldn’t find a monthly amount that reaches this date with your current strategy. Try a later month or another strategy.'
+const FALLBACK_SLICE_MS = 12
 
 export interface PayoffGoalJob {
   generation: number
@@ -57,13 +58,16 @@ export function usePayoffGoal() {
       try {
         const search = payoffGoalSearch(loans, request)
         while (activeGeneration === generation) {
-          await new Promise(resolve => setTimeout(resolve, 0))
+          const sliceStart = performance.now()
+          do {
+            const step = search.next()
+            if (step.done) {
+              finish({ result: step.value })
+              return
+            }
+          } while (activeGeneration === generation && performance.now() - sliceStart < FALLBACK_SLICE_MS)
           if (activeGeneration !== generation) return
-          const step = search.next()
-          if (step.done) {
-            finish({ result: step.value })
-            return
-          }
+          await new Promise(resolve => setTimeout(resolve, 0))
         }
       } catch (error) {
         finish({ error: error instanceof Error ? error.message : 'Could not calculate this goal. Try again.' })

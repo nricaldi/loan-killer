@@ -174,6 +174,26 @@ describe('actionPlan presenter', () => {
     expect(mixedOut.instructions?.subline).toContain('$100.00 extra + $85.00 redirected from Loan A.')
     expect(mixedOut.instructions?.steps?.some((s) => s.label.includes('Feb 1, 2025'))).toBeFalsy()
     expect(mixedOut.instructions?.steps?.[0]?.label).toBe('Next redirect · Mar 1, 2025')
+    expect(mixedOut.announcement).toContain('Send $185.00 extra to Loan B')
+    expect(mixedOut.announcement).toContain('to Loan B)')
+
+    // S5: One-time payment with a rollover redirect step announces both the immediate payment and redirect destination
+    const oneTimeRollRec = recommendPayments([finishing, remaining], {
+      oneTimeCents: 1_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: true },
+    }).plans['one-time']!
+    const oneTimeRollOut = buildActionPlan(baseInput({
+      allSortedLoans: [finishing, remaining],
+      includedLoans: [finishing, remaining],
+      baselinePortfolio: projectPortfolio([finishing, remaining]),
+      activeRecommendation: oneTimeRollRec,
+      selected: 'one-time',
+    }))
+    expect(oneTimeRollOut.announcement).toContain('Send $10.00 to Loan B today.')
+    expect(oneTimeRollOut.announcement).toContain('First redirect · Feb 1, 2025')
+    expect(oneTimeRollOut.announcement).toContain('$85.00 to Loan B')
   })
 
   it('derives monthly recipients strictly from firstMonthlyPayments including splits and partial first months', () => {

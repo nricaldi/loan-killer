@@ -277,7 +277,7 @@ async function submit(addAnother = false) {
     savedSnapshot.value = null
     exampleLoaded.value = false
     await nextTick()
-    form.value?.querySelector<HTMLInputElement>('#loan-name')?.focus({ preventScroll: true })
+    form.value?.querySelector<HTMLInputElement>('#loan-name')?.focus()
     return
   }
   savedSnapshot.value = JSON.stringify(values)
