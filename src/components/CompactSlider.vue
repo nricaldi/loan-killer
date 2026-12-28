@@ -168,6 +168,7 @@ function evaluateIntent(clientX: number, clientY: number): GestureState {
 
 function handlePointerDown(event: PointerEvent) {
   if (isDisabled.value) return
+  if (event.isPrimary === false) return
   if (event.pointerType === 'mouse' && event.button !== 0) return
 
   // Secondary pointer (e.g. pinch zoom): abandon active slider drag cleanly
@@ -284,7 +285,7 @@ function handleTouchMove(event: TouchEvent) {
     event.preventDefault()
     return
   }
-  if (state === 'pending' && (dx !== 0 || dy !== 0) && isHorizontalSlope(dx, dy) && event.cancelable) {
+  if (state === 'pending' && Math.hypot(dx, dy) >= 3 && isHorizontalSlope(dx, dy) && event.cancelable) {
     event.preventDefault()
   }
 }
