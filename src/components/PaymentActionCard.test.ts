@@ -202,6 +202,110 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     )
     expect(monthly.wrapper.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Plan interest:')
     monthly.wrapper.unmount()
+
+    // S4: Accrued interest since balanceDate can push a single-loan lump sum above saved balance without spilling over
+    const accruedWinner: LoanRecord = {
+      ...loan,
+      id: 'acc-low',
+      name: 'Loan Low',
+      principalCents: 100_000,
+      accruedInterestCents: 0,
+      annualRatePercent: 6,
+      monthlyPaymentCents: 2_000,
+      balanceDate: '2025-01-01',
+      nextPaymentDate: '2025-04-01',
+    }
+    const accruedHigher: LoanRecord = {
+      ...loan,
+      id: 'acc-high',
+      name: 'Loan High',
+      principalCents: 100_000,
+      accruedInterestCents: 0,
+      annualRatePercent: 7,
+      monthlyPaymentCents: 50_000,
+      balanceDate: '2025-01-01',
+      nextPaymentDate: '2025-04-01',
+    }
+    const accruedRec = recommendPayments([accruedWinner, accruedHigher], {
+      oneTimeCents: 100_500,
+      extraMonthlyCents: 0,
+      date: '2025-03-01',
+      rollFreedMinimums: false,
+    }).plans['one-time']!
+    expect(accruedRec.oneTimePlan.allocations).toHaveLength(1)
+    const accruedModel = buildActionPlan({
+      allSortedLoans: [accruedWinner, accruedHigher],
+      includedLoans: [accruedWinner, accruedHigher],
+      baselinePortfolio: projectPortfolio([accruedWinner, accruedHigher]),
+      warningLoanCount: 0,
+      activeRecommendation: accruedRec,
+      selected: 'one-time',
+      fullPayoff: null,
+      fullPayoffSource: null,
+      payoffTodayTotalCents: null,
+      hasInvalidDraft: false,
+      invalidMessage: undefined,
+      unavailableMessage: undefined,
+      goalBusy: false,
+      isUpdating: false,
+      disabledOneTimeCents: 0,
+      disabledMonthlyCents: 0,
+    })
+    const accruedSurface = mount(PaymentRecommendationDetails, {
+      props: {
+        recommendation: accruedRec,
+        selected: 'one-time',
+        embedded: true,
+        ordinals: accruedModel.ordinals,
+        explanation: accruedModel.explanation,
+      },
+      attachTo: document.body,
+    })
+    expect(accruedSurface.get('[data-testid="pairwise-explanation"]').text()).not.toContain('starting $1,005.00')
+    expect(accruedSurface.get('[data-testid="pairwise-explanation"]').text()).not.toContain('spills over')
+    accruedSurface.unmount()
+
+    // S8: Auto winner using a targeted recurring policy labels it by loan name (not "Highest rate first")
+    const targetRec = recommendPayments(
+      [
+        { ...loan, id: 't-high', name: 'High Fast', principalCents: 100_000, accruedInterestCents: 0, annualRatePercent: 8, monthlyPaymentCents: 50_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' },
+        { ...loan, id: 't-mid', name: 'Mid Slow', principalCents: 500_000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 5_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' },
+        { ...loan, id: 't-small', name: 'Tiny Zero', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 1, monthlyPaymentCents: 2_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' },
+      ],
+      { oneTimeCents: 0, extraMonthlyCents: 10_000, date: '2025-01-01', preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: false } },
+    ).plans.monthly!
+    const targetRecModel = buildActionPlan({
+      allSortedLoans: targetRec.result.oneTime.baseline.loans.map((l) => l.loan),
+      includedLoans: targetRec.result.oneTime.baseline.loans.map((l) => l.loan),
+      baselinePortfolio: targetRec.result.oneTime.baseline,
+      warningLoanCount: 0,
+      activeRecommendation: targetRec,
+      selected: 'monthly',
+      fullPayoff: null,
+      fullPayoffSource: null,
+      payoffTodayTotalCents: null,
+      hasInvalidDraft: false,
+      invalidMessage: undefined,
+      unavailableMessage: undefined,
+      goalBusy: false,
+      isUpdating: false,
+      disabledOneTimeCents: 0,
+      disabledMonthlyCents: 0,
+    })
+    const targetSurface = mount(PaymentRecommendationDetails, {
+      props: {
+        recommendation: targetRec,
+        selected: 'monthly',
+        embedded: true,
+        ordinals: targetRecModel.ordinals,
+        explanation: targetRecModel.explanation,
+      },
+      attachTo: document.body,
+    })
+    expect(targetRec.option.recurringPolicy).toEqual({ kind: 'target-loan', loanId: 't-mid' })
+    expect(targetSurface.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Mid Slow first')
+    expect(targetSurface.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Highest rate first')
+    targetSurface.unmount()
   })
 
   it('renders combined two-row plan, subset banner, and emits user navigation intents', async () => {

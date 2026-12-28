@@ -344,8 +344,11 @@ function executeKernel(
       + Math.round(ledger.principalCents * ledger.loan.annualRatePercent / 100 * (slotDayNum - ledger.dayNum) / 365)
   }
 
+  const isIndependentSummary = extraMonthlyCents === 0 && !effectiveRoll && !options.stopAfterDate
+
   function pay(ledger: MutableLedger, date: string, slotDayNum: number, amountCents: number, kind: Payment['kind']): number {
-    if (amountCents <= 0 || ledger.principalCents + ledger.accruedInterestCents === 0) return 0
+    if (ledger.principalCents + ledger.accruedInterestCents === 0) return 0
+    if (amountCents <= 0 && !(kind === 'scheduled' && isIndependentSummary)) return 0
     const newInterestCents = Math.round(
       ledger.principalCents * ledger.loan.annualRatePercent / 100 * (slotDayNum - ledger.dayNum) / 365,
     )
@@ -578,7 +581,6 @@ function executeKernel(
     totalPaymentsCents = sumPayments
   }
 
-  const isIndependentSummary = extraMonthlyCents === 0 && !effectiveRoll && !stopAfterDate
   const hasInsufficientUnpaid = !allPaidOff && isIndependentSummary && ledgers.some((ledger) =>
     ledger.principalCents + ledger.accruedInterestCents > 0
     && ledger.scheduledCount >= 1_200

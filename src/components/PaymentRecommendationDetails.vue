@@ -10,7 +10,7 @@ import {
   type MonthlyStrategyExplanation,
   type RecommendationExplanation,
 } from '../domain/recommendationExplanation'
-import { strategyNames } from '../domain/recurringPayments'
+import { recurringPolicyKey, strategyNames, type RecurringPolicy, type RepaymentStrategy } from '../domain/recurringPayments'
 import { dateDistance, formatDate, money } from '../format'
 import { formatLoanName, strategyShortLabel } from '../presenters/actionPlan'
 
@@ -82,10 +82,24 @@ function optionLoanName(loanId: string, loanName: string) {
   return formatLoanName({ id: loanId, name: loanName }, props.ordinals)
 }
 
+function policyLabel(policy: RecurringPolicy | undefined, fallback: RepaymentStrategy) {
+  if (policy?.kind === 'target-loan') {
+    const loan = props.recommendation.result.oneTime.baseline.loans.find(({ loan: item }) => item.id === policy.loanId)?.loan
+    return loan ? `${formatLoanName(loan, props.ordinals)} first` : 'Target loan'
+  }
+  return strategyNames[policy?.kind ?? fallback]
+}
+
+function optionKey(option: RecommendedOption) {
+  const policyKey = recurringPolicyKey(option.recurringPolicy ?? { kind: option.strategy })
+  return `${option.loanId}-${policyKey}`
+}
+
 function label(option: RecommendedOption, selected: ExtraScenarioId) {
-  if (selected === 'monthly') return strategyNames[option.strategy]
+  const policyText = policyLabel(option.recurringPolicy, option.strategy)
+  if (selected === 'monthly') return policyText
   const name = optionLoanName(option.loanId, option.loanName)
-  return selected === 'one-time' ? name : `${name} today · ${strategyNames[option.strategy]}`
+  return selected === 'one-time' ? name : `${name} today · ${policyText}`
 }
 
 function formatBaselineEnd(date: string | null, sameMonthCollision: boolean, status: string) {
@@ -111,8 +125,8 @@ const comparisonLead = computed(() => {
   const comparatorAppliedCents = cmp.comparator.oneTimeEffect?.appliedCents ?? requestedCents
   const winnerAmount = money(winnerAppliedCents)
   const comparatorAmount = money(comparatorAppliedCents)
-  const winnerSpills = winnerAppliedCents > cmp.winner.balanceCents || props.recommendation.oneTimePlan.allocations.length > 1
-  const comparatorSpills = comparatorAppliedCents > cmp.comparator.balanceCents
+  const winnerSpills = (cmp.winner.oneTimeEffect?.allocationCount ?? props.recommendation.oneTimePlan.allocations.length) > 1
+  const comparatorSpills = (cmp.comparator.oneTimeEffect?.allocationCount ?? 1) > 1
   const sameApplied = winnerAppliedCents === comparatorAppliedCents && !winnerSpills && !comparatorSpills
   const prefix = cmp.mode === 'combined' ? 'With this monthly strategy, ' : ''
   const winnerPhrase = winnerSpills
@@ -151,9 +165,11 @@ function oneTimeEffectNote(cmp: HigherRateComparisonExplanation, which: 'winner'
   const facts = cmp[which]
   const effect = facts.oneTimeEffect
   if (!effect) return null
-  const spills = effect.appliedCents > facts.balanceCents
+  const spills = effect.allocationCount > 1
   if (effect.unusedCents > 0) {
-    return `${money(effect.appliedCents)} applied across loans today (${money(effect.unusedCents)} unused)`
+    return spills
+      ? `${money(effect.appliedCents)} applied across loans today (${money(effect.unusedCents)} unused)`
+      : `${money(effect.appliedCents)} applied to ${optionLoanName(facts.loanId, facts.loanName)} today (${money(effect.unusedCents)} unused)`
   }
   if (spills) {
     return `${money(effect.appliedCents)} applied across loans today (spills over after paying off ${optionLoanName(facts.loanId, facts.loanName)})`
@@ -171,7 +187,7 @@ const allOptionsLabel = computed(() => {
   const count = props.recommendation.alternatives.length
   if (props.selected === 'one-time') return `Compare all ${count} targets`
   if (props.selected === 'combined') return `Compare all ${count} plans`
-  return `Compare both strategies`
+  return count === 2 ? 'Compare both strategies' : `Compare all ${count} strategies`
 })
 </script>
 
@@ -278,7 +294,7 @@ const allOptionsLabel = computed(() => {
         <div class="comparison-rows">
           <div class="comparison-row is-winner recommended">
             <div class="row-top">
-              <span class="row-loan"><span class="row-dot winner-dot" aria-hidden="true" /><strong>{{ strategyNames[monthlyStrategyComparison.winningStrategy] }}</strong></span>
+              <span class="row-loan"><span class="row-dot winner-dot" aria-hidden="true" /><strong>{{ policyLabel(monthlyStrategyComparison.winningPolicy, monthlyStrategyComparison.winningStrategy) }}</strong></span>
               <span class="row-payment strong-payment"><span class="row-interest-label">Plan interest:</span> {{ monthlyStrategyComparison.winningInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.winningInterestCents) }}</span>
             </div>
             <div class="row-bottom">
@@ -288,7 +304,7 @@ const allOptionsLabel = computed(() => {
           </div>
           <div class="comparison-row">
             <div class="row-top">
-              <span class="row-loan"><span class="row-dot" aria-hidden="true" /><strong>{{ strategyNames[monthlyStrategyComparison.alternativeStrategy] }}</strong></span>
+              <span class="row-loan"><span class="row-dot" aria-hidden="true" /><strong>{{ policyLabel(monthlyStrategyComparison.alternativePolicy, monthlyStrategyComparison.alternativeStrategy) }}</strong></span>
               <span class="row-payment"><span class="row-interest-label">Plan interest:</span> {{ monthlyStrategyComparison.alternativeInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.alternativeInterestCents) }}</span>
             </div>
             <div class="row-bottom">
@@ -327,12 +343,12 @@ const allOptionsLabel = computed(() => {
         </button>
       </div>
 
-      <details v-if="!isManualStrategy && recommendation.alternatives.length > 1 && selected !== 'monthly'" class="all-options-details">
+      <details v-if="!isManualStrategy && ((selected !== 'monthly' && recommendation.alternatives.length > 1) || recommendation.alternatives.length > 2)" class="all-options-details">
         <summary>{{ allOptionsLabel }}</summary>
         <div class="comparison-rows all-options-list" role="region" aria-label="Compared payment allocations" tabindex="0">
           <div
             v-for="option in recommendation.alternatives"
-            :key="`${option.loanId}-${option.strategy}`"
+            :key="optionKey(option)"
             class="comparison-row"
             :class="{ 'is-winner': option === recommendation.option, recommended: option === recommendation.option }"
           >

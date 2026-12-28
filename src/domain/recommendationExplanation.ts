@@ -5,7 +5,7 @@ import type { StrategyPreference } from './oneTimePayment'
 import type { OneTimeEffectSummary, PaymentRecommendation, RecommendedOption } from './paymentRecommendations'
 import type { ExtraScenarioId } from './paymentScenarios'
 import type { ProjectedLoan } from './portfolio'
-import { projectRecurringSummary, recurringPolicyKey, type RepaymentStrategy } from './recurringPayments'
+import { projectRecurringSummary, recurringPolicyKey, type RecurringPolicy, type RepaymentStrategy } from './recurringPayments'
 
 export type PairwiseRankingOutcome =
   | 'exact-tie'
@@ -58,6 +58,8 @@ export interface MonthlyStrategyExplanation {
   kind: 'monthly-strategy'
   winningStrategy: RepaymentStrategy
   alternativeStrategy: RepaymentStrategy
+  winningPolicy: RecurringPolicy
+  alternativePolicy: RecurringPolicy
   rankingOutcome: PairwiseRankingOutcome
   winningInterestCents: number | null
   alternativeInterestCents: number | null
@@ -261,8 +263,18 @@ export function explainRecommendationChoice(
 
   if (selected === 'monthly') {
     const winningOption = recommendation.option
-    const alternative = recommendation.alternatives.find((option) => option.strategy !== winningOption.strategy)
+    const winningPolicy: RecurringPolicy = winningOption.recurringPolicy ?? { kind: winningOption.strategy }
+    const winningKey = recurringPolicyKey(winningPolicy)
+    const alternative = (winningPolicy.kind === 'target-loan'
+      ? recommendation.alternatives.find((option) =>
+          recurringPolicyKey(option.recurringPolicy ?? { kind: option.strategy }) === 'highest-rate',
+        )
+      : undefined)
+      ?? recommendation.alternatives.find((option) =>
+        recurringPolicyKey(option.recurringPolicy ?? { kind: option.strategy }) !== winningKey,
+      )
     if (!alternative) return null
+    const alternativePolicy: RecurringPolicy = alternative.recurringPolicy ?? { kind: alternative.strategy }
     const { rankingOutcome, interestDeltaCents, payoffDaysDelta } = classifyPairwiseOutcome(
       winningOption,
       alternative,
@@ -272,6 +284,8 @@ export function explainRecommendationChoice(
       kind: 'monthly-strategy',
       winningStrategy: winningOption.strategy,
       alternativeStrategy: alternative.strategy,
+      winningPolicy,
+      alternativePolicy,
       rankingOutcome,
       winningInterestCents: winningOption.interestCents,
       alternativeInterestCents: alternative.interestCents,
@@ -334,6 +348,7 @@ export function explainRecommendationChoice(
           principalPaidCents: compPlan.allocations.reduce((s, a) => s + a.principalPaidCents, 0),
           interestPaidCents: compPlan.allocations.reduce((s, a) => s + a.interestPaidCents, 0),
           unusedCents: compPlan.unusedCents,
+          allocationCount: compPlan.allocations.length,
         },
       }
     }

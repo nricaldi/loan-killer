@@ -1,14 +1,14 @@
 import { daysBetween } from './dates'
 import {
   allocateOneTimeSpillover,
-  compareOneTimePayment,
+  buildOneTimeComparisonFromPlan,
   oneTimePaymentAvailability,
   planToTargetedPayments,
   type OneTimePaymentComparison,
   type OneTimePaymentPlan,
   type PayoffSavings,
 } from './oneTimePayment'
-import type { LoanRecord, PortfolioProjection } from './portfolio'
+import { projectPortfolio, type LoanRecord, type PortfolioProjection } from './portfolio'
 import {
   createRecurringPaymentProjector,
   materializeRecurringProjection,
@@ -117,11 +117,12 @@ function compareWithProjector(
   validateRepaymentStrategy(strategy)
   const unavailable = oneTimePaymentAvailability(loans, request.date)
   if (unavailable) throw new Error(unavailable)
-  const oneTime = compareOneTimePayment(loans, { loanId: request.loanId, amountCents: request.oneTimeCents, date: request.date })
   const start = recurringStartDate(loans)
   if (!start) throw new Error('Add a loan before comparing payments.')
   const rollFreed = request.rollFreedMinimums ?? true
   const oneTimePlan = allocateOneTimeSpillover(loans, request.oneTimeCents, request.date, { kind: 'target-loan', loanId: request.loanId })
+  const baseline = projectPortfolio(loans)
+  if (!baseline) throw new Error('Add a loan before comparing payments.')
   const oneTimeTargeted = planToTargetedPayments(oneTimePlan)
   const effectiveRoll = rollFreed && loans.length > 1
 
@@ -133,7 +134,8 @@ function compareWithProjector(
         rollFreedMinimums: effectiveRoll,
         calendar,
       })!.portfolio
-    : oneTime.baseline
+    : baseline
+  const oneTime = buildOneTimeComparisonFromPlan(baseline, oneTimePortfolio, oneTimePlan, request.loanId)
 
   const strategies: StrategyProjection[] = (['highest-rate', 'smallest-balance'] as const).map((choice) => {
     const monthly = monthlyCache.get(choice) ?? project(undefined, choice)

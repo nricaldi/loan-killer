@@ -1,11 +1,9 @@
-import { daysBetween } from './dates'
-import { balanceAtDate } from './loan'
 import {
   allocateOneTimeSpillover,
+  buildOneTimeComparisonFromPlan,
   oneTimeAllocationSignature,
   oneTimePaymentAvailability,
   planToTargetedPayments,
-  type OneTimePaymentComparison,
   type OneTimePaymentPlan,
   type OneTimeSpilloverOrder,
   type PlanPreferences,
@@ -38,6 +36,7 @@ export interface OneTimeEffectSummary {
   principalPaidCents: number
   interestPaidCents: number
   unusedCents: number
+  allocationCount: number
 }
 
 export interface RecommendedOption {
@@ -121,6 +120,9 @@ export function compareRecommendedOptions(left: RecommendedOption, right: Recomm
     : 0)
     || left.loanId.localeCompare(right.loanId)
     || (left.strategy === right.strategy ? 0 : left.strategy === 'highest-rate' ? -1 : 1)
+    || recurringPolicyKey(left.recurringPolicy ?? { kind: left.strategy }).localeCompare(
+      recurringPolicyKey(right.recurringPolicy ?? { kind: right.strategy }),
+    )
 }
 
 interface CandidateSpec {
@@ -159,6 +161,7 @@ function summarizeOneTimeEffect(plan: OneTimePaymentPlan): OneTimeEffectSummary 
     principalPaidCents: plan.allocations.reduce((sum, item) => sum + item.principalPaidCents, 0),
     interestPaidCents: plan.allocations.reduce((sum, item) => sum + item.interestPaidCents, 0),
     unusedCents: plan.unusedCents,
+    allocationCount: plan.allocations.length,
   }
 }
 
@@ -300,46 +303,6 @@ function buildManualCandidate(
     primaryLoanId,
     primaryLoanName,
     labelPriority: strategy.kind === 'highest-rate' ? 0 : strategy.kind === 'smallest-balance' ? 1 : 2,
-  }
-}
-
-function buildOneTimeComparison(
-  baseline: PortfolioProjection,
-  oneTimeScenario: PortfolioProjection,
-  oneTimePlan: OneTimePaymentPlan,
-  fallbackLoanId: string,
-): OneTimePaymentComparison {
-  const primaryAlloc = oneTimePlan.allocations[0]
-  const loanId = primaryAlloc?.loanId ?? fallbackLoanId
-  const targetBaseline = baseline.loans.find(({ loan }) => loan.id === loanId) ?? baseline.loans[0]!
-  const targetScenario = oneTimeScenario.loans.find(({ loan }) => loan.id === loanId) ?? oneTimeScenario.loans[0]!
-  const { loan } = targetBaseline
-  const balanceToday = balanceAtDate(loan, {
-    date: loan.balanceDate,
-    principalCents: loan.principalCents,
-    accruedInterestCents: loan.accruedInterestCents,
-  }, oneTimePlan.date)
-
-  const totalInterestPaid = oneTimePlan.allocations.reduce((sum, a) => sum + a.interestPaidCents, 0)
-  const totalPrincipalPaid = oneTimePlan.allocations.reduce((sum, a) => sum + a.principalPaidCents, 0)
-
-  return {
-    baseline,
-    scenario: oneTimeScenario,
-    targetBaseline,
-    targetScenario,
-    payment: { loanId: targetBaseline.loan.id, date: oneTimePlan.date, amountCents: oneTimePlan.requestedCents },
-    appliedCents: oneTimePlan.totalAppliedCents,
-    unusedCents: oneTimePlan.unusedCents,
-    interestPaidCents: totalInterestPaid,
-    principalPaidCents: totalPrincipalPaid,
-    balanceAfterExtraCents: primaryAlloc ? primaryAlloc.balanceAfterExtraCents : balanceToday,
-    savings: baseline.projection.status === 'paid-off' && oneTimeScenario.projection.status === 'paid-off'
-      ? {
-          interestCents: baseline.projection.remainingInterestCents - oneTimeScenario.projection.remainingInterestCents,
-          days: daysBetween(oneTimeScenario.projection.payoffDate, baseline.projection.payoffDate),
-        }
-      : null,
   }
 }
 
@@ -545,7 +508,7 @@ export function* recommendPaymentsSearch(
       ? emptyOneTimePlan(request.date)
       : chosenEntry.spec.oneTimePlan
 
-    const oneTimeComparison = buildOneTimeComparison(
+    const oneTimeComparison = buildOneTimeComparisonFromPlan(
       baseline,
       oneTimeScenarioPortfolio,
       chosenOneTimePlan,

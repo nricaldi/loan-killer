@@ -221,6 +221,46 @@ export function compareOneTimePaymentPlan(
   }
 }
 
+export function buildOneTimeComparisonFromPlan(
+  baseline: PortfolioProjection,
+  scenario: PortfolioProjection,
+  plan: OneTimePaymentPlan,
+  fallbackLoanId: string,
+): OneTimePaymentComparison {
+  const primaryAlloc = plan.allocations[0]
+  const loanId = primaryAlloc?.loanId ?? fallbackLoanId
+  const targetBaseline = baseline.loans.find(({ loan }) => loan.id === loanId) ?? baseline.loans[0]!
+  const targetScenario = scenario.loans.find(({ loan }) => loan.id === loanId) ?? scenario.loans[0]!
+  const { loan } = targetBaseline
+  const balanceToday = balanceAtDate(loan, {
+    date: loan.balanceDate,
+    principalCents: loan.principalCents,
+    accruedInterestCents: loan.accruedInterestCents,
+  }, plan.date)
+
+  const totalInterestPaid = plan.allocations.reduce((sum, item) => sum + item.interestPaidCents, 0)
+  const totalPrincipalPaid = plan.allocations.reduce((sum, item) => sum + item.principalPaidCents, 0)
+
+  return {
+    baseline,
+    scenario,
+    targetBaseline,
+    targetScenario,
+    payment: { loanId: targetBaseline.loan.id, date: plan.date, amountCents: plan.requestedCents },
+    appliedCents: plan.totalAppliedCents,
+    unusedCents: plan.unusedCents,
+    interestPaidCents: totalInterestPaid,
+    principalPaidCents: totalPrincipalPaid,
+    balanceAfterExtraCents: primaryAlloc ? primaryAlloc.balanceAfterExtraCents : balanceToday,
+    savings: baseline.projection.status === 'paid-off' && scenario.projection.status === 'paid-off'
+      ? {
+          interestCents: baseline.projection.remainingInterestCents - scenario.projection.remainingInterestCents,
+          days: daysBetween(scenario.projection.payoffDate, baseline.projection.payoffDate),
+        }
+      : null,
+  }
+}
+
 export function compareOneTimePayment(
   loans: readonly LoanRecord[],
   payment: TargetedOneTimePayment,

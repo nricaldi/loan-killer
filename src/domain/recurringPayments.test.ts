@@ -530,4 +530,19 @@ describe('rollover provenance, target-loan policy, and single-kernel parity', ()
     }
     expect(performance.now() - oneTimeStart).toBeLessThan(1500)
   })
+
+  it('matches independent projection insufficient-payment status for zero-minimum loans in summary mode', () => {
+    const zeroMinLoan: LoanRecord = { ...loan, id: 'z1', monthlyPaymentCents: 0, annualRatePercent: 6 }
+    const otherLoan: LoanRecord = { ...other, id: 'z2', monthlyPaymentCents: 10_000, annualRatePercent: 4 }
+    const opts = {
+      extraMonthlyCents: 0,
+      extraPayments: [{ loanId: 'z2', date: '2025-01-15', amountCents: 5_000 }],
+      policy: { kind: 'highest-rate' as const },
+      rollFreedMinimums: false,
+    }
+    const summary = projectRecurringSummary([zeroMinLoan, otherLoan], opts)
+    const materialized = materializeRecurringProjection([zeroMinLoan, otherLoan], opts)
+    expect(summary?.status).toBe('insufficient-payment')
+    expect(materialized?.portfolio.projection.status).toBe('insufficient-payment')
+  })
 })

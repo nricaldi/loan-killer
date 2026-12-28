@@ -278,6 +278,19 @@ function formatManualTradeoff(
   return parts.join(' ')
 }
 
+function formatFirstMonthRolloverNote(
+  event: RecurringExtraEvent,
+  ordinals: Record<string, number>,
+): string {
+  const sourceLabel = event.rolloverSources.length === 1
+    ? formatLoanName({ id: event.rolloverSources[0]!.loanId, name: event.rolloverSources[0]!.loanName }, ordinals)
+    : 'freed minimums'
+  if (event.appliedMonthlyExtraCents > 0) {
+    return `${money(event.appliedMonthlyExtraCents)} extra + ${money(event.appliedRolloverCents)} redirected from ${sourceLabel}.`
+  }
+  return `${money(event.appliedRolloverCents)} redirected from ${sourceLabel}.`
+}
+
 function buildRolloverRedirectStep(
   events: readonly RecurringExtraEvent[],
   ordinals: Record<string, number>,
@@ -332,7 +345,7 @@ function buildRolloverRedirectStep(
   }
 
   return {
-    label: `First redirect · ${formatDate(firstRedirect.date)}`,
+    label: excludeDate ? `Next redirect · ${formatDate(firstRedirect.date)}` : `First redirect · ${formatDate(firstRedirect.date)}`,
     headline,
     note,
     recipients,
@@ -757,7 +770,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       } else if (!includesOneTime && includesMonthly) {
         const unusedNote = unusedMonthlyNote()
         const combinedRolloverNote = firstMonthlyEvent && firstMonthlyEvent.appliedRolloverCents > 0
-          ? `${money(firstMonthlyEvent.appliedMonthlyExtraCents)} extra + ${money(firstMonthlyEvent.appliedRolloverCents)} redirected.`
+          ? formatFirstMonthRolloverNote(firstMonthlyEvent, ordinals)
           : undefined
 
         if (monthlyRecipients.length === 0) {
@@ -822,7 +835,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
 
         const unusedNote = unusedMonthlyNote()
         const combinedRolloverNote = firstMonthlyEvent && firstMonthlyEvent.appliedRolloverCents > 0
-          ? `${money(firstMonthlyEvent.appliedMonthlyExtraCents)} extra + ${money(firstMonthlyEvent.appliedRolloverCents)} redirected.`
+          ? formatFirstMonthRolloverNote(firstMonthlyEvent, ordinals)
           : undefined
         const monthlyNote = [
           combinedRolloverNote,

@@ -171,8 +171,9 @@ describe('actionPlan presenter', () => {
       activeRecommendation: mixedRec,
       selected: 'monthly',
     }))
-    expect(mixedOut.instructions?.subline).toContain('$100.00 extra + $85.00 redirected')
+    expect(mixedOut.instructions?.subline).toContain('$100.00 extra + $85.00 redirected from Loan A.')
     expect(mixedOut.instructions?.steps?.some((s) => s.label.includes('Feb 1, 2025'))).toBeFalsy()
+    expect(mixedOut.instructions?.steps?.[0]?.label).toBe('Next redirect · Mar 1, 2025')
   })
 
   it('derives monthly recipients strictly from firstMonthlyPayments including splits and partial first months', () => {

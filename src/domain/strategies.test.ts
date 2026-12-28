@@ -118,6 +118,24 @@ describe('repayment strategies', () => {
       expect(rolling.payoffDate < base.payoffDate).toBe(true)
       expect(rolling.remainingInterestCents).toBeLessThan(base.remainingInterestCents)
     }
+
+    // S6: comparePaymentScenarios().oneTime reflects spillover allocations identically to oneTimePlan
+    const twoSmall: LoanRecord[] = [
+      { ...large, id: 's1', name: 'One', principalCents: 10_000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 2_000 },
+      { ...small, id: 's2', name: 'Two', principalCents: 10_000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 2_000 },
+    ]
+    const spillRes = comparePaymentScenarios(twoSmall, {
+      loanId: 's1',
+      date: '2025-01-15',
+      oneTimeCents: 15_000,
+      extraMonthlyCents: 0,
+      rollFreedMinimums: false,
+    })
+    expect(spillRes.oneTimePlan?.totalAppliedCents).toBe(15_000)
+    expect(spillRes.oneTimePlan?.unusedCents).toBe(0)
+    expect(spillRes.oneTime.appliedCents).toBe(15_000)
+    expect(spillRes.oneTime.unusedCents).toBe(0)
+    expect(spillRes.oneTime.scenario).toEqual(spillRes.scenarios.find((s) => s.id === 'one-time')?.portfolio)
   })
 
   it('uses stable IDs to break equal-balance ties and does not mutate or reorder input loans', () => {
