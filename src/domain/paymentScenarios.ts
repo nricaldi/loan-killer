@@ -122,27 +122,28 @@ function compareWithProjector(
   if (!start) throw new Error('Add a loan before comparing payments.')
   const rollFreed = request.rollFreedMinimums ?? true
   const oneTimePlan = allocateOneTimeSpillover(loans, request.oneTimeCents, request.date, { kind: 'target-loan', loanId: request.loanId })
+  const oneTimeTargeted = planToTargetedPayments(oneTimePlan)
   const effectiveRoll = rollFreed && loans.length > 1
 
-  const oneTimePortfolio = effectiveRoll && request.oneTimeCents > 0
+  const oneTimePortfolio = request.oneTimeCents > 0
     ? materializeRecurringProjection(loans, {
         extraMonthlyCents: 0,
-        extraPayments: planToTargetedPayments(oneTimePlan),
+        extraPayments: oneTimeTargeted,
         policy: strategy,
-        rollFreedMinimums: true,
+        rollFreedMinimums: effectiveRoll,
         calendar,
       })!.portfolio
-    : oneTime.scenario
+    : oneTime.baseline
 
   const strategies: StrategyProjection[] = (['highest-rate', 'smallest-balance'] as const).map((choice) => {
     const monthly = monthlyCache.get(choice) ?? project(undefined, choice)
     if (!monthly) throw new Error('Add a loan before comparing payments.')
     monthlyCache.set(choice, monthly)
     const combined = request.extraMonthlyCents === 0 && !effectiveRoll
-      ? oneTime.scenario
+      ? oneTimePortfolio
       : request.oneTimeCents === 0
         ? monthly
-        : project(oneTime.payment, choice)
+        : project(oneTimeTargeted.length ? oneTimeTargeted : undefined, choice)
     if (!combined) throw new Error('Add a loan before comparing payments.')
     return {
       strategy: choice,

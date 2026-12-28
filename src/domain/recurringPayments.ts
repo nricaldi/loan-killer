@@ -111,6 +111,7 @@ export interface MaterializedRecurringProjection {
 
 interface MutableLedger {
   readonly index: number
+  readonly idHash: number
   readonly loan: LoanRecord
   date: string
   dayNum: number
@@ -119,6 +120,9 @@ interface MutableLedger {
   futureInterestCents: number
   totalPaymentsCents: number
   paymentCount: number
+  scheduledCount: number
+  last12InterestCents: number
+  last12PaymentsCents: number
   lastPaymentDate: string | null
   schedule: Payment[] | null
 }
@@ -213,12 +217,12 @@ function mixHash(h: number, value: number): number {
   return Math.imul(h ^ (value >>> 0), 16777619) >>> 0
 }
 
-function mixStr(h: number, str: string): number {
-  let out = h
-  for (let i = 0; i < str.length; i++) {
-    out = Math.imul(out ^ str.charCodeAt(i), 16777619) >>> 0
+function hashLoanId(id: string): number {
+  let h = 2166136261
+  for (let i = 0; i < id.length; i++) {
+    h = mixHash(h, id.charCodeAt(i))
   }
-  return out
+  return h
 }
 
 export interface CalendarProjectionOptions {
@@ -253,16 +257,26 @@ function executeKernel(
   const activeExtraList = extraList.filter((item) => item.amountCents > 0)
   const effectiveRoll = rollFreedMinimums && loans.length > 1
 
-  // When both extra monthly and effective rollover are off, match strict independent
-  // loan projections (preserving 'insufficient-payment' detection cleanly).
-  if (extraMonthlyCents === 0 && !effectiveRoll && !options.stopAfterDate) {
+  // When materializing schedules with both extra monthly and effective rollover off,
+  // delegate to projectPortfolio so independent per-loan schedules remain exact.
+  // Fast summary/goal evaluations ALWAYS run through the pre-sorted calendar kernel below!
+  if (collectSchedule && extraMonthlyCents === 0 && !effectiveRoll && !options.stopAfterDate) {
     const portfolio = projectPortfolio(loans, activeExtraList.length ? activeExtraList : undefined)
     if (!portfolio) return null
     let h1 = 2166136261
     let h2 = 374761393
-    for (const item of [...activeExtraList].sort((a, b) => a.loanId.localeCompare(b.loanId))) {
-      h1 = mixHash(mixStr(h1, item.loanId), item.amountCents)
-      h2 = mixHash(mixStr(h2, item.date), item.amountCents)
+    if (activeExtraList.length) {
+      const extraDay = dayNumber(activeExtraList[0]!.date)
+      for (const item of activeExtraList) {
+        const idx = loans.findIndex((l) => l.id === item.loanId)
+        const extraRow = portfolio.loans[idx]?.projection.schedule.find((p) => p.kind === 'extra')
+        const applied = extraRow?.paymentCents ?? 0
+        if (applied > 0) {
+          const idHash = hashLoanId(item.loanId)
+          h1 = mixHash(mixHash(mixHash(h1, extraDay), idHash), applied)
+          h2 = mixHash(mixHash(mixHash(h2, 1), idHash ^ 0x9e3779b9), applied)
+        }
+      }
     }
     const allocationHash = `${h1.toString(16)}-${h2.toString(16)}`
     const proj = portfolio.projection
@@ -305,6 +319,7 @@ function executeKernel(
 
   const ledgers: MutableLedger[] = loans.map((loan, index) => ({
     index,
+    idHash: hashLoanId(loan.id),
     loan,
     date: loan.balanceDate,
     dayNum: prepared.loanBalanceDays[index] ?? dayNumber(loan.balanceDate),
@@ -313,6 +328,9 @@ function executeKernel(
     futureInterestCents: 0,
     totalPaymentsCents: 0,
     paymentCount: 0,
+    scheduledCount: 0,
+    last12InterestCents: 0,
+    last12PaymentsCents: 0,
     lastPaymentDate: null,
     schedule: collectSchedule ? [] : null,
   }))
@@ -347,13 +365,20 @@ function executeKernel(
     ledger.futureInterestCents += newInterestCents
     ledger.totalPaymentsCents += paymentCents
     ledger.paymentCount++
+    if (kind === 'scheduled') {
+      ledger.scheduledCount++
+      if (ledger.scheduledCount > 1_188) {
+        ledger.last12InterestCents += newInterestCents
+        ledger.last12PaymentsCents += paymentCents
+      }
+    }
     ledger.lastPaymentDate = date
 
     if (balanceCents === 0) remainingActive--
 
     if (kind !== 'scheduled') {
-      h1 = mixHash(mixHash(mixHash(h1, slotDayNum), ledger.index + 1), paymentCents)
-      h2 = mixHash(mixHash(mixHash(h2, kind === 'extra' ? 1 : 2), ledger.index + 17), paymentCents)
+      h1 = mixHash(mixHash(mixHash(h1, slotDayNum), ledger.idHash), paymentCents)
+      h2 = mixHash(mixHash(mixHash(h2, kind === 'extra' ? 1 : 2), ledger.idHash ^ 0x9e3779b9), paymentCents)
     }
 
     if (ledger.schedule) {
@@ -553,8 +578,15 @@ function executeKernel(
     totalPaymentsCents = sumPayments
   }
 
+  const isIndependentSummary = extraMonthlyCents === 0 && !effectiveRoll && !stopAfterDate
+  const hasInsufficientUnpaid = !allPaidOff && isIndependentSummary && ledgers.some((ledger) =>
+    ledger.principalCents + ledger.accruedInterestCents > 0
+    && ledger.scheduledCount >= 1_200
+    && ledger.last12PaymentsCents <= ledger.last12InterestCents,
+  )
+
   const summary: ProjectionSummary = {
-    status: allPaidOff ? 'paid-off' : 'projection-limit',
+    status: allPaidOff ? 'paid-off' : hasInsufficientUnpaid ? 'insufficient-payment' : 'projection-limit',
     payoffDate,
     remainingInterestCents,
     totalPaymentsCents,

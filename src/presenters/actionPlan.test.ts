@@ -156,6 +156,23 @@ describe('actionPlan presenter', () => {
     expect(snowballOut.instructions?.tradeoffNote).toContain('more in projected interest than Auto')
     expect(snowballOut.instructions?.tradeoffNote).toContain('Direct Sub C is paid off')
     expect(snowballOut.instructions?.whyFooter).toEqual({ kind: 'why', label: 'Compare with Auto' })
+
+    // S3: First monthly payment that already includes rollover must NOT duplicate that same date as a second redirect step
+    const mixedRec = recommendPayments([finishing, remaining], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 10_000,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: true },
+    }).plans.monthly!
+    const mixedOut = buildActionPlan(baseInput({
+      allSortedLoans: [finishing, remaining],
+      includedLoans: [finishing, remaining],
+      baselinePortfolio: projectPortfolio([finishing, remaining]),
+      activeRecommendation: mixedRec,
+      selected: 'monthly',
+    }))
+    expect(mixedOut.instructions?.subline).toContain('$100.00 extra + $85.00 redirected')
+    expect(mixedOut.instructions?.steps?.some((s) => s.label.includes('Feb 1, 2025'))).toBeFalsy()
   })
 
   it('derives monthly recipients strictly from firstMonthlyPayments including splits and partial first months', () => {

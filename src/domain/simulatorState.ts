@@ -817,8 +817,10 @@ export function reduceSimulator(
       const effects: SimulatorEffect[] = []
 
       if (activeCurrentMonthQuote) {
-        // Preserve current-month full-payoff quote and restoration snapshot across preference changes.
-        return { state: nextState, effects }
+        // Preserve current-month full-payoff quote and restoration snapshot across preference changes,
+        // while canceling any in-flight goal search started under the previous strategy.
+        const canceledGoal = cancelGoalState(nextState, false)
+        return { state: canceledGoal.state, effects: [...effects, ...canceledGoal.effects] }
       }
 
       const canceledGoal = cancelGoalState(nextState, true)

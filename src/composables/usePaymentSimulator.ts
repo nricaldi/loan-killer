@@ -116,6 +116,9 @@ export function usePaymentSimulator(
   const result = computed(() => activeRecommendation.value?.result ?? null)
   const comparisonResult = computed(() => result.value ? {
     ...result.value,
+    oneTimePlan: recommendations.value?.plans.combined?.oneTimePlan
+      ?? recommendations.value?.plans['one-time']?.oneTimePlan
+      ?? result.value.oneTimePlan,
     scenarios: result.value.scenarios.map((plan) => {
       if (plan.id === 'minimum') return plan
       return recommendations.value?.plans[plan.id]?.result.scenarios.find(candidate => candidate.id === plan.id) ?? plan

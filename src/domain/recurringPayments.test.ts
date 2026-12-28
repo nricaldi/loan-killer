@@ -515,5 +515,19 @@ describe('rollover provenance, target-loan policy, and single-kernel parity', ()
     const elapsedMs = performance.now() - start
     // Pre-sorted summary kernel should evaluate 20 candidates in well under 1 second.
     expect(elapsedMs).toBeLessThan(1500)
+
+    // S7: One-time-only with rollover OFF must ALSO use the fast summary kernel (not full schedules!)
+    const oneTimeStart = performance.now()
+    for (const target of loans20) {
+      const summary = projectRecurringSummary(loans20, {
+        extraMonthlyCents: 0,
+        extraPayments: [{ loanId: target.id, date: '2025-01-01', amountCents: 100_000 }],
+        policy: { kind: 'highest-rate' },
+        rollFreedMinimums: false,
+        calendar: cal,
+      })
+      expect(summary?.status).toBe('paid-off')
+    }
+    expect(performance.now() - oneTimeStart).toBeLessThan(1500)
   })
 })

@@ -111,30 +111,39 @@ const comparisonLead = computed(() => {
   const comparatorAppliedCents = cmp.comparator.oneTimeEffect?.appliedCents ?? requestedCents
   const winnerAmount = money(winnerAppliedCents)
   const comparatorAmount = money(comparatorAppliedCents)
-  const sameApplied = winnerAppliedCents === comparatorAppliedCents
-  const sendVerb = cmp.mode === 'combined' ? 'With this monthly strategy, sending' : 'Sending'
-  const comparatorSend = sameApplied
-    ? `sending it to ${comparatorName}`
-    : `sending ${comparatorAmount} to ${comparatorName}`
+  const winnerSpills = winnerAppliedCents > cmp.winner.balanceCents || props.recommendation.oneTimePlan.allocations.length > 1
+  const comparatorSpills = comparatorAppliedCents > cmp.comparator.balanceCents
+  const sameApplied = winnerAppliedCents === comparatorAppliedCents && !winnerSpills && !comparatorSpills
+  const prefix = cmp.mode === 'combined' ? 'With this monthly strategy, ' : ''
+  const winnerPhrase = winnerSpills
+    ? `starting ${winnerAmount} with ${winnerName}`
+    : `sending ${winnerAmount} to ${winnerName}`
+  const comparatorPhrase = comparatorSpills
+    ? `starting ${comparatorAmount} with ${comparatorName}`
+    : sameApplied
+      ? `sending it to ${comparatorName}`
+      : `sending ${comparatorAmount} to ${comparatorName}`
+  const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+  const leadStart = prefix ? `${prefix}${winnerPhrase}` : cap(winnerPhrase)
 
   switch (cmp.rankingOutcome) {
     case 'exact-tie':
       return sameApplied
-        ? `${sendVerb} ${winnerAmount} to ${winnerName} or ${comparatorName} produces the same total interest and payoff date.`
-        : `${sendVerb} ${winnerAmount} to ${winnerName} or ${comparatorAmount} to ${comparatorName} produces the same total interest and payoff date.`
+        ? `${leadStart} or ${comparatorName} produces the same total interest and payoff date.`
+        : `${leadStart} or ${comparatorPhrase} produces the same total interest and payoff date.`
     case 'complete-over-incomplete':
-      return `${sendVerb} ${winnerAmount} to ${winnerName} reaches a complete payoff estimate, while ${comparatorSend} does not.`
+      return `${leadStart} reaches a complete payoff estimate, while ${comparatorPhrase} does not.`
     case 'meets-goal-date': {
       const goal = formatDate(cmp.payoffBy!, true)
       if (cmp.interestDeltaCents !== null && cmp.interestDeltaCents < 0) {
-        return `${sendVerb} ${winnerAmount} to ${winnerName} meets your ${goal} goal (costs ${money(Math.abs(cmp.interestDeltaCents))} more in projected interest than ${comparatorSend}).`
+        return `${leadStart} meets your ${goal} goal (costs ${money(Math.abs(cmp.interestDeltaCents))} more in projected interest than ${comparatorPhrase}).`
       }
-      return `${sendVerb} ${winnerAmount} to ${winnerName} meets your ${goal} goal, while ${comparatorSend} misses it.`
+      return `${leadStart} meets your ${goal} goal, while ${comparatorPhrase} misses it.`
     }
     case 'same-interest-earlier-payoff':
-      return `${cmp.mode === 'combined' ? 'With this monthly strategy, total' : 'Total'} interest is the same, and sending ${winnerAmount} to ${winnerName} finishes the plan ${dateDistance(cmp.winner.optionPayoffDate!, cmp.comparator.optionPayoffDate!)} earlier than ${comparatorSend}.`
+      return `${cmp.mode === 'combined' ? 'With this monthly strategy, total' : 'Total'} interest is the same, and ${winnerPhrase} finishes the plan ${dateDistance(cmp.winner.optionPayoffDate!, cmp.comparator.optionPayoffDate!)} earlier than ${comparatorPhrase}.`
     default:
-      return `${sendVerb} ${winnerAmount} to ${winnerName} costs ${money(Math.abs(cmp.interestDeltaCents ?? 0))} less in projected interest than ${comparatorSend}.`
+      return `${leadStart} costs ${money(Math.abs(cmp.interestDeltaCents ?? 0))} less in projected interest than ${comparatorPhrase}.`
   }
 })
 
@@ -142,8 +151,12 @@ function oneTimeEffectNote(cmp: HigherRateComparisonExplanation, which: 'winner'
   const facts = cmp[which]
   const effect = facts.oneTimeEffect
   if (!effect) return null
+  const spills = effect.appliedCents > facts.balanceCents
   if (effect.unusedCents > 0) {
-    return `${money(effect.appliedCents)} applied today (${money(effect.unusedCents)} unused)`
+    return `${money(effect.appliedCents)} applied across loans today (${money(effect.unusedCents)} unused)`
+  }
+  if (spills) {
+    return `${money(effect.appliedCents)} applied across loans today (spills over after paying off ${optionLoanName(facts.loanId, facts.loanName)})`
   }
   if (effect.principalPaidCents === 0 && effect.interestPaidCents > 0) {
     return `${money(effect.interestPaidCents)} to unpaid interest today ($0.00 to principal)`

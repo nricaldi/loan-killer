@@ -530,8 +530,8 @@ describe('simulatorState reducer', () => {
     expect(t.state.preferences.strategy).toEqual({ kind: 'auto' })
     expect(t.state.preferenceNotice).toBe('Your target loan was removed. Switched to Auto.')
 
-    // 9. Changing preferences while an active current-month full-payoff quote is displayed preserves quote & snapshot
-    //    and suppresses the generic "choose a payoff month again" notice.
+    // 9. Changing preferences while an active current-month full-payoff quote is displayed preserves quote & snapshot,
+    //    suppresses the generic notice, AND cancels any in-flight goal search started under the old strategy (S2).
     state = createSimulatorState(loans, TODAY)
     t = step(state, { type: 'AmountEdited', cardId: 1, value: '100', source: 'nudge' }, loans)
     state = settleComparison(t.state, t.effects, loans)
@@ -543,13 +543,27 @@ describe('simulatorState reducer', () => {
     }, loans)
     state = t.state
     expect(state.mode.kind).toBe('full-payoff-goal')
-    t = step(state, { type: 'PlanPreferencesApplied', preferences: { strategy: { kind: 'smallest-balance' }, rollFreedMinimums: true } }, loans)
+
+    // Start a later goal search while the current-month quote is active, then change strategy before it settles
+    t = step(state, { type: 'GoalRequested', month: '2025-04' }, loans)
+    const oldGoalGen = t.state.goalGeneration
+    expect(selectIsGoalBusy(t.state)).toBe(true)
+    t = step(t.state, { type: 'PlanPreferencesApplied', preferences: { strategy: { kind: 'smallest-balance' }, rollFreedMinimums: true } }, loans)
     expect(t.state.mode.kind).toBe('full-payoff-goal')
     expect(selectFullPayoff(t.state)?.totalCents).toBe(152500)
     expect(t.state.preferenceNotice).toBe('')
+    expect(selectIsGoalBusy(t.state)).toBe(false)
+    expect(t.effects).toContainEqual({ type: 'cancel-goal-search', terminateWorker: true })
     if (t.state.mode.kind === 'full-payoff-goal') {
       expect(t.state.mode.preFullPayoff?.oneTimeAmount).toBe('100')
     }
+    // Stale GoalResolved from oldGoalGen must be ignored
+    const staleAfterPref = step(t.state, {
+      type: 'GoalResolved',
+      generation: oldGoalGen,
+      result: goalFound(5000, '2025-04-01', { requestedGoalMonth: '2025-04', isCurrentMonthPayoff: false }),
+    }, loans)
+    expect(staleAfterPref.state).toBe(t.state)
 
     // 10. Reset restores Auto, rollover OFF, clears notices, and returns to idle
     t = step(t.state, { type: 'Reset' }, loans)

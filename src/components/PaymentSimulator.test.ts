@@ -725,10 +725,12 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('[data-scenario-id="combined"] button').text()).toBe('Pay off today ($1,525.00)')
     expect(wrapper.find('[data-scenario-id="one-time"]').exists()).toBe(false)
 
-    // Switch to Extra monthly only without editing any amount
+    // Switch to Extra monthly only without editing any amount — collapsed "Pay off today" row must stay collapsed (S5)!
     await wrapper.get('[data-scenario-id="monthly"] button').trigger('click')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
     expect(wrapper.get('.subset-banner').text()).toContain('Excluding your $5,000.00 one-time payment')
+    expect(wrapper.find('[data-scenario-id="one-time"]').exists()).toBe(false)
+    expect(wrapper.get('[data-scenario-id="combined"] button').text()).toBe('Pay off today ($1,525.00)')
 
     // Return cleanly to Pay off today
     await wrapper.get('[data-scenario-id="combined"] button').trigger('click')

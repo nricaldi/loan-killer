@@ -191,8 +191,8 @@ export function usePaymentComparison(options: UsePaymentComparisonOptions = {}) 
   }
 
   function flush() {
-    clearPendingTimer()
     if (!deferredJob) return false
+    clearPendingTimer()
     const nextJob = deferredJob
     deferredJob = null
     dispatch(nextJob)

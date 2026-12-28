@@ -282,19 +282,31 @@ function buildRolloverRedirectStep(
   events: readonly RecurringExtraEvent[],
   ordinals: Record<string, number>,
   toRecipient: (loanId: string, fallbackName: string, amountCents: number, extra?: Partial<ActionRecipientItem>) => ActionRecipientItem,
+  excludeDate?: string,
 ): ActionStepRow | null {
-  const firstRedirect = events.find((ev) => ev.appliedRolloverCents > 0)
+  const firstRedirect = events.find((ev) => ev.appliedRolloverCents > 0 && ev.date !== excludeDate)
   if (!firstRedirect) return null
 
   const shortDate = formatDate(firstRedirect.date, true)
   const headline = `${shortDate} — Redirect ${money(firstRedirect.appliedRolloverCents)}`
   const sources = firstRedirect.rolloverSources
-  const recipients = firstRedirect.allocations.map((a) =>
-    toRecipient(a.loanId, a.loanName, a.amountCents, { paidOff: a.paidOff }),
-  )
+  const isMixedWithEnteredMonthly = firstRedirect.appliedMonthlyExtraCents > 0
+
+  // When entered monthly extra and rollover share a date, avoid listing the combined
+  // (entered + rollover) dollar total as rollover-only recipient chips.
+  let remainingRolloverForChips = firstRedirect.appliedRolloverCents
+  const recipients: ActionRecipientItem[] = []
+  for (const alloc of firstRedirect.allocations) {
+    if (remainingRolloverForChips <= 0) break
+    const amountCents = Math.min(alloc.amountCents, remainingRolloverForChips)
+    remainingRolloverForChips -= amountCents
+    recipients.push(toRecipient(alloc.loanId, alloc.loanName, amountCents, {
+      paidOff: alloc.paidOff && amountCents === alloc.amountCents,
+    }))
+  }
 
   let note: string
-  if (sources.length === 1 && firstRedirect.allocations.length === 1) {
+  if (sources.length === 1 && recipients.length === 1) {
     const src = sources[0]!
     const dest = recipients[0]!
     const srcName = formatLoanName({ id: src.loanId, name: src.loanName }, ordinals)
@@ -314,6 +326,9 @@ function buildRolloverRedirectStep(
   } else {
     // Pooled wording for multiple simultaneous sources or multiple recipients.
     note = `Put ${money(firstRedirect.appliedRolloverCents)} in freed minimums toward your remaining loans.`
+  }
+  if (isMixedWithEnteredMonthly) {
+    note += ` (Plus ${money(firstRedirect.appliedMonthlyExtraCents)} entered monthly extra on the same date.)`
   }
 
   return {
@@ -681,8 +696,15 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         }
       }
 
+      const firstMonthIncludesRollover = Boolean(firstMonthlyEvent && firstMonthlyEvent.appliedRolloverCents > 0)
+      const hasAnyRolloverTransfer = recurringExtraEvents.some((ev) => ev.appliedRolloverCents > 0)
       const rolloverStep = isRolloverOn
-        ? buildRolloverRedirectStep(recurringExtraEvents, ordinals, toRecipient)
+        ? buildRolloverRedirectStep(
+            recurringExtraEvents,
+            ordinals,
+            toRecipient,
+            firstMonthIncludesRollover ? firstMonthlyEvent!.date : undefined,
+          )
         : null
 
       const eyebrowParts: string[] = []
@@ -832,7 +854,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
 
       notes.push(...sameDayNotes)
       if (isRolloverOn) {
-        if (!rolloverStep) {
+        if (!hasAnyRolloverTransfer) {
           notes.push('No payments need redirecting under this plan.')
         }
         notes.push('Loan-Killer models your plan — update payments with your servicer when a loan finishes.')
