@@ -152,8 +152,8 @@ export function formatLoanName(loan: Pick<LoanRecord, 'id' | 'name'>, ordinals: 
 }
 
 function loanCountScope(includedCount: number, allCount: number): string {
-  if (includedCount < allCount) return `${includedCount} OF ${allCount} LOANS INCLUDED`
-  return `${allCount} ${allCount === 1 ? 'LOAN' : 'LOANS'}`
+  if (includedCount < allCount) return `${includedCount} of ${allCount} loans included`
+  return `${allCount} ${allCount === 1 ? 'loan' : 'loans'}`
 }
 
 function payoffHeadline(date: string, hasHidden: boolean): string {
@@ -268,7 +268,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
   if (allCount === 0) {
     return terminalResult({
       kind: 'empty',
-      eyebrow: 'YOUR PATH TO ZERO',
+      eyebrow: 'Your path to zero',
       headline: 'Add a loan to get started',
       footer: { kind: 'none', label: '' },
     })
@@ -280,7 +280,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     const footerLabel = allCount === 1 ? 'Include your loan' : `Include all ${allCount} loans`
     return terminalResult({
       kind: 'all-hidden',
-      eyebrow: `0 OF ${allCount} ${allCount === 1 ? 'LOAN' : 'LOANS'} INCLUDED`,
+      eyebrow: `0 of ${allCount} ${allCount === 1 ? 'loan' : 'loans'} included`,
       headline,
       subline: 'Include at least one loan to see where extra payments should go.',
       footer: { kind: 'include-all', label: footerLabel },
@@ -293,7 +293,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     const detail = unavailableMessage ?? invalidMessage ?? 'Enter valid amounts between $0 and $10,000,000 to update your plan.'
     return terminalResult({
       kind: 'invalid',
-      eyebrow: `ACTION PAUSED · ${loanCountScope(includedCount, allCount)}`,
+      eyebrow: `Action paused · ${loanCountScope(includedCount, allCount)}`,
       badge: { text: 'Needs attention', tone: 'warning' },
       headline,
       subline: detail,
@@ -346,7 +346,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     return withUpdatingState({
       hero: {
         kind: 'full-payoff',
-        eyebrow: hasHidden ? `ESTIMATED PAYOFF TODAY · ${loanCountScope(includedCount, allCount)}` : 'ESTIMATED PAYOFF TODAY',
+        eyebrow: hasHidden ? `Estimated payoff today · ${loanCountScope(includedCount, allCount)}` : 'Estimated payoff today',
         badge: fullPayoffSource === 'budget' ? { text: 'Budget preview', tone: 'savings' } : undefined,
         headline: hasHidden ? 'Paid off today' : 'Debt-free today',
         subline: 'Estimated · confirm with your servicer',
@@ -382,7 +382,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       },
       instructions: {
         kind: 'full-payoff',
-        eyebrow: hasHidden ? `ESTIMATED PAYOFF TODAY · ${loanCountScope(includedCount, allCount)}` : 'ESTIMATED PAYOFF TODAY',
+        eyebrow: hasHidden ? `Estimated payoff today · ${loanCountScope(includedCount, allCount)}` : 'Estimated payoff today',
         badge: fullPayoffSource === 'budget' ? { text: 'Budget preview', tone: 'savings' } : undefined,
         headline: directiveHeadline,
         notes,
@@ -461,7 +461,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         return withUpdatingState({
           hero: {
             kind: 'incomplete',
-            eyebrow: `PREVIEW ONLY · ${loanCountScope(includedCount, allCount)}`,
+            eyebrow: `Preview only · ${loanCountScope(includedCount, allCount)}`,
             badge: { text: 'No payoff date yet', tone: 'warning' },
             headline,
             subline,
@@ -472,7 +472,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           instructions: hasExtraInstructions
             ? {
                 kind: 'incomplete',
-                eyebrow: `PREVIEW ONLY · ${loanCountScope(includedCount, allCount)}`,
+                eyebrow: `Preview only · ${loanCountScope(includedCount, allCount)}`,
                 subsetBanner,
                 headline,
                 notes: !includesMonthly && unusedOneTimeNote ? [unusedOneTimeNote] : [],
@@ -498,7 +498,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         ? firstMonthlyPayments.map(item => toRecipient(item.loanId, item.loanName, item.amountCents))
         : []
 
-      let eyebrow = 'RECOMMENDED PLAN'
+      let eyebrow = 'Recommended plan'
       let directiveHeadline = ''
       let directiveSubline: string | undefined
       let footerPreview = 'View payment plan'
@@ -508,7 +508,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       let previewFullPayoffCta: string | undefined
 
       if (includesOneTime && !includesMonthly && oneTimeRecipient) {
-        eyebrow = hasHidden ? `ONE-TIME EXTRA · ${loanCountScope(includedCount, allCount)}` : 'ONE-TIME EXTRA'
+        eyebrow = hasHidden ? `One-time extra · ${loanCountScope(includedCount, allCount)}` : 'One-time extra'
         directiveHeadline = `Send ${money(result.oneTime.appliedCents)} to ${oneTimeRecipient.loanName} today`
         footerPreview = `Send ${money(result.oneTime.appliedCents)} to ${oneTimeRecipient.loanName}`
         primaryRecipient = oneTimeRecipient
@@ -518,7 +518,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         if (unusedOneTimeNote) notes.push(unusedOneTimeNote)
         previewFullPayoffCta = oneTimeFullPayoffCta
       } else if (!includesOneTime && includesMonthly) {
-        eyebrow = hasHidden ? `MONTHLY EXTRA · ${loanCountScope(includedCount, allCount)}` : 'MONTHLY EXTRA'
+        eyebrow = hasHidden ? `Monthly extra · ${loanCountScope(includedCount, allCount)}` : 'Monthly extra'
         if (monthlyRecipients.length === 0) {
           directiveHeadline = `No extra monthly payment needed on ${firstDate}`
           directiveSubline = 'Your scheduled minimums already finish the remaining balance.'
@@ -547,7 +547,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           }]
         }
       } else if (includesOneTime && includesMonthly && oneTimeRecipient) {
-        eyebrow = hasHidden ? `COMBINED PLAN · ${loanCountScope(includedCount, allCount)}` : 'COMBINED PLAN'
+        eyebrow = hasHidden ? `Combined plan · ${loanCountScope(includedCount, allCount)}` : 'Combined plan'
         directiveHeadline = 'Your two-part payment plan'
         if (monthlyRecipients.length === 0) {
           footerPreview = `Send ${money(result.oneTime.appliedCents)} to ${oneTimeRecipient.loanName}`
@@ -720,7 +720,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         },
         instructions: {
           kind: 'active',
-          eyebrow: 'PAYMENT PLAN',
+          eyebrow: 'Payment plan',
           subsetBanner,
           headline: directiveHeadline,
           primaryRecipient,
@@ -789,7 +789,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
   return withUpdatingState({
     hero: {
       kind: 'idle',
-      eyebrow: `${loanCountScope(includedCount, allCount)} · ${money(balanceCents)} OWED`,
+      eyebrow: `${loanCountScope(includedCount, allCount)} · ${money(balanceCents)} owed`,
       badge: baselineProjection.status !== 'paid-off' ? { text: 'Needs attention', tone: 'warning' } : undefined,
       headline: idleHeadline,
       subline: idleSubline,

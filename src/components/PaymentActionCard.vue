@@ -175,10 +175,8 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: var(--font-xs);
+  font-weight: 600;
   color: #b5b5b5;
   line-height: 1.4;
 }
@@ -282,10 +280,8 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 }
 
 .metric-label {
-  font-size: 0.6875rem;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: var(--font-xs);
+  font-weight: 500;
   color: #b5b5b5;
   line-height: 1.3;
   overflow-wrap: break-word;

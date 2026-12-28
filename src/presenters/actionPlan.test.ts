@@ -167,7 +167,7 @@ describe('actionPlan presenter', () => {
       includedLoans: [dup2],
       baselinePortfolio: projectPortfolio([dup2]),
     }))
-    expect(idleHidden.hero.eyebrow).toContain('1 OF 2 LOANS INCLUDED')
+    expect(idleHidden.hero.eyebrow).toContain('1 of 2 loans included')
     expect(idleHidden.hero.headline).toMatch(/^Paid off /)
     expect(idleHidden.hero.headline).not.toContain('Debt-free')
     expect(idleHidden.ordinals['dup-2']).toBe(2)
