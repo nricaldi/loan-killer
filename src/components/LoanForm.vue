@@ -69,6 +69,8 @@ const timingOpen = ref(false)
 const noMinimumOpen = ref(false)
 const dateEdited = ref(false)
 const useClampedDay = ref(false)
+const clampedOverrideDay = ref<number | null>(null)
+const clampedOverrideAnchorDate = ref<string | null>(null)
 const balancesConfirmed = ref(false)
 const confirmingRemoval = ref(false)
 const form = ref<HTMLFormElement | null>(null)
@@ -78,8 +80,26 @@ const exampleLoaded = ref(props.fromExample ?? false)
 // Keep untouched nextPaymentDate fresh if the editor stays open across midnight.
 watch(initialRebasedNextDate, (nextDate) => {
   if (!props.initialLoan || !nextDate || dateEdited.value) return
+  if (useClampedDay.value && clampedOverrideDay.value && clampedOverrideAnchorDate.value) {
+    values.nextPaymentDate = currentLoan(
+      { nextPaymentDate: clampedOverrideAnchorDate.value, dueDay: clampedOverrideDay.value },
+      effectiveToday.value,
+    ).nextPaymentDate
+    values.balanceDate = effectiveToday.value
+    return
+  }
   values.nextPaymentDate = nextDate
   values.balanceDate = effectiveToday.value
+})
+
+watch(useClampedDay, (checked) => {
+  if (checked && displayedDay.value !== null) {
+    clampedOverrideDay.value = displayedDay.value
+    clampedOverrideAnchorDate.value = values.nextPaymentDate
+  } else {
+    clampedOverrideDay.value = null
+    clampedOverrideAnchorDate.value = null
+  }
 })
 
 const hasChanges = computed(() =>
@@ -108,7 +128,8 @@ function ordinalDay(day: number): string {
 
 function previewDueDay(): number | undefined {
   if (!props.initialLoan) return undefined
-  if (dateEdited.value || useClampedDay.value) return parseDate(values.nextPaymentDate)?.getUTCDate()
+  if (dateEdited.value) return parseDate(values.nextPaymentDate)?.getUTCDate()
+  if (useClampedDay.value) return clampedOverrideDay.value ?? parseDate(values.nextPaymentDate)?.getUTCDate()
   return initialDueDay.value ?? undefined
 }
 
@@ -175,7 +196,12 @@ async function submit(addAnother = false) {
   const submitToday = today()
   const untouchedDate = !!props.initialLoan && !dateEdited.value
   const scheduleEdited = dateEdited.value || useClampedDay.value
-  const rebasedAtSubmit = props.initialLoan ? currentLoan(props.initialLoan, submitToday) : null
+  const overrideDay = useClampedDay.value ? (clampedOverrideDay.value ?? parseDate(values.nextPaymentDate)?.getUTCDate() ?? null) : null
+  const rebasedAtSubmit = props.initialLoan
+    ? (overrideDay && clampedOverrideAnchorDate.value && !dateEdited.value
+        ? currentLoan({ nextPaymentDate: clampedOverrideAnchorDate.value, dueDay: overrideDay }, submitToday)
+        : currentLoan(props.initialLoan, submitToday))
+    : null
   const refreshBalances = !!props.initialLoan && (balancesEdited.value || balancesConfirmed.value)
 
   const targetBalanceDate = !props.initialLoan
@@ -192,9 +218,11 @@ async function submit(addAnother = false) {
 
   const targetDueDay = !props.initialLoan
     ? parseDate(targetNextPaymentDate)?.getUTCDate()
-    : scheduleEdited
+    : dateEdited.value
       ? parseDate(targetNextPaymentDate)?.getUTCDate()
-      : effectiveDueDay(props.initialLoan)
+      : useClampedDay.value
+        ? (overrideDay ?? parseDate(targetNextPaymentDate)?.getUTCDate())
+        : effectiveDueDay(props.initialLoan)
 
   const validationValues: LoanFormValues = {
     ...values,
@@ -238,7 +266,7 @@ async function submit(addAnother = false) {
         ...result.loan,
         balanceDate: targetBalanceDate,
         nextPaymentDate: targetNextPaymentDate,
-        dueDay: parseDate(targetNextPaymentDate)!.getUTCDate(),
+        dueDay: targetDueDay ?? parseDate(targetNextPaymentDate)!.getUTCDate(),
       }
     }
   }
@@ -273,6 +301,12 @@ async function openRemovalConfirmation() {
   confirmingRemoval.value = true
   await nextTick()
   form.value?.querySelector<HTMLButtonElement>('.remove-confirmation .text-button')?.focus()
+}
+
+async function cancelRemoval() {
+  confirmingRemoval.value = false
+  await nextTick()
+  form.value?.querySelector<HTMLButtonElement>('[data-testid="request-remove-loan"]')?.focus()
 }
 </script>
 
@@ -431,6 +465,9 @@ async function openRemovalConfirmation() {
               <template v-if="guidance.zeroInterest">
                 No new interest accrues at 0% APR or $0 principal, so a $0 payment keeps the balance unchanged.
               </template>
+              <template v-else-if="guidance.isMonthlyEstimate">
+                Monthly interest is about {{ money(guidance.firstPeriodInterestCents) }}/mo. A temporary pause can end later.
+              </template>
               <template v-else>
                 First period interest is about {{ money(guidance.firstPeriodInterestCents) }}. A temporary pause can end later.
               </template>
@@ -450,7 +487,7 @@ async function openRemovalConfirmation() {
                 At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate keeps the balance unchanged.
               </template>
               <template v-else-if="guidance && !guidance.zeroInterest">
-                At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate shows the balance growing (~{{ money(guidance.firstPeriodInterestCents) }} first period interest).
+                At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate shows the balance growing (~{{ money(guidance.firstPeriodInterestCents) }} {{ guidance.isMonthlyEstimate ? 'estimated monthly' : 'first period' }} interest).
               </template>
               <template v-else>
                 {{ minimumWarning.detail }}
@@ -541,7 +578,7 @@ async function openRemovalConfirmation() {
       <div v-if="initialLoan && confirmingRemoval" class="remove-confirmation" role="group" :aria-label="`Confirm removal of ${initialLoan.name}`">
         <p>Remove this loan from your plan? This won’t affect your actual loan.</p>
         <div class="remove-actions">
-          <button class="text-button" type="button" @click="confirmingRemoval = false">Keep loan</button>
+          <button class="text-button" type="button" @click="cancelRemoval">Keep loan</button>
           <button class="remove-button" type="button" data-testid="confirm-remove-loan" @click="emit('remove')">Remove loan</button>
         </div>
       </div>

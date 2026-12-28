@@ -150,4 +150,38 @@ describe('LoanForm', () => {
     expect(slow.get('#payment-warning').text()).not.toContain('growing')
     slow.unmount()
   })
+
+  it('preserves clamped-day override across midnight, labels due-today interest as monthly estimate, and restores focus on Keep loan', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2025, 1, 28, 23, 55))
+    const wrapper = mount(LoanForm, {
+      attachTo: document.body,
+      props: { initialLoan: staleLoan, currentDate: '2025-02-28' },
+    })
+    await wrapper.get('[data-testid="use-clamped-day-checkbox"]').setValue(true)
+    // Midnight crosses into March 1 before clicking submit!
+    vi.setSystemTime(new Date(2025, 2, 1, 0, 5))
+    await wrapper.get('form').trigger('submit')
+    const saved = wrapper.emitted('submit')![0]![0] as Loan
+    expect(saved.nextPaymentDate).toBe('2025-03-28')
+    expect(saved.dueDay).toBe(28)
+
+    // Keep loan restores focus to Remove loan inside dialog
+    await wrapper.get('[data-testid="request-remove-loan"]').trigger('click')
+    await wrapper.get('.remove-confirmation .text-button').trigger('click')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="request-remove-loan"]').element)
+    wrapper.unmount()
+
+    // Due-today loan labels 30-day interest as monthly estimate, not first period interest
+    vi.setSystemTime(new Date(2025, 1, 1, 12, 0))
+    const dueToday = mount(LoanForm, {
+      props: {
+        initialLoan: { ...staleLoan, principalCents: 420_000, annualRatePercent: 6.5, monthlyPaymentCents: 2_000, balanceDate: '2025-02-01', nextPaymentDate: '2025-02-01', dueDay: 1 },
+        currentDate: '2025-02-01',
+      },
+    })
+    expect(dueToday.get('#payment-warning').text()).toContain('estimated monthly interest')
+    expect(dueToday.get('#payment-warning').text()).not.toContain('first period interest')
+    dueToday.unmount()
+  })
 })

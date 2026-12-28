@@ -23,6 +23,7 @@ export interface ValidateLoanFormOptions {
 export interface LoanPaymentGuidance {
   firstPeriodInterestCents: number
   monthlyInterestCents: number
+  isMonthlyEstimate: boolean
   zeroInterest: boolean
   suggestion: PaymentSuggestion | null
 }
@@ -85,7 +86,8 @@ export function estimateLoanPaymentGuidance(
     : nextPaymentDate.getUTCDate()
 
   const periodDays = daysBetween(values.balanceDate, values.nextPaymentDate)
-  const sampleDays = periodDays > 0 ? periodDays : 30
+  const isMonthlyEstimate = periodDays === 0
+  const sampleDays = isMonthlyEstimate ? 30 : periodDays
   const firstPeriodInterestCents = Math.round(principalCents * annualRatePercent / 100 * sampleDays / 365)
   const monthlyInterestCents = Math.round(principalCents * annualRatePercent / 1200)
   const zeroInterest = principalCents === 0 || annualRatePercent === 0
@@ -103,6 +105,7 @@ export function estimateLoanPaymentGuidance(
   return {
     firstPeriodInterestCents,
     monthlyInterestCents,
+    isMonthlyEstimate,
     zeroInterest,
     suggestion,
   }
