@@ -136,6 +136,35 @@ describe('repayment strategies', () => {
     expect(spillRes.oneTime.appliedCents).toBe(15_000)
     expect(spillRes.oneTime.unusedCents).toBe(0)
     expect(spillRes.oneTime.scenario).toEqual(spillRes.scenarios.find((s) => s.id === 'one-time')?.portfolio)
+
+    // S11: selectPaymentStrategy updates one-time rollover projection and oneTime comparison
+    const rollLoans: LoanRecord[] = [
+      { ...large, id: 'r-small', name: 'Small', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 20_000 },
+      { ...large, id: 'r-high', name: 'High', principalCents: 300_000, accruedInterestCents: 0, annualRatePercent: 12, monthlyPaymentCents: 10_000 },
+      { ...large, id: 'r-low', name: 'Low', principalCents: 120_000, accruedInterestCents: 0, annualRatePercent: 3, monthlyPaymentCents: 10_000 },
+    ]
+    const avalancheRes = comparePaymentScenarios(rollLoans, {
+      loanId: 'r-small',
+      date: '2025-01-15',
+      oneTimeCents: 50_000,
+      extraMonthlyCents: 0,
+      strategy: 'highest-rate',
+      rollFreedMinimums: true,
+    })
+    const switched = selectPaymentStrategy(avalancheRes, 'smallest-balance')
+    const directSnowball = comparePaymentScenarios(rollLoans, {
+      loanId: 'r-small',
+      date: '2025-01-15',
+      oneTimeCents: 50_000,
+      extraMonthlyCents: 0,
+      strategy: 'smallest-balance',
+      rollFreedMinimums: true,
+    })
+    expect(switched.oneTime.scenario.projection).toEqual(directSnowball.oneTime.scenario.projection)
+    expect(switched.scenarios.find((s) => s.id === 'one-time')?.portfolio.projection).toEqual(
+      directSnowball.scenarios.find((s) => s.id === 'one-time')?.portfolio.projection,
+    )
+    expect(switched.oneTime.scenario.projection).not.toEqual(avalancheRes.oneTime.scenario.projection)
   })
 
   it('uses stable IDs to break equal-balance ties and does not mutate or reorder input loans', () => {
@@ -156,7 +185,7 @@ describe('repayment strategies', () => {
     expect(result).toEqual(before)
     expect(switched.request.strategy).toBe('smallest-balance')
     expect(switched.scenarios[0]).toBe(result.scenarios[0])
-    expect(switched.scenarios[1]).toBe(result.scenarios[1])
+    expect(switched.scenarios[1]).toBe(result.strategies[1]?.oneTime)
     expect(switched.scenarios[2]).toBe(result.strategies[1]?.monthly)
     expect(switched.scenarios[3]).toBe(result.strategies[1]?.combined)
     expect(selectPaymentStrategy(switched, 'highest-rate')).toEqual(result)

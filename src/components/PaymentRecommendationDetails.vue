@@ -92,14 +92,32 @@ function policyLabel(policy: RecurringPolicy | undefined, fallback: RepaymentStr
 
 function optionKey(option: RecommendedOption) {
   const policyKey = recurringPolicyKey(option.recurringPolicy ?? { kind: option.strategy })
-  return `${option.loanId}-${policyKey}`
+  const orderKey = option.oneTimeOrder
+    ? (option.oneTimeOrder.kind === 'target-loan' ? `target:${option.oneTimeOrder.loanId}` : option.oneTimeOrder.kind)
+    : 'none'
+  return `${option.loanId}-${orderKey}-${policyKey}-${option.allocationHash ?? ''}`
+}
+
+function oneTimeTargetLabel(option: RecommendedOption) {
+  const name = optionLoanName(option.loanId, option.loanName)
+  const policyKey = recurringPolicyKey(option.recurringPolicy ?? { kind: option.strategy })
+  const hasDuplicateStart = props.recommendation.alternatives.some((other) =>
+    other !== option
+    && other.loanId === option.loanId
+    && recurringPolicyKey(other.recurringPolicy ?? { kind: other.strategy }) === policyKey,
+  )
+  if (!hasDuplicateStart || (option.oneTimeEffect?.allocationCount ?? 0) <= 1) return name
+  const spillOrder = option.oneTimeOrder?.kind === 'smallest-balance'
+    ? 'smallest balance next'
+    : 'highest rate next'
+  return `${name} (${spillOrder})`
 }
 
 function label(option: RecommendedOption, selected: ExtraScenarioId) {
   const policyText = policyLabel(option.recurringPolicy, option.strategy)
   if (selected === 'monthly') return policyText
-  const name = optionLoanName(option.loanId, option.loanName)
-  return selected === 'one-time' ? name : `${name} today · ${policyText}`
+  const targetText = oneTimeTargetLabel(option)
+  return selected === 'one-time' ? targetText : `${targetText} today · ${policyText}`
 }
 
 function formatBaselineEnd(date: string | null, sameMonthCollision: boolean, status: string) {
@@ -328,7 +346,8 @@ const allOptionsLabel = computed(() => {
       <p v-if="recommendation.option.payoffDate === null">None of the compared options has a complete payoff estimate. The chart is a preview, not a lowest-cost recommendation. Try a larger payment.</p>
       <p v-else-if="isManualStrategy">Auto chooses the lowest projected interest among the compared plans{{ recommendation.payoffBy ? ` that meet ${formatDate(recommendation.payoffBy)}` : '' }}.</p>
       <p v-else-if="recommendation.payoffBy">Auto chooses the lowest projected interest among the compared plans that meet {{ formatDate(recommendation.payoffBy) }}.</p>
-      <p v-else-if="recommendation.alternatives.length === 1">There’s one loan in this view, so your extra payment has only one destination. Payments cover unpaid interest before principal.</p>
+      <p v-else-if="recommendation.result.oneTime.baseline.loans.length === 1">There’s one loan in this view, so your extra payment has only one destination. Payments cover unpaid interest before principal.</p>
+      <p v-else-if="recommendation.alternatives.length === 1">Every compared strategy produces the same modeled payment schedule and total interest for these loans.</p>
       <p v-else-if="recommendation.tied">More than one option ties for the lowest projected interest and the same overall payoff date. The tied options give the same modeled outcome.</p>
       <p v-else-if="!higherRateComparison">We compared {{ recommendation.alternatives.length }} options using these amounts and payment dates. This has the lowest projected total interest among options with a complete payoff estimate; an earlier overall payoff breaks an interest tie.</p>
       <p v-if="selected !== 'monthly'">One-time payments spill over to remaining loans in priority order. Only money above your total payoff stays unused.</p>

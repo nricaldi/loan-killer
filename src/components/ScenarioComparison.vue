@@ -6,6 +6,12 @@ import { formatDate, money } from '../format'
 const props = defineProps<{ result: PaymentScenarios; selected: ExtraScenarioId; updating?: boolean }>()
 const emit = defineEmits<{ select: [scenario: ExtraScenarioId]; viewAnswer: [] }>()
 
+const hasPureRollover = computed(() =>
+  props.result.request.extraMonthlyCents === 0
+  && Boolean(props.result.request.rollFreedMinimums)
+  && props.result.oneTime.baseline.loans.length >= 2,
+)
+
 const collapsesFullPayoff = computed(() =>
   Boolean(props.result.oneTimePlan?.allPaidOffToday)
   && props.result.request.oneTimeCents > 0
@@ -20,10 +26,20 @@ const plans = computed(() => {
         ? { ...plan, label: `Pay off today (${money(props.result.oneTimePlan!.totalAppliedCents)})` }
         : plan))
   }
-  return props.result.scenarios.filter(({ id }) => id === 'minimum'
-    || (id === 'one-time' && props.result.request.oneTimeCents > 0)
-    || (id === 'monthly' && props.result.request.extraMonthlyCents > 0)
-    || (id === 'combined' && props.result.request.oneTimeCents > 0 && props.result.request.extraMonthlyCents > 0))
+  return props.result.scenarios
+    .filter(({ id }) => id === 'minimum'
+      || (id === 'one-time' && props.result.request.oneTimeCents > 0)
+      || (id === 'monthly' && (props.result.request.extraMonthlyCents > 0 || hasPureRollover.value))
+      || (id === 'combined' && props.result.request.oneTimeCents > 0 && props.result.request.extraMonthlyCents > 0))
+    .map((plan) => {
+      if (plan.id === 'monthly' && hasPureRollover.value) {
+        return { ...plan, label: 'Rollover only' }
+      }
+      if (plan.id === 'one-time' && hasPureRollover.value && props.result.oneTimePlan?.allPaidOffToday) {
+        return { ...plan, label: `Pay off today (${money(props.result.oneTimePlan.totalAppliedCents)})` }
+      }
+      return plan
+    })
 })
 
 function isSelected(id: string): boolean {

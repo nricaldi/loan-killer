@@ -43,6 +43,8 @@ export interface PaymentScenarioRequest {
 export interface StrategyProjection {
   strategy: RepaymentStrategy
   label: string
+  oneTime: PaymentScenario
+  oneTimeComparison: OneTimePaymentComparison
   monthly: PaymentScenario
   combined: PaymentScenario
 }
@@ -126,22 +128,40 @@ function compareWithProjector(
   const oneTimeTargeted = planToTargetedPayments(oneTimePlan)
   const effectiveRoll = rollFreed && loans.length > 1
 
-  const oneTimePortfolio = request.oneTimeCents > 0
+  const sharedNoRollOneTimePortfolio = request.oneTimeCents > 0 && !effectiveRoll
     ? materializeRecurringProjection(loans, {
         extraMonthlyCents: 0,
         extraPayments: oneTimeTargeted,
-        policy: strategy,
-        rollFreedMinimums: effectiveRoll,
+        policy: 'highest-rate',
+        rollFreedMinimums: false,
         calendar,
       })!.portfolio
     : baseline
-  const oneTime = buildOneTimeComparisonFromPlan(baseline, oneTimePortfolio, oneTimePlan, request.loanId)
+  const sharedNoRollOneTimeComparison = request.oneTimeCents > 0 && effectiveRoll
+    ? null
+    : buildOneTimeComparisonFromPlan(baseline, sharedNoRollOneTimePortfolio, oneTimePlan, request.loanId)
+  const sharedNoRollOneTimeScenario = request.oneTimeCents > 0 && effectiveRoll
+    ? null
+    : buildPaymentScenario('one-time', 'One-time only', sharedNoRollOneTimePortfolio, baseline)
 
   const strategies: StrategyProjection[] = (['highest-rate', 'smallest-balance'] as const).map((choice) => {
+    const oneTimePortfolio = request.oneTimeCents > 0 && effectiveRoll
+      ? materializeRecurringProjection(loans, {
+          extraMonthlyCents: 0,
+          extraPayments: oneTimeTargeted,
+          policy: choice,
+          rollFreedMinimums: true,
+          calendar,
+        })!.portfolio
+      : sharedNoRollOneTimePortfolio
+    const oneTimeComparison = sharedNoRollOneTimeComparison
+      ?? buildOneTimeComparisonFromPlan(baseline, oneTimePortfolio, oneTimePlan, request.loanId)
+    const oneTimeScenario = sharedNoRollOneTimeScenario
+      ?? buildPaymentScenario('one-time', 'One-time only', oneTimePortfolio, baseline)
     const monthly = monthlyCache.get(choice) ?? project(undefined, choice)
     if (!monthly) throw new Error('Add a loan before comparing payments.')
     monthlyCache.set(choice, monthly)
-    const combined = request.extraMonthlyCents === 0 && !effectiveRoll
+    const combined = request.extraMonthlyCents === 0
       ? oneTimePortfolio
       : request.oneTimeCents === 0
         ? monthly
@@ -150,22 +170,24 @@ function compareWithProjector(
     return {
       strategy: choice,
       label: strategyNames[choice],
-      monthly: buildPaymentScenario('monthly', 'Extra monthly only', monthly, oneTime.baseline),
-      combined: buildPaymentScenario('combined', 'One-time + monthly', combined, oneTime.baseline),
+      oneTime: oneTimeScenario,
+      oneTimeComparison,
+      monthly: buildPaymentScenario('monthly', 'Extra monthly only', monthly, baseline),
+      combined: buildPaymentScenario('combined', 'One-time + monthly', combined, baseline),
     }
   })
   const chosen = strategies.find((projection) => projection.strategy === strategy)
   if (!chosen) throw new Error('Missing chosen strategy.')
   return {
     request: { ...request, strategy },
-    oneTime,
+    oneTime: chosen.oneTimeComparison,
     oneTimePlan,
-    monthlyBudgetCents: oneTime.baseline.monthlyPaymentCents + request.extraMonthlyCents,
+    monthlyBudgetCents: baseline.monthlyPaymentCents + request.extraMonthlyCents,
     recurringStartDate: start,
     strategies,
     scenarios: [
-      buildPaymentScenario('minimum', 'Minimum only', oneTime.baseline, oneTime.baseline),
-      buildPaymentScenario('one-time', 'One-time only', oneTimePortfolio, oneTime.baseline),
+      buildPaymentScenario('minimum', 'Minimum only', baseline, baseline),
+      chosen.oneTime,
       chosen.monthly,
       chosen.combined,
     ],
@@ -179,6 +201,15 @@ export function selectPaymentStrategy(result: PaymentScenarios, strategy: Repaym
   return {
     ...result,
     request: { ...result.request, strategy },
-    scenarios: result.scenarios.map((plan) => plan.id === 'monthly' ? chosen.monthly : plan.id === 'combined' ? chosen.combined : plan),
+    oneTime: chosen.oneTimeComparison,
+    scenarios: result.scenarios.map((plan) =>
+      plan.id === 'one-time'
+        ? chosen.oneTime
+        : plan.id === 'monthly'
+          ? chosen.monthly
+          : plan.id === 'combined'
+            ? chosen.combined
+            : plan,
+    ),
   }
 }

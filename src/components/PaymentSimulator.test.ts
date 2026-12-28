@@ -988,4 +988,21 @@ describe('guided payment exploration', () => {
     expect(wrapper.find('dialog.month-dialog').exists()).toBe(true)
     expect(input.attributes('aria-invalid')).toBe('true')
   })
+
+  it('shows Rollover only comparison when lump sum and rollover are active with $0 extra monthly (S10)', async () => {
+    render([loan, other])
+    await oneTime('100')
+    await wrapper.get('[data-testid="strategy-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="strategy-rollover-switch"]').trigger('click')
+    await wrapper.get('[data-testid="strategy-apply"]').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.plan-comparison').exists()).toBe(true)
+    const monthlyBtn = wrapper.get('[data-scenario-id="monthly"] button')
+    expect(monthlyBtn.text()).toBe('Rollover only')
+    await monthlyBtn.trigger('click')
+    expect(wrapper.text()).toContain('Excluding your $100.00 one-time payment')
+    await wrapper.get('.subset-back-button').trigger('click')
+    expect(wrapper.get('#payment-plan-heading').text()).toContain('Send $100.00')
+  })
 })

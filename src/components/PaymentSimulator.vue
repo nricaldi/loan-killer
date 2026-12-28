@@ -62,6 +62,7 @@ const {
   activeRecommendation,
   result,
   comparisonResult,
+  hasMultiplePlans,
   unavailable,
   hasInvalidDraft,
   hasInvalidWithSavedChart,
@@ -164,7 +165,7 @@ defineExpose({ stopMotion })
       ref="instructionsRef"
       :model="actionPlan.instructions"
       @inspect-loan="emit('inspectLoan', $event)"
-      @back-to-combined="simulator.selectScenario('combined')"
+      @back-to-combined="simulator.selectScenario(result && result.request.extraMonthlyCents > 0 ? 'combined' : 'one-time')"
     >
       <template #why>
         <PaymentRecommendationDetails
@@ -188,7 +189,7 @@ defineExpose({ stopMotion })
     />
 
     <details
-      v-if="result && !hasInvalidDraft && !goalBusy && result.request.oneTimeCents > 0 && result.request.extraMonthlyCents > 0"
+      v-if="result && !hasInvalidDraft && !goalBusy && hasMultiplePlans"
       class="plan-comparison"
     >
       <summary>Compare payment options</summary>

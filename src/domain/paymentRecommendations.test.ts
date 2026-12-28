@@ -221,4 +221,20 @@ describe('strategy preferences, Auto benchmark, spillover, and pure rollover', (
     expect(firstRedirect!.rolloverSources[0]?.loanId).toBe('sub-c')
     expect(firstRedirect!.allocations[0]?.loanId).toBe('grad-plus')
   })
+
+  it('keeps monthly companion oneTime, oneTimePlan, and one-time scenario aligned with entered lump sum (S12)', () => {
+    const recs = recommendPayments([gradPlus, unsubB, subC], {
+      oneTimeCents: 200_000,
+      extraMonthlyCents: 10_000,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: false },
+    })
+    const monthlyRec = recs.plans.monthly!
+    expect(monthlyRec.oneTimePlan.totalAppliedCents).toBe(0)
+    expect(monthlyRec.result.oneTimePlan?.totalAppliedCents).toBe(200_000)
+    expect(monthlyRec.result.oneTime.appliedCents).toBe(200_000)
+    expect(monthlyRec.result.oneTime.scenario).toEqual(
+      monthlyRec.result.scenarios.find((s) => s.id === 'one-time')?.portfolio,
+    )
+  })
 })

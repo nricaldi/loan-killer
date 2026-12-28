@@ -463,16 +463,19 @@ export function* recommendPaymentsSearch(
     })!
 
     // Materialize companion portfolios needed by PaymentScenarios (shared baseline, zero redundant baseline runs).
+    const companionOneTimePlan = id === 'monthly'
+      ? (request.oneTimeCents > 0
+          ? allocateOneTimeSpillover(loans, request.oneTimeCents, request.date, chosenEntry.spec.oneTimeOrder)
+          : emptyOneTimePlan(request.date))
+      : chosenEntry.spec.oneTimePlan
+    const companionTargeted = planToTargetedPayments(companionOneTimePlan)
+
     const oneTimeScenarioPortfolio = id === 'one-time'
       ? chosenMaterialized.portfolio
       : request.oneTimeCents > 0
         ? materializeRecurringProjection(loans, {
             extraMonthlyCents: 0,
-            extraPayments: planToTargetedPayments(
-              id === 'combined'
-                ? chosenEntry.spec.oneTimePlan
-                : allocateOneTimeSpillover(loans, request.oneTimeCents, request.date, chosenEntry.spec.oneTimeOrder),
-            ),
+            extraPayments: companionTargeted,
             policy: chosenEntry.spec.recurringPolicy,
             rollFreedMinimums: effPrefs.rollFreedMinimums,
             calendar: prepared,
@@ -498,7 +501,7 @@ export function* recommendPaymentsSearch(
           ? oneTimeScenarioPortfolio
           : materializeRecurringProjection(loans, {
               extraMonthlyCents: request.extraMonthlyCents,
-              extraPayments: chosenTargeted.length ? chosenTargeted : undefined,
+              extraPayments: companionTargeted.length ? companionTargeted : undefined,
               policy: chosenEntry.spec.recurringPolicy,
               rollFreedMinimums: effPrefs.rollFreedMinimums,
               calendar: prepared,
@@ -511,17 +514,20 @@ export function* recommendPaymentsSearch(
     const oneTimeComparison = buildOneTimeComparisonFromPlan(
       baseline,
       oneTimeScenarioPortfolio,
-      chosenOneTimePlan,
+      companionOneTimePlan,
       chosenEntry.spec.primaryLoanId,
     )
 
     const chosenStrategy = legacyStrategyFor(chosenEntry.spec.recurringPolicy)
+    const oneTimeScenario = buildPaymentScenario('one-time', 'One-time only', oneTimeScenarioPortfolio, baseline)
     const monthlyScenario = buildPaymentScenario('monthly', 'Extra monthly only', monthlyScenarioPortfolio, baseline)
     const combinedScenario = buildPaymentScenario('combined', 'One-time + monthly', combinedScenarioPortfolio, baseline)
     const strategies: StrategyProjection[] = [
       {
         strategy: chosenStrategy,
         label: strategyNames[chosenStrategy],
+        oneTime: oneTimeScenario,
+        oneTimeComparison,
         monthly: monthlyScenario,
         combined: combinedScenario,
       },
@@ -538,13 +544,13 @@ export function* recommendPaymentsSearch(
         recurringPolicy: chosenEntry.spec.recurringPolicy,
       },
       oneTime: oneTimeComparison,
-      oneTimePlan: chosenOneTimePlan,
+      oneTimePlan: companionOneTimePlan,
       monthlyBudgetCents: baseline.monthlyPaymentCents + request.extraMonthlyCents,
       recurringStartDate: start,
       strategies,
       scenarios: [
         buildPaymentScenario('minimum', 'Minimum only', baseline, baseline),
-        buildPaymentScenario('one-time', 'One-time only', oneTimeScenarioPortfolio, baseline),
+        oneTimeScenario,
         monthlyScenario,
         combinedScenario,
       ],

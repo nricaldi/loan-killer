@@ -579,11 +579,14 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       const isPureRollover = !includesOneTime && !includesMonthly && isRolloverOn
       const isManualStrategy = preferences.strategy.kind !== 'auto'
       const hasBothEntered = result.request.oneTimeCents > 0 && result.request.extraMonthlyCents > 0
+      const hasOneTimeAndRollover = result.request.oneTimeCents > 0 && result.request.extraMonthlyCents === 0 && isRolloverOn
       const subsetBanner = hasBothEntered && selected !== 'combined'
         ? (selected === 'one-time'
             ? `Excluding your ${money(result.request.extraMonthlyCents)}/mo extra`
             : `Excluding your ${money(result.request.oneTimeCents)} one-time payment`)
-        : undefined
+        : hasOneTimeAndRollover && selected === 'monthly'
+          ? `Excluding your ${money(result.request.oneTimeCents)} one-time payment`
+          : undefined
 
       // Automatic regular full payoff via lump-sum spillover when covering all included loans today.
       if (includesOneTime && oneTimePlan.allPaidOffToday) {

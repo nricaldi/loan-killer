@@ -306,6 +306,43 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     expect(targetSurface.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Mid Slow first')
     expect(targetSurface.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Highest rate first')
     targetSurface.unmount()
+
+    // S9: Snowball spillover and pinned spillover starting on the same small loan get distinct labels & keys
+    const smallStart: LoanRecord = { ...loan, id: 'sp-small', name: 'Small Loan', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 4, monthlyPaymentCents: 2_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const midSecond: LoanRecord = { ...loan, id: 'sp-mid', name: 'Mid Loan', principalCents: 100_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 5_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const highThird: LoanRecord = { ...loan, id: 'sp-high', name: 'High Loan', principalCents: 200_000, accruedInterestCents: 0, annualRatePercent: 9, monthlyPaymentCents: 5_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const spillDupRec = recommendPayments([smallStart, midSecond, highThird], {
+      oneTimeCents: 100_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: false },
+    }).plans['one-time']!
+    const spillDupSurface = mount(PaymentRecommendationDetails, {
+      props: { recommendation: spillDupRec, selected: 'one-time', embedded: true },
+      attachTo: document.body,
+    })
+    const allRowsText = spillDupSurface.findAll('.all-options-list .row-loan strong').map((n) => n.text())
+    expect(allRowsText).toContain('Small Loan (smallest balance next)')
+    expect(allRowsText).toContain('Small Loan (highest rate next)')
+    spillDupSurface.unmount()
+
+    // S13: Multi-loan rollover plan where all strategies produce identical schedules does not say "There's one loan"
+    const identicalA: LoanRecord = { ...loan, id: 'eq-a', name: 'Equal A', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 10_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const identicalB: LoanRecord = { ...loan, id: 'eq-b', name: 'Equal B', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 10_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const identicalRec = recommendPayments([identicalA, identicalB], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+    }).plans.monthly!
+    expect(identicalRec.alternatives).toHaveLength(1)
+    const identicalSurface = mount(PaymentRecommendationDetails, {
+      props: { recommendation: identicalRec, selected: 'monthly', embedded: true },
+      attachTo: document.body,
+    })
+    expect(identicalSurface.text()).not.toContain('There’s one loan in this view')
+    expect(identicalSurface.text()).toContain('Every compared strategy produces the same modeled payment schedule')
+    identicalSurface.unmount()
   })
 
   it('renders combined two-row plan, subset banner, and emits user navigation intents', async () => {

@@ -114,6 +114,7 @@ export function usePaymentSimulator(
   const recommendations = computed(() => selectRecommendations(state.value))
   const activeRecommendation = computed(() => selectActiveRecommendation(state.value))
   const result = computed(() => activeRecommendation.value?.result ?? null)
+  const hasMultiplePlans = computed(() => Object.keys(recommendations.value?.plans ?? {}).length > 1)
   const comparisonResult = computed(() => result.value ? {
     ...result.value,
     oneTimePlan: recommendations.value?.plans.combined?.oneTimePlan
@@ -272,6 +273,7 @@ export function usePaymentSimulator(
     activeRecommendation,
     result,
     comparisonResult,
+    hasMultiplePlans,
     unavailable,
     hasInvalidDraft,
     hasInvalidWithSavedChart,
