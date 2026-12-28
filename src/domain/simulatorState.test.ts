@@ -669,16 +669,22 @@ describe('simulatorState reducer', () => {
     t = step(t.state, { type: 'Reset' }, loans, overdueDay)
     expect(t.state.paymentDate).toBe(TODAY)
 
-    // S5: After a month rollover, requesting the previous month still shown by the date ruler cancels a pending comparison
+    // S5 & S6: Anchor date stays stable across amount edits (preventing mid-drag DateRuler resets after midnight)
+    // and refreshes on LoansUpdated; requesting the previous month still shown by DateRuler cancels a pending comparison
     const laterLoan = { ...loanA, nextPaymentDate: '2025-05-01' }
     state = createSimulatorState([laterLoan], '2025-01-31')
     t = step(state, { type: 'AmountEdited', cardId: 1, value: '200', source: 'input' }, [laterLoan], '2025-01-31')
     expect(t.state.comparison.status).toBe('pending')
+    t = step(t.state, { type: 'AmountEdited', cardId: 1, value: '250', source: 'ruler' }, [laterLoan], '2025-02-01')
+    expect(t.state.paymentDate).toBe('2025-02-01')
+    expect(t.state.anchorDate).toBe('2025-01-31')
     t = step(t.state, { type: 'GoalRequested', month: '2025-01' }, [laterLoan], '2025-02-01')
     expect(t.effects).toContainEqual({ type: 'cancel-comparison' })
     expect(t.effects).toContainEqual(expect.objectContaining({
       type: 'start-goal-search',
       request: expect.objectContaining({ date: '2025-02-01', goalMonth: '2025-01' }),
     }))
+    t = step(t.state, { type: 'LoansUpdated', loans: [laterLoan] }, [laterLoan], '2025-02-01')
+    expect(t.state.anchorDate).toBe('2025-02-01')
   })
 })

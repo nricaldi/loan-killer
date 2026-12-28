@@ -123,6 +123,7 @@ export interface SimulatorState {
   readonly lastValidRequest: LastValidRequest | null
   readonly errors: SimulatorErrors
   readonly paymentDate: string
+  readonly anchorDate: string
   readonly isDragging: boolean
   readonly goalGeneration: number
   readonly comparisonGeneration: number
@@ -207,6 +208,7 @@ export function createSimulatorState(loans: readonly LoanRecord[], today: string
     lastValidRequest: null,
     errors: {},
     paymentDate: today,
+    anchorDate: today,
     isDragging: false,
     goalGeneration: 0,
     comparisonGeneration: 0,
@@ -798,7 +800,7 @@ export function reduceSimulator(
         return { state: nextState, effects }
       }
 
-      const anchor = goalAnchorDate(context.loans, state.paymentDate)
+      const anchor = goalAnchorDate(context.loans, state.anchorDate)
       if (event.month < anchor.slice(0, 7)) {
         nextState = { ...nextState, goalSearch: { status: 'failed', message: 'Choose this month or later.' } }
         if (wasGoalBusy) {
@@ -1077,7 +1079,7 @@ export function reduceSimulator(
       const loans = event.loans
       const nextTermsKey = loanTermsKey(loans)
       const termsChanged = nextTermsKey !== state.lastLoanTermsKey
-      let nextState: SimulatorState = { ...state, lastLoanTermsKey: nextTermsKey }
+      let nextState: SimulatorState = { ...state, anchorDate: context.today, lastLoanTermsKey: nextTermsKey }
       const effects: SimulatorEffect[] = []
 
       if (termsChanged) {
