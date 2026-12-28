@@ -180,7 +180,7 @@ describe('LoanForm', () => {
         currentDate: '2025-02-01',
       },
     })
-    expect(dueToday.get('#payment-warning').text()).toContain('ongoing interest')
+    expect(dueToday.get('#payment-warning').text()).toContain('Average monthly interest')
     expect(dueToday.get('#payment-warning').text()).not.toContain('First period interest')
     dueToday.unmount()
   })

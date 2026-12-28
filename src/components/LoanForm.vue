@@ -78,18 +78,10 @@ const savedSnapshot = ref<string | null>(props.initialLoan ? JSON.stringify(valu
 const exampleLoaded = ref(props.fromExample ?? false)
 
 // Keep untouched nextPaymentDate fresh if the editor stays open across midnight.
-watch(initialRebasedNextDate, (nextDate) => {
-  if (!props.initialLoan || !nextDate || dateEdited.value) return
-  if (useClampedDay.value && clampedOverrideDay.value && clampedOverrideAnchorDate.value) {
-    values.nextPaymentDate = currentLoan(
-      { nextPaymentDate: clampedOverrideAnchorDate.value, dueDay: clampedOverrideDay.value },
-      effectiveToday.value,
-    ).nextPaymentDate
-    values.balanceDate = effectiveToday.value
-    return
-  }
-  values.nextPaymentDate = nextDate
-  values.balanceDate = effectiveToday.value
+watch(effectiveToday, (nextToday) => {
+  if (!props.initialLoan || dateEdited.value) return
+  values.nextPaymentDate = resolveNextPaymentDate(nextToday)
+  values.balanceDate = nextToday
 })
 
 watch(useClampedDay, (checked) => {
@@ -488,7 +480,7 @@ async function cancelRemoval() {
                 At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate keeps the balance unchanged.
               </template>
               <template v-else-if="guidance && !guidance.zeroInterest">
-                At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate doesn’t cover about {{ money(guidance.monthlyInterestCents) }}/mo in ongoing interest.<template v-if="!guidance.isMonthlyEstimate"> First period interest is about {{ money(guidance.firstPeriodInterestCents) }}.</template>
+                At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate doesn’t pay down the balance over time. Average monthly interest is about {{ money(guidance.monthlyInterestCents) }}/mo.<template v-if="!guidance.isMonthlyEstimate"> First period interest is about {{ money(guidance.firstPeriodInterestCents) }}.</template>
               </template>
               <template v-else>
                 {{ minimumWarning.detail }}
