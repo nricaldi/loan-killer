@@ -46,8 +46,10 @@ const accessibleLabel = computed(() => {
     `${money(balanceCents.value)} balance`,
     `${props.loan.annualRatePercent}% APR`,
     `${money(props.loan.monthlyPaymentCents)} per month minimum`,
+    props.allocation?.oneTimeCents ? `${money(props.allocation.oneTimeCents)} today` : null,
+    props.allocation?.monthlyCents ? `+${money(props.allocation.monthlyCents)} first extra` : null,
     freshnessBadge.value ? `Balance needs checking (${freshnessBadge.value})` : null,
-    statusSummary.value || null,
+    minimumWarning.value ? statusSummary.value : (statusSummary.value ? `${statusSummary.value} at minimum` : null),
   ].filter(Boolean)
   return parts.join(', ')
 })

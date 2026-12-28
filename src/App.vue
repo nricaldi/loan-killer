@@ -146,31 +146,27 @@ function updateActionAnnouncement(text: string, suppressed: boolean) {
   announcementSuppressed.value = suppressed
 }
 
+function tryFocusVisible(element: HTMLElement | null, preventScroll = false): boolean {
+  if (!element?.isConnected || element.closest('[hidden]')) return false
+  element.focus(preventScroll ? { preventScroll: true } : undefined)
+  return document.activeElement === element
+}
+
 async function closeEditor() {
   const closedLoanId = editingId.value
   editorOpen.value = false
   editingId.value = null
   editorInitialFocus.value = 'name'
   await nextTick()
-  if (editorTrigger?.isConnected) {
-    editorTrigger.focus()
-    return
-  }
+  if (tryFocusVisible(editorTrigger)) return
   const loansVisible = (overviewRef.value?.isDesktop ?? false) || activeTab.value === 'loans'
   if (closedLoanId && loansVisible) {
     const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-loan-heading]'))
-    const card = cards.find((el) => el.dataset.loanHeading === closedLoanId)
-    if (card?.isConnected) {
-      card.focus()
-      return
-    }
+    const card = cards.find((el) => el.dataset.loanHeading === closedLoanId) ?? null
+    if (tryFocusVisible(card)) return
   }
   if (closedLoanId && !loansVisible) {
-    const planHeading = document.getElementById('action-heading')
-    if (planHeading?.isConnected) {
-      planHeading.focus({ preventScroll: true })
-      return
-    }
+    if (tryFocusVisible(document.getElementById('action-heading'), true)) return
   }
   addButton.value?.focus()
 }

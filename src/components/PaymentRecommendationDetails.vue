@@ -252,7 +252,7 @@ const allOptionsLabel = computed(() => {
 
       <details v-if="recommendation.alternatives.length > 1 && selected !== 'monthly'" class="all-options-details">
         <summary>{{ allOptionsLabel }}</summary>
-        <div class="comparison-rows all-options-list" role="region" aria-label="Compared payment allocations">
+        <div class="comparison-rows all-options-list" role="region" aria-label="Compared payment allocations" tabindex="0">
           <div
             v-for="option in recommendation.alternatives"
             :key="`${option.loanId}-${option.strategy}`"

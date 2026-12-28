@@ -137,6 +137,7 @@ describe('loan modal', () => {
 
   it('discards canceled edits and restores focus to the loan card after saving', async () => {
     await enterLoan()
+    await wrapper.get('#tab-loans').trigger('click')
     await editLoan()
     await wrapper.get('#principal').setValue('2000')
     await wrapper.get('.form-actions .text-button').trigger('click')

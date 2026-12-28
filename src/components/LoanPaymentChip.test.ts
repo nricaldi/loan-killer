@@ -55,6 +55,8 @@ describe('read-only tap-to-edit loan card', () => {
     })
     expect(targeted.classes()).toContain('is-target')
     expect(targeted.text()).toContain('$150.00 today')
+    expect(targeted.attributes('aria-label')).toContain('$150.00 today')
+    expect(targeted.attributes('aria-label')).toContain('Ends Feb 2027 at minimum')
     targeted.unmount()
   })
 })

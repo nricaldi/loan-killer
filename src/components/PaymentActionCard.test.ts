@@ -144,7 +144,7 @@ describe('PaymentActionCard', () => {
     })
     expect(wrapper.get('#action-heading').text()).toBe('Send $150.00 to Loan X today')
     expect(wrapper.get('.footer-summary-title').text()).toBe('Why Loan X over Loan Y?')
-    expect(wrapper.get('[data-testid="why-subtitle"]').text()).toContain('Loan Y (6.8%) ends Mar 2026 at $300.00/mo')
+    expect(wrapper.get('[data-testid="why-subtitle"]').text()).toContain('Loan Y (6.8%) ends Mar 2026 at $300.00/mo minimum')
     expect(wrapper.get('[data-testid="pairwise-explanation"]').text()).toContain('$26.89')
     expect(wrapper.get('[data-testid="check-comparator-loan"]').text()).toContain('Check Loan Y’s $300.00/mo')
     expect(wrapper.get('[data-testid="plan-stale-notice"]').text()).toContain('2 balances need checking')
