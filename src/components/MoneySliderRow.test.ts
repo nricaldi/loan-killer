@@ -245,4 +245,26 @@ describe('MoneySliderRow', () => {
     await input.trigger('blur')
     expect(wrapper.emitted('change')?.at(-1)).toEqual(['123.', 'blur'])
   })
+
+  it('focuses the money input when tapping the currency prefix or pill padding', async () => {
+    const wrapper = mount(MoneySliderRow, {
+      props: {
+        id: 'extra-payment-amount',
+        label: 'Once',
+        switchLabel: 'Include one-time payment',
+        sliderLabel: 'Once amount',
+        value: '500',
+        enabled: true,
+        disabled: false,
+        steps,
+        hasFullPayoffQuote: false,
+        goalBusy: false,
+      },
+      attachTo: document.body,
+    })
+
+    await wrapper.get('.currency-prefix').trigger('click')
+    expect(document.activeElement).toBe(wrapper.get('#extra-payment-amount').element)
+    wrapper.unmount()
+  })
 })

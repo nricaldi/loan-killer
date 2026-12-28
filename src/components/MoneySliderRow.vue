@@ -313,7 +313,11 @@ defineExpose({ stop, discardDraft, flushSuppressedBlur })
 
       <label class="money-label" :for="id">{{ label }}</label>
 
-      <div class="amount-pill" :class="{ invalid: isInvalid && !isInputDisabled, disabled: isInputDisabled }">
+      <div
+        class="amount-pill"
+        :class="{ invalid: isInvalid && !isInputDisabled, disabled: isInputDisabled }"
+        @click="!isInputDisabled && inputRef?.focus()"
+      >
         <span class="currency-prefix" aria-hidden="true">$</span>
         <input
           :id="id"
@@ -373,18 +377,18 @@ defineExpose({ stop, discardDraft, flushSuppressedBlur })
 }
 
 .money-header {
-  min-height: 36px;
+  min-height: var(--size-touch-target);
   display: flex;
   align-items: center;
   gap: 8px;
 }
 
-/* True 44x44 touch target whose 32x18 visual track sits dead-flush on the left card rail */
+/* True 44x44 touch target clear of the slider below, with its 32x18 track dead-flush on the left rail */
 .payment-toggle {
   flex: 0 0 44px;
   width: 44px;
   height: 44px;
-  margin: -4px -4px -4px -6px;
+  margin: 0 -4px 0 -6px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -447,7 +451,12 @@ defineExpose({ stop, discardDraft, flushSuppressedBlur })
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-muted);
+  cursor: text;
   transition: border-color 120ms ease, background 120ms ease;
+}
+
+.amount-pill.disabled {
+  cursor: not-allowed;
 }
 
 .amount-pill:focus-within {
@@ -470,6 +479,7 @@ defineExpose({ stop, discardDraft, flushSuppressedBlur })
 
 .money-input {
   width: 100%;
+  height: 100%;
   min-width: 0;
   border: 0;
   padding: 0;
