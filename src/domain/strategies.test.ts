@@ -98,12 +98,74 @@ describe('repayment strategies', () => {
     expect(smallest.remainingInterestCents).toBeLessThan(highest.remainingInterestCents)
   })
 
-  it('keeps zero-extra scenarios identical without enabling strategy-dependent rollover', () => {
-    const result = comparePaymentScenarios([large, small], { ...request, extraMonthlyCents: 0, oneTimeCents: 10_000, strategy: 'smallest-balance' })
-    for (const strategy of result.strategies) {
-      expect(strategy.monthly.portfolio).toEqual(result.oneTime.baseline)
-      expect(strategy.combined.portfolio).toEqual(result.oneTime.scenario)
+  it('keeps zero-extra scenarios identical when rollover is off, and cascades freed minimums when rollover is on', () => {
+    const offResult = comparePaymentScenarios([large, small], {
+      ...request, extraMonthlyCents: 0, oneTimeCents: 10_000, strategy: 'smallest-balance', rollFreedMinimums: false,
+    })
+    for (const strategy of offResult.strategies) {
+      expect(strategy.monthly.portfolio).toEqual(offResult.oneTime.baseline)
+      expect(strategy.combined.portfolio).toEqual(offResult.oneTime.scenario)
     }
+
+    const onResult = comparePaymentScenarios([large, small], {
+      ...request, extraMonthlyCents: 0, oneTimeCents: 0, strategy: 'highest-rate', rollFreedMinimums: true,
+    })
+    const rolling = onResult.strategies[0]?.monthly.portfolio.projection
+    const base = onResult.oneTime.baseline.projection
+    expect(rolling?.status).toBe('paid-off')
+    expect(base.status).toBe('paid-off')
+    if (rolling?.status === 'paid-off' && base.status === 'paid-off') {
+      expect(rolling.payoffDate < base.payoffDate).toBe(true)
+      expect(rolling.remainingInterestCents).toBeLessThan(base.remainingInterestCents)
+    }
+    expect(onResult.strategies[0]?.combined.portfolio).toEqual(onResult.strategies[0]?.monthly.portfolio)
+
+    // S6: comparePaymentScenarios().oneTime reflects spillover allocations identically to oneTimePlan
+    const twoSmall: LoanRecord[] = [
+      { ...large, id: 's1', name: 'One', principalCents: 10_000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 2_000 },
+      { ...small, id: 's2', name: 'Two', principalCents: 10_000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 2_000 },
+    ]
+    const spillRes = comparePaymentScenarios(twoSmall, {
+      loanId: 's1',
+      date: '2025-01-15',
+      oneTimeCents: 15_000,
+      extraMonthlyCents: 0,
+      rollFreedMinimums: false,
+    })
+    expect(spillRes.oneTimePlan?.totalAppliedCents).toBe(15_000)
+    expect(spillRes.oneTimePlan?.unusedCents).toBe(0)
+    expect(spillRes.oneTime.appliedCents).toBe(15_000)
+    expect(spillRes.oneTime.unusedCents).toBe(0)
+    expect(spillRes.oneTime.scenario).toEqual(spillRes.scenarios.find((s) => s.id === 'one-time')?.portfolio)
+
+    // S11: selectPaymentStrategy updates one-time rollover projection and oneTime comparison
+    const rollLoans: LoanRecord[] = [
+      { ...large, id: 'r-small', name: 'Small', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 20_000 },
+      { ...large, id: 'r-high', name: 'High', principalCents: 300_000, accruedInterestCents: 0, annualRatePercent: 12, monthlyPaymentCents: 10_000 },
+      { ...large, id: 'r-low', name: 'Low', principalCents: 120_000, accruedInterestCents: 0, annualRatePercent: 3, monthlyPaymentCents: 10_000 },
+    ]
+    const avalancheRes = comparePaymentScenarios(rollLoans, {
+      loanId: 'r-small',
+      date: '2025-01-15',
+      oneTimeCents: 50_000,
+      extraMonthlyCents: 0,
+      strategy: 'highest-rate',
+      rollFreedMinimums: true,
+    })
+    const switched = selectPaymentStrategy(avalancheRes, 'smallest-balance')
+    const directSnowball = comparePaymentScenarios(rollLoans, {
+      loanId: 'r-small',
+      date: '2025-01-15',
+      oneTimeCents: 50_000,
+      extraMonthlyCents: 0,
+      strategy: 'smallest-balance',
+      rollFreedMinimums: true,
+    })
+    expect(switched.oneTime.scenario.projection).toEqual(directSnowball.oneTime.scenario.projection)
+    expect(switched.scenarios.find((s) => s.id === 'one-time')?.portfolio.projection).toEqual(
+      directSnowball.scenarios.find((s) => s.id === 'one-time')?.portfolio.projection,
+    )
+    expect(switched.oneTime.scenario.projection).not.toEqual(avalancheRes.oneTime.scenario.projection)
   })
 
   it('uses stable IDs to break equal-balance ties and does not mutate or reorder input loans', () => {
@@ -124,7 +186,7 @@ describe('repayment strategies', () => {
     expect(result).toEqual(before)
     expect(switched.request.strategy).toBe('smallest-balance')
     expect(switched.scenarios[0]).toBe(result.scenarios[0])
-    expect(switched.scenarios[1]).toBe(result.scenarios[1])
+    expect(switched.scenarios[1]).toBe(result.strategies[1]?.oneTime)
     expect(switched.scenarios[2]).toBe(result.strategies[1]?.monthly)
     expect(switched.scenarios[3]).toBe(result.strategies[1]?.combined)
     expect(selectPaymentStrategy(switched, 'highest-rate')).toEqual(result)

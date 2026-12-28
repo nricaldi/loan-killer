@@ -54,11 +54,15 @@ const simulator = usePaymentSimulator(
 
 const {
   cards,
+  preferences,
+  preferenceNotice,
+  earlyGoalNotice,
   errors,
   selected,
   activeRecommendation,
   result,
   comparisonResult,
+  hasMultiplePlans,
   unavailable,
   hasInvalidDraft,
   hasInvalidWithSavedChart,
@@ -140,12 +144,18 @@ defineExpose({ stopMotion })
       :errors="errors"
       :has-invalid-draft="hasInvalidWithSavedChart"
       :can-reset="canReset"
+      :loans="loans"
+      :ordinals="actionPlan.ordinals"
+      :preferences="preferences"
+      :preference-notice="preferenceNotice"
+      :early-goal-notice="earlyGoalNotice"
       @amount="simulator.updateAmount"
       @dragging="simulator.handleDragging"
       @commit="simulator.flushComparison"
       @toggle="simulator.toggleAmount"
       @goal="simulator.setGoal"
       @goal-error="simulator.setGoalError"
+      @apply-preferences="simulator.applyPreferences"
       @reset="simulator.resetExtras"
       @submit="simulator.submit"
     />
@@ -155,9 +165,7 @@ defineExpose({ stopMotion })
       ref="instructionsRef"
       :model="actionPlan.instructions"
       @inspect-loan="emit('inspectLoan', $event)"
-      @preview-full-payoff="simulator.previewFullPayoffFromBudget"
-      @exit-full-payoff="simulator.exitBudgetFullPayoff"
-      @back-to-combined="simulator.selectScenario('combined')"
+      @back-to-combined="simulator.selectScenario(result && result.request.extraMonthlyCents > 0 ? 'combined' : 'one-time')"
     >
       <template #why>
         <PaymentRecommendationDetails
@@ -181,7 +189,7 @@ defineExpose({ stopMotion })
     />
 
     <details
-      v-if="result && !hasInvalidDraft && !goalBusy && result.request.oneTimeCents > 0 && result.request.extraMonthlyCents > 0"
+      v-if="result && !hasInvalidDraft && !goalBusy && hasMultiplePlans"
       class="plan-comparison"
     >
       <summary>Compare payment options</summary>

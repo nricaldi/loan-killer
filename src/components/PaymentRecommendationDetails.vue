@@ -6,12 +6,13 @@ import type { PaymentRecommendation, RecommendedOption } from '../domain/payment
 import {
   explainRecommendationChoice,
   type HigherRateComparisonExplanation,
+  type ManualStrategyComparisonExplanation,
   type MonthlyStrategyExplanation,
   type RecommendationExplanation,
 } from '../domain/recommendationExplanation'
-import { strategyNames } from '../domain/recurringPayments'
+import { recurringPolicyKey, strategyNames, type RecurringPolicy, type RepaymentStrategy } from '../domain/recurringPayments'
 import { dateDistance, formatDate, money } from '../format'
-import { formatLoanName } from '../presenters/actionPlan'
+import { formatLoanName, strategyShortLabel } from '../presenters/actionPlan'
 
 const props = withDefaults(defineProps<{
   recommendation: PaymentRecommendation
@@ -52,6 +53,21 @@ const higherRateComparison = computed<HigherRateComparisonExplanation | null>(()
 const monthlyStrategyComparison = computed<MonthlyStrategyExplanation | null>(() =>
   resolvedExplanation.value?.kind === 'monthly-strategy' ? resolvedExplanation.value : null,
 )
+const manualComparison = computed<ManualStrategyComparisonExplanation | null>(() =>
+  resolvedExplanation.value?.kind === 'manual-vs-auto' ? resolvedExplanation.value : null,
+)
+const isManualStrategy = computed(() => props.recommendation.preferences.strategy.kind !== 'auto')
+
+const chosenStrategyLabel = computed(() => {
+  const strategy = props.recommendation.preferences.strategy
+  if (strategy.kind === 'target-loan') {
+    const loan = props.recommendation.result.oneTime.baseline.loans.find(({ loan: item }) => item.id === strategy.loanId)?.loan
+    return loan ? `${formatLoanName(loan, props.ordinals)} first` : 'Target loan'
+  }
+  if (strategy.kind === 'highest-rate') return 'Highest rate first'
+  if (strategy.kind === 'smallest-balance') return 'Smallest balance first'
+  return strategyShortLabel(strategy)
+})
 
 const targetPayoffChange = computed(() => {
   if (!includesOneTime.value || !plan.value) return null
@@ -66,10 +82,47 @@ function optionLoanName(loanId: string, loanName: string) {
   return formatLoanName({ id: loanId, name: loanName }, props.ordinals)
 }
 
-function label(option: RecommendedOption, selected: ExtraScenarioId) {
-  if (selected === 'monthly') return strategyNames[option.strategy]
+function policyLabel(policy: RecurringPolicy | undefined, fallback: RepaymentStrategy) {
+  if (policy?.kind === 'target-loan') {
+    const loan = props.recommendation.result.oneTime.baseline.loans.find(({ loan: item }) => item.id === policy.loanId)?.loan
+    return loan ? `${formatLoanName(loan, props.ordinals)} first` : 'Target loan'
+  }
+  return strategyNames[policy?.kind ?? fallback]
+}
+
+function optionKey(option: RecommendedOption) {
+  const policyKey = recurringPolicyKey(option.recurringPolicy ?? { kind: option.strategy })
+  const orderKey = option.oneTimeOrder
+    ? (option.oneTimeOrder.kind === 'target-loan' ? `target:${option.oneTimeOrder.loanId}` : option.oneTimeOrder.kind)
+    : 'none'
+  return `${option.loanId}-${orderKey}-${policyKey}-${option.allocationHash ?? ''}`
+}
+
+function oneTimeTargetLabel(option: RecommendedOption) {
   const name = optionLoanName(option.loanId, option.loanName)
-  return selected === 'one-time' ? name : `${name} today · ${strategyNames[option.strategy]}`
+  const policyKey = recurringPolicyKey(option.recurringPolicy ?? { kind: option.strategy })
+  const hasDuplicateStart = props.recommendation.alternatives.some((other) =>
+    other !== option
+    && other.loanId === option.loanId
+    && recurringPolicyKey(other.recurringPolicy ?? { kind: other.strategy }) === policyKey,
+  )
+  if (!hasDuplicateStart || (option.oneTimeEffect?.allocationCount ?? 0) <= 1) return name
+  const spillOrder = option.oneTimeOrder?.kind === 'smallest-balance'
+    ? 'smallest balance next'
+    : 'highest rate next'
+  return `${name} (${spillOrder})`
+}
+
+function label(option: RecommendedOption, selected: ExtraScenarioId) {
+  const policyText = policyLabel(option.recurringPolicy, option.strategy)
+  if (selected === 'monthly') return policyText
+  const targetText = oneTimeTargetLabel(option)
+  const showRolloverPolicy = selected === 'one-time'
+    && props.recommendation.preferences.rollFreedMinimums
+    && props.recommendation.result.oneTime.baseline.loans.length >= 2
+  return selected === 'one-time' && !showRolloverPolicy
+    ? targetText
+    : `${targetText} today · ${policyText}`
 }
 
 function formatBaselineEnd(date: string | null, sameMonthCollision: boolean, status: string) {
@@ -95,30 +148,39 @@ const comparisonLead = computed(() => {
   const comparatorAppliedCents = cmp.comparator.oneTimeEffect?.appliedCents ?? requestedCents
   const winnerAmount = money(winnerAppliedCents)
   const comparatorAmount = money(comparatorAppliedCents)
-  const sameApplied = winnerAppliedCents === comparatorAppliedCents
-  const sendVerb = cmp.mode === 'combined' ? 'With this monthly strategy, sending' : 'Sending'
-  const comparatorSend = sameApplied
-    ? `sending it to ${comparatorName}`
-    : `sending ${comparatorAmount} to ${comparatorName}`
+  const winnerSpills = (cmp.winner.oneTimeEffect?.allocationCount ?? props.recommendation.oneTimePlan.allocations.length) > 1
+  const comparatorSpills = (cmp.comparator.oneTimeEffect?.allocationCount ?? 1) > 1
+  const sameApplied = winnerAppliedCents === comparatorAppliedCents && !winnerSpills && !comparatorSpills
+  const prefix = cmp.mode === 'combined' ? 'With this monthly strategy, ' : ''
+  const winnerPhrase = winnerSpills
+    ? `starting ${winnerAmount} with ${winnerName}`
+    : `sending ${winnerAmount} to ${winnerName}`
+  const comparatorPhrase = comparatorSpills
+    ? `starting ${comparatorAmount} with ${comparatorName}`
+    : sameApplied
+      ? `sending it to ${comparatorName}`
+      : `sending ${comparatorAmount} to ${comparatorName}`
+  const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+  const leadStart = prefix ? `${prefix}${winnerPhrase}` : cap(winnerPhrase)
 
   switch (cmp.rankingOutcome) {
     case 'exact-tie':
       return sameApplied
-        ? `${sendVerb} ${winnerAmount} to ${winnerName} or ${comparatorName} produces the same total interest and payoff date.`
-        : `${sendVerb} ${winnerAmount} to ${winnerName} or ${comparatorAmount} to ${comparatorName} produces the same total interest and payoff date.`
+        ? `${leadStart} or ${comparatorName} produces the same total interest and payoff date.`
+        : `${leadStart} or ${comparatorPhrase} produces the same total interest and payoff date.`
     case 'complete-over-incomplete':
-      return `${sendVerb} ${winnerAmount} to ${winnerName} reaches a complete payoff estimate, while ${comparatorSend} does not.`
+      return `${leadStart} reaches a complete payoff estimate, while ${comparatorPhrase} does not.`
     case 'meets-goal-date': {
       const goal = formatDate(cmp.payoffBy!, true)
       if (cmp.interestDeltaCents !== null && cmp.interestDeltaCents < 0) {
-        return `${sendVerb} ${winnerAmount} to ${winnerName} meets your ${goal} goal (costs ${money(Math.abs(cmp.interestDeltaCents))} more in projected interest than ${comparatorSend}).`
+        return `${leadStart} meets your ${goal} goal (costs ${money(Math.abs(cmp.interestDeltaCents))} more in projected interest than ${comparatorPhrase}).`
       }
-      return `${sendVerb} ${winnerAmount} to ${winnerName} meets your ${goal} goal, while ${comparatorSend} misses it.`
+      return `${leadStart} meets your ${goal} goal, while ${comparatorPhrase} misses it.`
     }
     case 'same-interest-earlier-payoff':
-      return `${cmp.mode === 'combined' ? 'With this monthly strategy, total' : 'Total'} interest is the same, and sending ${winnerAmount} to ${winnerName} finishes the plan ${dateDistance(cmp.winner.optionPayoffDate!, cmp.comparator.optionPayoffDate!)} earlier than ${comparatorSend}.`
+      return `${cmp.mode === 'combined' ? 'With this monthly strategy, total' : 'Total'} interest is the same, and ${winnerPhrase} finishes the plan ${dateDistance(cmp.winner.optionPayoffDate!, cmp.comparator.optionPayoffDate!)} earlier than ${comparatorPhrase}.`
     default:
-      return `${sendVerb} ${winnerAmount} to ${winnerName} costs ${money(Math.abs(cmp.interestDeltaCents ?? 0))} less in projected interest than ${comparatorSend}.`
+      return `${leadStart} costs ${money(Math.abs(cmp.interestDeltaCents ?? 0))} less in projected interest than ${comparatorPhrase}.`
   }
 })
 
@@ -126,8 +188,14 @@ function oneTimeEffectNote(cmp: HigherRateComparisonExplanation, which: 'winner'
   const facts = cmp[which]
   const effect = facts.oneTimeEffect
   if (!effect) return null
+  const spills = effect.allocationCount > 1
   if (effect.unusedCents > 0) {
-    return `${money(effect.appliedCents)} applied today (${money(effect.unusedCents)} unused)`
+    return spills
+      ? `${money(effect.appliedCents)} applied across loans today (${money(effect.unusedCents)} unused)`
+      : `${money(effect.appliedCents)} applied to ${optionLoanName(facts.loanId, facts.loanName)} today (${money(effect.unusedCents)} unused)`
+  }
+  if (spills) {
+    return `${money(effect.appliedCents)} applied across loans today (spills over after paying off ${optionLoanName(facts.loanId, facts.loanName)})`
   }
   if (effect.principalPaidCents === 0 && effect.interestPaidCents > 0) {
     return `${money(effect.interestPaidCents)} to unpaid interest today ($0.00 to principal)`
@@ -142,7 +210,7 @@ const allOptionsLabel = computed(() => {
   const count = props.recommendation.alternatives.length
   if (props.selected === 'one-time') return `Compare all ${count} targets`
   if (props.selected === 'combined') return `Compare all ${count} plans`
-  return `Compare both strategies`
+  return count === 2 ? 'Compare both strategies' : `Compare all ${count} strategies`
 })
 </script>
 
@@ -208,11 +276,48 @@ const allOptionsLabel = computed(() => {
         </button>
       </div>
 
+      <div v-else-if="manualComparison" class="pairwise-section" data-testid="manual-vs-auto-explanation">
+        <div class="comparison-rows">
+          <div class="comparison-row">
+            <div class="row-top">
+              <span class="row-loan">
+                <span class="row-dot" :class="{ 'winner-dot': manualComparison.extraInterestCents === 0 }" aria-hidden="true" />
+                <strong>Your plan ({{ chosenStrategyLabel }})</strong>
+              </span>
+              <span class="row-payment strong-payment">
+                <span class="row-interest-label">Plan interest:</span>
+                {{ manualComparison.chosenInterestCents === null ? 'Not available' : money(manualComparison.chosenInterestCents) }}
+              </span>
+            </div>
+            <div class="row-bottom">
+              <span>Selected strategy</span>
+              <span>{{ manualComparison.chosenPayoffDate ? `Debt-free ${formatDate(manualComparison.chosenPayoffDate)}` : 'No payoff estimate' }}</span>
+            </div>
+          </div>
+          <div class="comparison-row is-winner recommended">
+            <div class="row-top">
+              <span class="row-loan">
+                <span class="row-dot winner-dot" aria-hidden="true" />
+                <strong>Auto (lowest projected interest)</strong>
+              </span>
+              <span class="row-payment">
+                <span class="row-interest-label">Plan interest:</span>
+                {{ manualComparison.autoInterestCents === null ? 'Not available' : money(manualComparison.autoInterestCents) }}
+              </span>
+            </div>
+            <div class="row-bottom">
+              <span>{{ manualComparison.payoffBy ? 'Lowest interest meeting your goal' : 'Lowest projected interest compared' }}</span>
+              <span>{{ manualComparison.autoPayoffDate ? `Debt-free ${formatDate(manualComparison.autoPayoffDate)}` : 'No payoff estimate' }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div v-else-if="monthlyStrategyComparison" class="pairwise-section" data-testid="monthly-strategy-explanation">
         <div class="comparison-rows">
           <div class="comparison-row is-winner recommended">
             <div class="row-top">
-              <span class="row-loan"><span class="row-dot winner-dot" aria-hidden="true" /><strong>{{ strategyNames[monthlyStrategyComparison.winningStrategy] }}</strong></span>
+              <span class="row-loan"><span class="row-dot winner-dot" aria-hidden="true" /><strong>{{ policyLabel(monthlyStrategyComparison.winningPolicy, monthlyStrategyComparison.winningStrategy) }}</strong></span>
               <span class="row-payment strong-payment"><span class="row-interest-label">Plan interest:</span> {{ monthlyStrategyComparison.winningInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.winningInterestCents) }}</span>
             </div>
             <div class="row-bottom">
@@ -222,7 +327,7 @@ const allOptionsLabel = computed(() => {
           </div>
           <div class="comparison-row">
             <div class="row-top">
-              <span class="row-loan"><span class="row-dot" aria-hidden="true" /><strong>{{ strategyNames[monthlyStrategyComparison.alternativeStrategy] }}</strong></span>
+              <span class="row-loan"><span class="row-dot" aria-hidden="true" /><strong>{{ policyLabel(monthlyStrategyComparison.alternativePolicy, monthlyStrategyComparison.alternativeStrategy) }}</strong></span>
               <span class="row-payment"><span class="row-interest-label">Plan interest:</span> {{ monthlyStrategyComparison.alternativeInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.alternativeInterestCents) }}</span>
             </div>
             <div class="row-bottom">
@@ -236,7 +341,7 @@ const allOptionsLabel = computed(() => {
       <p v-if="monthlyExtraCents > 0" class="monthly-budget" data-testid="monthly-budget">
         {{ money(minimumCents) }} minimums + {{ money(monthlyExtraCents) }} extra = <strong>{{ money(minimumCents + monthlyExtraCents) }} starting monthly budget</strong>
       </p>
-      <p v-if="includesOneTime" class="impact-note">
+      <p v-if="includesOneTime && recommendation.oneTimePlan.allocations.length === 1" class="impact-note">
         {{ money(recommendation.result.oneTime.appliedCents) }} applied to {{ targetName }}.<template v-if="targetPayoffChange && recommendation.result.oneTime.baseline.loans.length > 1"> This loan’s payoff: <strong>{{ targetPayoffChange }}</strong>.</template>
       </p>
       <p v-if="recommendation.firstMonthlyPayments.length" class="monthly-recommendation">
@@ -244,11 +349,13 @@ const allOptionsLabel = computed(() => {
       </p>
 
       <p v-if="recommendation.option.payoffDate === null">None of the compared options has a complete payoff estimate. The chart is a preview, not a lowest-cost recommendation. Try a larger payment.</p>
-      <p v-else-if="recommendation.payoffBy">This plan meets {{ formatDate(recommendation.payoffBy) }} with the lowest projected interest among the compared options that meet that date.</p>
-      <p v-else-if="recommendation.alternatives.length === 1">There’s one loan in this view, so your extra payment has only one destination. Payments cover unpaid interest before principal.</p>
+      <p v-else-if="isManualStrategy">Auto chooses the lowest projected interest among the compared plans{{ recommendation.payoffBy ? ` that meet ${formatDate(recommendation.payoffBy)}` : '' }}.</p>
+      <p v-else-if="recommendation.payoffBy">Auto chooses the lowest projected interest among the compared plans that meet {{ formatDate(recommendation.payoffBy) }}.</p>
+      <p v-else-if="recommendation.result.oneTime.baseline.loans.length === 1">There’s one loan in this view, so your extra payment has only one destination. Payments cover unpaid interest before principal.</p>
+      <p v-else-if="recommendation.alternatives.length === 1">Every compared strategy produces the same modeled payment schedule and total interest for these loans.</p>
       <p v-else-if="recommendation.tied">More than one option ties for the lowest projected interest and the same overall payoff date. The tied options give the same modeled outcome.</p>
       <p v-else-if="!higherRateComparison">We compared {{ recommendation.alternatives.length }} options using these amounts and payment dates. This has the lowest projected total interest among options with a complete payoff estimate; an earlier overall payoff breaks an interest tie.</p>
-      <p v-if="selected !== 'monthly'">The one-time payment goes to one loan. Excess above that loan’s payoff amount stays unused.</p>
+      <p v-if="selected !== 'monthly'">One-time payments spill over to remaining loans in priority order. Only money above your total payoff stays unused.</p>
 
       <div v-if="primaryInspectTarget" class="why-target-action">
         <button
@@ -260,12 +367,12 @@ const allOptionsLabel = computed(() => {
         </button>
       </div>
 
-      <details v-if="recommendation.alternatives.length > 1 && selected !== 'monthly'" class="all-options-details">
+      <details v-if="!isManualStrategy && ((selected !== 'monthly' && recommendation.alternatives.length > 1) || recommendation.alternatives.length > 2)" class="all-options-details">
         <summary>{{ allOptionsLabel }}</summary>
         <div class="comparison-rows all-options-list" role="region" aria-label="Compared payment allocations" tabindex="0">
           <div
             v-for="option in recommendation.alternatives"
-            :key="`${option.loanId}-${option.strategy}`"
+            :key="optionKey(option)"
             class="comparison-row"
             :class="{ 'is-winner': option === recommendation.option, recommended: option === recommendation.option }"
           >

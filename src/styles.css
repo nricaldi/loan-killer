@@ -63,6 +63,13 @@
 [hidden] { display: none !important; }
 body { margin: 0; min-width: 20rem; }
 button, input, select { font: inherit; }
+@media (any-pointer: coarse), (max-width: 60rem) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: max(16px, 1rem);
+  }
+}
 button { cursor: pointer; }
 a, button, input, select, summary, [tabindex] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }

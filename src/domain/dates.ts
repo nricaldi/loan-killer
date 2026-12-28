@@ -15,11 +15,14 @@ export function today(): string {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
+export function dayNumber(value: string): number {
+  const date = parseDate(value)
+  if (!date) throw new Error('Use valid dates in YYYY-MM-DD format.')
+  return date.getTime() / DAY_IN_MS
+}
+
 export function daysBetween(start: string, end: string): number {
-  const startDate = parseDate(start)
-  const endDate = parseDate(end)
-  if (!startDate || !endDate) throw new Error('Use valid dates in YYYY-MM-DD format.')
-  return (endDate.getTime() - startDate.getTime()) / DAY_IN_MS
+  return dayNumber(end) - dayNumber(start)
 }
 
 export function daysInMonth(year: number, monthIndex0: number): number {

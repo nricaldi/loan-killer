@@ -155,4 +155,41 @@ describe('usePaymentComparison', () => {
     expect(onSuccess).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
+
+  it('does not cancel a yielded cooperative fallback slice when flush() is called without a deferred job (S1)', () => {
+    const loans20: LoanRecord[] = Array.from({ length: 12 }, (_, i) => ({
+      ...loan,
+      id: `loan-${i + 1}`,
+      name: `Loan ${i + 1}`,
+      principalCents: 200_000 + i * 25_000,
+      annualRatePercent: 4 + (i % 5),
+      monthlyPaymentCents: 5_000,
+      nextPaymentDate: `2025-02-${String((i % 20) + 1).padStart(2, '0')}`,
+    }))
+    let now = 0
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => {
+      now += 15 // force cooperative yield on the very first candidate slice
+      return now
+    })
+    try {
+      const onSuccess = vi.fn()
+      const { api, wrapper } = mountComposable({ createWorker: null, debounceMs: 150 })
+      api.schedule({
+        loans: loans20,
+        request: { oneTimeCents: 50_000, extraMonthlyCents: 10_000, date: '2025-01-01', rollFreedMinimums: true },
+        onSuccess,
+      }, 'immediate')
+      expect(api.isUpdating.value).toBe(true)
+      expect(onSuccess).not.toHaveBeenCalled()
+
+      // Calling flush() on blur while fallback slice is queued must NOT kill the slice!
+      expect(api.flush()).toBe(false)
+      vi.runAllTimers()
+      expect(api.isUpdating.value).toBe(false)
+      expect(onSuccess).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    } finally {
+      perfSpy.mockRestore()
+    }
+  })
 })

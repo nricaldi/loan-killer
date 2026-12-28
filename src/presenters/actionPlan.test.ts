@@ -72,35 +72,158 @@ describe('actionPlan presenter', () => {
     expect(updating.announcement).toBe('')
   })
 
-  it('keeps the top outcome card compact with a 1-line recipient footer and places full instructions + Why below', () => {
+  it('transitions automatically to full payoff when a lump sum covers all included loans and splits partial spillover across multiple loans', () => {
     const loans = [loanA, loanB]
-    const quote = payoffToday(loans, '2025-01-01')
-    const rec = recommendPayments(loans, { oneTimeCents: 200000, extraMonthlyCents: 0, date: '2025-01-01', rollFreedMinimums: false }).plans['one-time']!
-    const out = buildActionPlan(baseInput({
-      activeRecommendation: rec,
+    const fullRec = recommendPayments(loans, { oneTimeCents: 200000, extraMonthlyCents: 0, date: '2025-01-01', rollFreedMinimums: false }).plans['one-time']!
+    const fullOut = buildActionPlan(baseInput({
+      activeRecommendation: fullRec,
       selected: 'one-time',
-      payoffTodayTotalCents: quote.totalCents,
     }))
-    expect(out.hero.kind).toBe('active')
-    expect(out.hero.headline).toMatch(/^Debt-free /)
-    expect(out.hero.footer).toMatchObject({
+    expect(fullOut.hero.kind).toBe('full-payoff')
+    expect(fullOut.hero.headline).toBe('Debt-free today')
+    expect(fullOut.hero.metrics?.right.label).toBe('Left over')
+    expect(fullOut.hero.metrics?.right.value).toBe('$475.00')
+    expect(fullOut.instructions?.headline).toBe('Pay $1,525.00 across both loans today')
+    expect(fullOut.allocations).toHaveLength(2)
+
+    // Partial spillover across two $6,000 loans with a $10,000 lump sum
+    const gradPlus: LoanRecord = { ...loanA, id: 'grad', name: 'Grad PLUS', principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 6.8, monthlyPaymentCents: 13_000 }
+    const unsubB: LoanRecord = { ...loanB, id: 'unsub', name: 'Direct Unsub B', principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 5.5, monthlyPaymentCents: 12_000 }
+    const spillRec = recommendPayments([gradPlus, unsubB], { oneTimeCents: 1_000_000, extraMonthlyCents: 0, date: '2025-01-01', rollFreedMinimums: false }).plans['one-time']!
+    const spillOut = buildActionPlan(baseInput({
+      allSortedLoans: [gradPlus, unsubB],
+      includedLoans: [gradPlus, unsubB],
+      baselinePortfolio: projectPortfolio([gradPlus, unsubB]),
+      activeRecommendation: spillRec,
+      selected: 'one-time',
+    }))
+    expect(spillOut.hero.kind).toBe('active')
+    expect(spillOut.hero.footer).toMatchObject({
       kind: 'view-plan',
-      label: 'Send $1,025.00 to Loan A',
-      actionText: 'Why',
-      openWhy: true,
+      label: 'Split $10,000.00 across 2 loans',
+      actionText: 'Details',
+      openWhy: false,
     })
-    expect(out.instructions?.headline).toBe('Send $1,025.00 to Loan A today')
-    expect(out.instructions?.notes[0]).toContain('left over')
-    expect(out.instructions?.previewFullPayoffCta).toBe('Preview paying off both loans today')
-    expect(out.instructions?.whyFooter?.kind).toBe('why')
-    expect(out.instructions?.whyFooter?.label).toBe('Why Loan A over Loan B?')
-    expect(out.instructions?.whyFooter?.subtitle).toContain('only owes $500.00')
+    expect(spillOut.instructions?.headline).toBe('Split $10,000.00 across 2 loans today')
+    expect(spillOut.instructions?.steps?.[0]?.recipients).toHaveLength(2)
+    expect(spillOut.instructions?.steps?.[0]?.recipients[0]?.paidOff).toBe(true)
+    expect(spillOut.instructions?.steps?.[0]?.recipients[1]?.balanceAfterCents).toBe(200_000)
+    expect(spillOut.allocations).toEqual([
+      { loanId: 'grad', oneTimeCents: 600_000, monthlyCents: 0 },
+      { loanId: 'unsub', oneTimeCents: 400_000, monthlyCents: 0 },
+    ])
+  })
+
+  it('formats pure rollover redirect provenance, manual strategy tradeoffs, and suppresses cleared same-day scheduled notes', () => {
+    const finishing: LoanRecord = { ...loanA, id: 'fin', name: 'Loan A', principalCents: 3_500, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 12_000, nextPaymentDate: '2025-02-01' }
+    const remaining: LoanRecord = { ...loanB, id: 'rem', name: 'Loan B', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 10_000, nextPaymentDate: '2025-02-01' }
+    const rollRec = recommendPayments([finishing, remaining], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+    }).plans.monthly!
+    const rollOut = buildActionPlan(baseInput({
+      allSortedLoans: [finishing, remaining],
+      includedLoans: [finishing, remaining],
+      baselinePortfolio: projectPortfolio([finishing, remaining]),
+      activeRecommendation: rollRec,
+      selected: 'monthly',
+    }))
+    expect(rollOut.hero.eyebrow).toBe('Rollover plan')
+    expect(rollOut.instructions?.headline).toBe('Keep paying $220.00/mo as loans finish')
+    expect(rollOut.instructions?.steps?.[0]?.headline).toBe('Feb 2025 — Redirect $85.00')
+    expect(rollOut.instructions?.steps?.[0]?.note).toContain('Loan A needs only $35.00 of its $120.00 payment. Put the remaining $85.00 toward Loan B.')
+    expect(rollOut.instructions?.steps?.[0]?.note).toContain('Starting Mar 1, 2025, Loan A’s full $120.00 payment is available for your remaining loans.')
+
+    // Manual Snowball tradeoff vs Auto
+    const high: LoanRecord = { ...loanA, id: 'high', name: 'Grad PLUS', principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 6.8, monthlyPaymentCents: 13_000 }
+    const low: LoanRecord = { ...loanB, id: 'low', name: 'Direct Sub C', principalCents: 420_000, accruedInterestCents: 0, annualRatePercent: 4.2, monthlyPaymentCents: 15_500 }
+    const snowballRec = recommendPayments([high, low], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 20_000,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'smallest-balance' }, rollFreedMinimums: true },
+    }).plans.monthly!
+    const snowballOut = buildActionPlan(baseInput({
+      allSortedLoans: [high, low],
+      includedLoans: [high, low],
+      baselinePortfolio: projectPortfolio([high, low]),
+      activeRecommendation: snowballRec,
+      selected: 'monthly',
+    }))
+    expect(snowballOut.hero.eyebrow).toBe('Monthly extra · Snowball · Rollover')
+    expect(snowballOut.instructions?.tradeoffNote).toContain('more in projected interest than Auto')
+    expect(snowballOut.instructions?.tradeoffNote).toContain('Direct Sub C is paid off')
+    expect(snowballOut.instructions?.whyFooter).toEqual({ kind: 'why', label: 'Compare with Auto' })
+
+    // S3: First monthly payment that already includes rollover must NOT duplicate that same date as a second redirect step
+    const mixedRec = recommendPayments([finishing, remaining], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 10_000,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: true },
+    }).plans.monthly!
+    const mixedOut = buildActionPlan(baseInput({
+      allSortedLoans: [finishing, remaining],
+      includedLoans: [finishing, remaining],
+      baselinePortfolio: projectPortfolio([finishing, remaining]),
+      activeRecommendation: mixedRec,
+      selected: 'monthly',
+    }))
+    expect(mixedOut.instructions?.subline).toContain('$100.00 extra + $85.00 redirected from Loan A.')
+    expect(mixedOut.instructions?.steps?.some((s) => s.label.includes('Feb 1, 2025'))).toBeFalsy()
+    expect(mixedOut.instructions?.steps?.[0]?.label).toBe('Next redirect · Mar 1, 2025')
+    expect(mixedOut.announcement).toContain('Send $185.00 extra to Loan B')
+    expect(mixedOut.announcement).toContain('to Loan B)')
+
+    // S5: One-time payment with a rollover redirect step announces both the immediate payment and redirect destination
+    const oneTimeRollRec = recommendPayments([finishing, remaining], {
+      oneTimeCents: 1_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: true },
+    }).plans['one-time']!
+    const oneTimeRollOut = buildActionPlan(baseInput({
+      allSortedLoans: [finishing, remaining],
+      includedLoans: [finishing, remaining],
+      baselinePortfolio: projectPortfolio([finishing, remaining]),
+      activeRecommendation: oneTimeRollRec,
+      selected: 'one-time',
+    }))
+    expect(oneTimeRollOut.announcement).toContain('Send $10.00 to Loan B today.')
+    expect(oneTimeRollOut.announcement).toContain('First redirect · Feb 1, 2025')
+    expect(oneTimeRollOut.announcement).toContain('$85.00 to Loan B')
+
+    // S10: Partial final month with unused rollover distinguishes freed, applied, and unused amounts
+    const partialSrc: LoanRecord = { ...loanA, id: 'p-src', name: 'Loan A', principalCents: 5_000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 12_000, nextPaymentDate: '2025-02-01' }
+    const smallDest: LoanRecord = { ...loanB, id: 'p-dst', name: 'Loan B', principalCents: 13_000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 10_000, nextPaymentDate: '2025-02-01' }
+    const unusedRollRec = recommendPayments([partialSrc, smallDest], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: true },
+    }).plans.monthly!
+    const unusedRollOut = buildActionPlan(baseInput({
+      allSortedLoans: [partialSrc, smallDest],
+      includedLoans: [partialSrc, smallDest],
+      baselinePortfolio: projectPortfolio([partialSrc, smallDest]),
+      activeRecommendation: unusedRollRec,
+      selected: 'monthly',
+    }))
+    expect(unusedRollOut.instructions?.steps?.[0]?.note).toContain('freeing $70.00')
+    expect(unusedRollOut.instructions?.steps?.[0]?.note).toContain('Put $30.00 toward Loan B ($40.00 unused)')
   })
 
   it('derives monthly recipients strictly from firstMonthlyPayments including splits and partial first months', () => {
-    // Loan B finishes in first month with $500 extra so extra splits across Loan B and Loan A on the same date
+    // Loan B finishes in first month with $100 extra under Avalanche so extra splits across Loan B and Loan A on the same date
     const smallB: LoanRecord = { ...loanB, principalCents: 27000, accruedInterestCents: 0, annualRatePercent: 8, monthlyPaymentCents: 25000, nextPaymentDate: '2025-02-01' }
-    const rec = recommendPayments([loanA, smallB], { oneTimeCents: 0, extraMonthlyCents: 10000, date: '2025-01-01', rollFreedMinimums: false }).plans.monthly!
+    const rec = recommendPayments([loanA, smallB], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 10000,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: false },
+    }).plans.monthly!
     expect(rec.firstMonthlyPayments.length).toBeGreaterThan(1)
     const split = buildActionPlan(baseInput({
       allSortedLoans: [loanA, smallB],
@@ -129,7 +252,7 @@ describe('actionPlan presenter', () => {
     expect(partial.instructions?.subline).toContain('$60.00 of your $100.00/mo budget isn’t needed this month')
   })
 
-  it('separates Today and First monthly extra rows in combined mode and suppresses recurring when none is needed', () => {
+  it('separates Today and First monthly extra rows in combined mode and handles full payoff automatically', () => {
     const tinyLoan: LoanRecord = { ...loanA, principalCents: 5000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 2000 }
     const rec = recommendPayments([tinyLoan], { oneTimeCents: 5000, extraMonthlyCents: 10000, date: '2025-01-01', rollFreedMinimums: false }).plans.combined!
     const combined = buildActionPlan(baseInput({
@@ -138,10 +261,19 @@ describe('actionPlan presenter', () => {
       activeRecommendation: rec,
       selected: 'combined',
     }))
-    expect(combined.instructions?.steps).toHaveLength(2)
-    expect(combined.instructions?.steps![0]!.label).toBe('Today')
-    expect(combined.instructions?.steps![0]!.paysOffBadge).toBe('Pays off')
-    expect(combined.instructions?.steps![1]!.headline).toContain('No monthly extra needed')
+    expect(combined.hero.kind).toBe('full-payoff')
+    expect(combined.instructions?.notes).toContain('No monthly extra is needed.')
+
+    const partialRec = recommendPayments([loanA], { oneTimeCents: 20000, extraMonthlyCents: 10000, date: '2025-01-01', rollFreedMinimums: false }).plans.combined!
+    const partialCombined = buildActionPlan(baseInput({
+      allSortedLoans: [loanA],
+      includedLoans: [loanA],
+      activeRecommendation: partialRec,
+      selected: 'combined',
+    }))
+    expect(partialCombined.instructions?.steps).toHaveLength(2)
+    expect(partialCombined.instructions?.steps![0]!.label).toBe('Today')
+    expect(partialCombined.instructions?.steps![1]!.label).toContain('First monthly extra')
   })
 
   it('shows subset banner on instructions when viewing one-time or monthly subset of a combined input', () => {
@@ -195,7 +327,7 @@ describe('actionPlan presenter', () => {
       allSortedLoans: fourLoans,
       includedLoans: fourLoans,
       fullPayoff: { ...quote4, requestedOneTimeCents: quote4.totalCents + 50000, requestedMonthlyCents: 10000 },
-      fullPayoffSource: 'budget',
+      fullPayoffSource: 'goal',
     }))
     expect(out4.hero.kind).toBe('full-payoff')
     expect(out4.hero.headline).toBe('Debt-free today')
@@ -203,7 +335,6 @@ describe('actionPlan presenter', () => {
     expect(out4.instructions?.inlineFullPayoffAllocations).toBeUndefined()
     expect(out4.instructions?.fullPayoffAllocations).toHaveLength(4)
     expect(out4.instructions?.whyFooter).toEqual({ kind: 'full-payoff-details', label: 'View all 4 payoff amounts' })
-    expect(out4.instructions?.showExitBudgetFullPayoff).toBe(true)
     expect(out4.instructions?.notes).toContain('$500.00 of your $1,500.00 is left over.')
     expect(out4.instructions?.notes).toContain('No monthly extra is needed.')
 
@@ -214,7 +345,6 @@ describe('actionPlan presenter', () => {
     }))
     expect(out2.instructions?.inlineFullPayoffAllocations).toHaveLength(2)
     expect(out2.instructions?.whyFooter).toBeUndefined()
-    expect(out2.instructions?.showExitBudgetFullPayoff).toBe(false)
   })
 
   it('distinguishes insufficient-payment vs projection-limit and handles disabled extra cards in idle state', () => {
@@ -273,7 +403,7 @@ describe('actionPlan presenter', () => {
       oneTimeCents: 0,
       extraMonthlyCents: 10000,
       date: '2025-01-01',
-      rollFreedMinimums: false,
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: false },
     }).plans.monthly!
     const outFull = buildActionPlan(baseInput({
       activeRecommendation: recFull,
@@ -286,7 +416,7 @@ describe('actionPlan presenter', () => {
       oneTimeCents: 0,
       extraMonthlyCents: 10000,
       date: '2025-01-01',
-      rollFreedMinimums: false,
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: false },
     }).plans.monthly!
     const outSplit = buildActionPlan(baseInput({
       allSortedLoans: [smallA, loanB],

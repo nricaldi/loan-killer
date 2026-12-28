@@ -14,6 +14,7 @@ import {
   selectHasInvalidDraft,
   selectIsComparisonUpdating,
   selectIsGoalBusy,
+  selectRecommendations,
   selectSelectedScenario,
   type SimulatorContext,
   type SimulatorEffect,
@@ -46,8 +47,29 @@ const loanB: LoanRecord = {
 
 const TODAY = '2025-01-01'
 
-function step(state: SimulatorState, event: SimulatorEvent, loans: readonly LoanRecord[] = [loanA, loanB], today = TODAY) {
-  const ctx: SimulatorContext = { loans, today }
+function goalFound(
+  extraMonthlyCents: number,
+  payoffDate: string,
+  opts: { requestedGoalMonth?: string; isCurrentMonthPayoff?: boolean; oneTimeCents?: number } = {},
+) {
+  return {
+    status: 'found' as const,
+    extraMonthlyCents,
+    payoffDate,
+    requestedGoalMonth: opts.requestedGoalMonth ?? payoffDate.slice(0, 7),
+    isCurrentMonthPayoff: opts.isCurrentMonthPayoff ?? (opts.oneTimeCents !== undefined),
+    ...(opts.oneTimeCents !== undefined ? { oneTimeCents: opts.oneTimeCents } : {}),
+  }
+}
+
+function step(
+  state: SimulatorState,
+  event: SimulatorEvent,
+  loans: readonly LoanRecord[] = [loanA, loanB],
+  today = TODAY,
+  allLoanIds?: readonly string[],
+) {
+  const ctx: SimulatorContext = { loans, allLoanIds: allLoanIds ?? loans.map(l => l.id), today }
   return reduceSimulator(state, event, ctx)
 }
 
@@ -160,7 +182,7 @@ describe('simulatorState reducer', () => {
     const lateResolve = step(canceled.state, {
       type: 'GoalResolved',
       generation: goalGen,
-      result: { extraMonthlyCents: 99900, payoffDate: '2025-03-01' },
+      result: goalFound(99900, '2025-03-01'),
     }, loans)
     expect(lateResolve.state).toBe(canceled.state)
 
@@ -181,7 +203,7 @@ describe('simulatorState reducer', () => {
     const g1Resolved = step(g1.state, {
       type: 'GoalResolved',
       generation: g1.state.goalGeneration,
-      result: { extraMonthlyCents: 10000, payoffDate: '2025-03-15' },
+      result: goalFound(10000, '2025-03-15'),
     }, loans)
     state = g1Resolved.state
     expect(state.comparison.status).toBe('running')
@@ -189,6 +211,8 @@ describe('simulatorState reducer', () => {
       oneTimeCents: 0,
       extraMonthlyCents: 10000,
       payoffBy: '2025-03-31',
+      requestedGoalMonth: '2025-03',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: false },
     })
     expect(g1Resolved.effects).toContainEqual(expect.objectContaining({
       type: 'schedule-comparison',
@@ -224,7 +248,7 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 10000, payoffDate: '2025-03-15' },
+      result: goalFound(10000, '2025-03-15'),
     }, loans)
     state = settleComparison(t.state, t.effects, loans)
     expect(state.lastValidRequest?.payoffBy).toBe('2025-03-31')
@@ -265,7 +289,7 @@ describe('simulatorState reducer', () => {
     const rollover = step(state, {
       type: 'GoalResolved',
       generation: state.goalGeneration,
-      result: { extraMonthlyCents: 5000, payoffDate: '2025-03-01' },
+      result: goalFound(5000, '2025-03-01'),
     }, loans, '2025-01-02')
 
     expect(selectIsGoalBusy(rollover.state)).toBe(true)
@@ -285,7 +309,7 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 0, payoffDate: '2025-04-01' },
+      result: goalFound(0, '2025-04-01'),
     }, loans)
     state = settleComparison(t.state, t.effects, loans)
     expect(state.goalMonth).toBe('2025-04')
@@ -329,7 +353,7 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 0, payoffDate: TODAY, oneTimeCents: 152500 },
+      result: goalFound(0, TODAY, { oneTimeCents: 152500 }),
     }, loans)
     state = t.state
     expect(state.mode.kind).toBe('full-payoff-goal')
@@ -385,7 +409,7 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 5000, payoffDate: '2025-04-01' },
+      result: goalFound(5000, '2025-04-01'),
     }, biggerLoans)
     state = settleComparison(t.state, t.effects, biggerLoans)
     expect(state.mode.kind).toBe('regular')
@@ -396,7 +420,7 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 0, payoffDate: TODAY, oneTimeCents: 172500 },
+      result: goalFound(0, TODAY, { oneTimeCents: 172500 }),
     }, biggerLoans)
     state = t.state
     const hugeLoans = [{ ...loanA, principalCents: 1_000_000_000 }, { ...loanB, principalCents: 100_000 }]
@@ -408,52 +432,147 @@ describe('simulatorState reducer', () => {
     expect(selectGoalStatus(state)).toContain('supported one-time payment limit')
   })
 
-  it('handles full-payoff-budget lifecycle: enter, preserve cash, exit to one-time, and exit when balance exceeds budget', () => {
+  it('handles plan preferences: $0-extra rollover, strategy notices, single-loan retention, hidden/deleted target fallback, invalid-draft normalization, and early-goal copy', () => {
     const loans = [loanA, loanB]
     let state = createSimulatorState(loans, TODAY)
 
-    let t = step(state, { type: 'AmountEdited', cardId: 1, value: '5000', source: 'nudge' }, loans)
-    state = settleComparison(t.state, t.effects, loans)
-    t = step(state, { type: 'AmountEdited', cardId: 2, value: '100', source: 'nudge' }, loans)
-    state = settleComparison(t.state, t.effects, loans)
-    t = step(state, { type: 'ScenarioSelected', scenario: 'one-time' }, loans)
-    state = t.state
+    // 1. Applying unchanged default preferences is a strict no-op
+    let t = step(state, { type: 'PlanPreferencesApplied', preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: false } }, loans)
+    expect(t.state).toBe(state)
+    expect(t.effects).toEqual([])
 
-    // Enter budget full payoff
-    t = step(state, { type: 'PreviewBudgetFullPayoff' }, loans)
-    state = t.state
-    expect(state.mode.kind).toBe('full-payoff-budget')
-    expect(selectFullPayoffSource(state)).toBe('budget')
-    expect(selectFullPayoff(state)?.requestedOneTimeCents).toBe(500000)
-    expect(effectiveCents(state.cards, 'one-time')).toBe(500000)
-
-    // Exit budget full payoff returns to 'one-time' scenario while preserving both amounts
-    t = step(state, { type: 'ExitBudgetFullPayoff' }, loans)
+    // 2. Enabling rollover at $0/$0 activates a regular monthly (pure rollover) plan and enables Reset
+    t = step(state, { type: 'PlanPreferencesApplied', preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true } }, loans)
+    expect(selectCanReset(t.state)).toBe(true)
+    expect(t.effects).toContainEqual(expect.objectContaining({
+      type: 'schedule-comparison',
+      request: expect.objectContaining({ oneTimeCents: 0, extraMonthlyCents: 0, rollFreedMinimums: true }),
+    }))
     state = settleComparison(t.state, t.effects, loans)
     expect(state.mode.kind).toBe('regular')
-    expect(selectSelectedScenario(state)).toBe('one-time')
-    expect(effectiveCents(state.cards, 'one-time')).toBe(500000)
-    expect(effectiveCents(state.cards, 'monthly')).toBe(10000)
+    expect(selectSelectedScenario(state)).toBe('monthly')
 
-    // Re-enter and grow balance above budget -> automatically exits without mutating $5,000
-    t = step(state, { type: 'PreviewBudgetFullPayoff' }, loans)
+    // 3. Goal already satisfied earlier at $0 extra preserves requestedGoalMonth and sets $0 early-goal notice
+    t = step(state, { type: 'GoalRequested', month: '2025-08' }, loans)
+    t = step(t.state, {
+      type: 'GoalResolved',
+      generation: t.state.goalGeneration,
+      result: goalFound(0, '2025-04-01', { requestedGoalMonth: '2025-08', isCurrentMonthPayoff: false }),
+    }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    expect(state.goalMonth).toBe('2025-08')
+    expect(state.earlyGoalNotice).toBe('Your plan already finishes in April 2025. No additional monthly payment is needed for this goal.')
+
+    // 4. Positive-extra earlier payoff uses separate copy without claiming $0 needed
+    t = step(state, { type: 'GoalRequested', month: '2025-05' }, loans)
+    t = step(t.state, {
+      type: 'GoalResolved',
+      generation: t.state.goalGeneration,
+      result: goalFound(5000, '2025-04-01', { requestedGoalMonth: '2025-05', isCurrentMonthPayoff: false }),
+    }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    expect(state.goalMonth).toBe('2025-05')
+    expect(state.earlyGoalNotice).toBe('Your projected payoff is April 2025, ahead of your May 2025 goal.')
+
+    // 5. Changing strategy while an accepted goal exists clears goal and explains amounts stayed the same
+    t = step(state, { type: 'PlanPreferencesApplied', preferences: { strategy: { kind: 'smallest-balance' }, rollFreedMinimums: true } }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    expect(state.goalMonth).toBe('')
+    expect(state.acceptedGoal).toBeNull()
+    expect(state.earlyGoalNotice).toBe('')
+    expect(state.preferenceNotice).toContain('Strategy changed. Your payment amounts stayed the same.')
+
+    // 6. Hiding down to 1 loan retains stored Snowball + rollover preference while making effective prefs Auto/OFF;
+    //    re-including the 2nd loan reactivates them!
+    t = step(state, { type: 'LoansUpdated', loans: [loanA] }, [loanA], TODAY, [loanA.id, loanB.id])
+    expect(t.state.preferences).toEqual({ strategy: { kind: 'smallest-balance' }, rollFreedMinimums: true })
+    expect(t.effects).toContainEqual(expect.objectContaining({
+      type: 'schedule-comparison',
+      request: expect.objectContaining({
+        rollFreedMinimums: false,
+        preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: false },
+      }),
+    }))
+    state = settleComparison(t.state, t.effects, [loanA])
+
+    t = step(state, { type: 'LoansUpdated', loans }, loans, TODAY, [loanA.id, loanB.id])
+    expect(t.effects).toContainEqual(expect.objectContaining({
+      type: 'schedule-comparison',
+      request: expect.objectContaining({
+        rollFreedMinimums: true,
+        preferences: { strategy: { kind: 'smallest-balance' }, rollFreedMinimums: true },
+      }),
+    }))
+    state = settleComparison(t.state, t.effects, loans)
+
+    // 7. Pinning a target loan, then hiding it while a draft is invalid -> switches to Auto with excluded notice
+    //    and invalid-draft fallback MUST NOT resurrect the excluded target!
+    t = step(state, { type: 'PlanPreferencesApplied', preferences: { strategy: { kind: 'target-loan', loanId: 'loan-b' }, rollFreedMinimums: true } }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    t = step(state, { type: 'AmountEdited', cardId: 1, value: 'bad', source: 'input' }, loans)
     state = t.state
-    const larger = [{ ...loanA, principalCents: 600000 }, loanB]
-    t = step(state, { type: 'LoansUpdated', loans: larger }, larger)
-    state = settleComparison(t.state, t.effects, larger)
-    expect(state.mode.kind).toBe('regular')
-    expect(selectFullPayoff(state)).toBeNull()
-    expect(effectiveCents(state.cards, 'one-time')).toBe(500000)
 
-    // Uses settled state.paymentDate consistently if midnight rolls over before clicking PreviewBudgetFullPayoff
-    const interestLoans = [{ ...loanA, annualRatePercent: 36.5 }, loanB]
-    let midnightState = createSimulatorState(interestLoans, '2025-01-01')
-    t = step(midnightState, { type: 'AmountEdited', cardId: 1, value: '1525', source: 'nudge' }, interestLoans, '2025-01-01')
-    midnightState = settleComparison(t.state, t.effects, interestLoans, '2025-01-01')
-    t = step(midnightState, { type: 'PreviewBudgetFullPayoff' }, interestLoans, '2025-01-02')
-    expect(t.state.mode.kind).toBe('full-payoff-budget')
-    expect(t.state.paymentDate).toBe('2025-01-01')
+    const loanC: LoanRecord = { ...loanB, id: 'loan-c', name: 'Loan C' }
+    t = step(state, { type: 'LoansUpdated', loans: [loanA, loanC] }, [loanA, loanC], TODAY, [loanA.id, loanB.id, loanC.id])
+    expect(t.state.preferences.strategy).toEqual({ kind: 'auto' })
+    expect(t.state.preferenceNotice).toBe('Your target loan is excluded. Switched to Auto.')
+    expect(t.effects).toContainEqual(expect.objectContaining({
+      type: 'schedule-comparison',
+      request: expect.objectContaining({
+        preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+      }),
+    }))
+
+    // 8. Deleting a pinned target loan produces the removal notice
+    state = createSimulatorState([loanA, loanB, loanC], TODAY)
+    t = step(state, { type: 'PlanPreferencesApplied', preferences: { strategy: { kind: 'target-loan', loanId: 'loan-b' }, rollFreedMinimums: false } }, [loanA, loanB, loanC])
+    state = t.state
+    t = step(state, { type: 'LoansUpdated', loans: [loanA, loanC] }, [loanA, loanC], TODAY, [loanA.id, loanC.id])
+    expect(t.state.preferences.strategy).toEqual({ kind: 'auto' })
+    expect(t.state.preferenceNotice).toBe('Your target loan was removed. Switched to Auto.')
+
+    // 9. Changing preferences while an active current-month full-payoff quote is displayed preserves quote & snapshot,
+    //    suppresses the generic notice, AND cancels any in-flight goal search started under the old strategy (S2).
+    state = createSimulatorState(loans, TODAY)
+    t = step(state, { type: 'AmountEdited', cardId: 1, value: '100', source: 'nudge' }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    t = step(state, { type: 'GoalRequested', month: '2025-01' }, loans)
+    t = step(t.state, {
+      type: 'GoalResolved',
+      generation: t.state.goalGeneration,
+      result: goalFound(0, TODAY, { oneTimeCents: 152500 }),
+    }, loans)
+    state = t.state
+    expect(state.mode.kind).toBe('full-payoff-goal')
+
+    // Start a later goal search while the current-month quote is active, then change strategy before it settles
+    t = step(state, { type: 'GoalRequested', month: '2025-04' }, loans)
+    const oldGoalGen = t.state.goalGeneration
+    expect(selectIsGoalBusy(t.state)).toBe(true)
+    t = step(t.state, { type: 'PlanPreferencesApplied', preferences: { strategy: { kind: 'smallest-balance' }, rollFreedMinimums: true } }, loans)
+    expect(t.state.mode.kind).toBe('full-payoff-goal')
     expect(selectFullPayoff(t.state)?.totalCents).toBe(152500)
+    expect(t.state.preferenceNotice).toBe('')
+    expect(selectIsGoalBusy(t.state)).toBe(false)
+    expect(t.effects).toContainEqual({ type: 'cancel-goal-search', terminateWorker: true })
+    if (t.state.mode.kind === 'full-payoff-goal') {
+      expect(t.state.mode.preFullPayoff?.oneTimeAmount).toBe('100')
+    }
+    // Stale GoalResolved from oldGoalGen must be ignored
+    const staleAfterPref = step(t.state, {
+      type: 'GoalResolved',
+      generation: oldGoalGen,
+      result: goalFound(5000, '2025-04-01', { requestedGoalMonth: '2025-04', isCurrentMonthPayoff: false }),
+    }, loans)
+    expect(staleAfterPref.state).toBe(t.state)
+
+    // 10. Reset restores Auto, rollover OFF, clears notices, and returns to idle
+    t = step(t.state, { type: 'Reset' }, loans)
+    expect(t.state.mode.kind).toBe('idle')
+    expect(t.state.preferences).toEqual({ strategy: { kind: 'auto' }, rollFreedMinimums: false })
+    expect(t.state.preferenceNotice).toBe('')
+    expect(t.state.earlyGoalNotice).toBe('')
+    expect(selectCanReset(t.state)).toBe(false)
   })
 
   it('retains lastValidRequest amounts and selected scenario on loan edit when a draft is invalid', () => {
@@ -509,7 +628,7 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 10000, payoffDate: '2025-03-15' },
+      result: goalFound(10000, '2025-03-15'),
     }, loans)
     state = settleComparison(t.state, t.effects, loans)
     expect(state.goalMonth).toBe('2025-03')
@@ -581,7 +700,7 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 0, payoffDate: TODAY, oneTimeCents: 152500 },
+      result: goalFound(0, TODAY, { oneTimeCents: 152500 }),
     }, loans)
     state = t.state
     state = step(state, { type: 'CardToggled', cardId: 1 }, loans).state
@@ -594,7 +713,7 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 5000, payoffDate: '2025-04-01' },
+      result: goalFound(5000, '2025-04-01'),
     }, loans)
     state = settleComparison(t.state, t.effects, loans)
     expect(state.mode.kind).toBe('regular')
@@ -608,25 +727,22 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 0, payoffDate: TODAY, oneTimeCents: 152500 },
+      result: goalFound(0, TODAY, { oneTimeCents: 152500 }),
     }, loans)
     state = t.state
     t = step(state, { type: 'GoalRequested', month: '2025-04' }, loans)
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 0, payoffDate: TODAY, oneTimeCents: 200000 },
+      result: goalFound(0, TODAY, { requestedGoalMonth: '2025-04', isCurrentMonthPayoff: false }),
     }, loans)
     state = t.state
-    expect(state.mode.kind).toBe('full-payoff-goal')
-    if (state.mode.kind === 'full-payoff-goal') {
-      expect(state.mode.preFullPayoff).toBeNull()
-    }
-    expect(state.cards.find(c => c.kind === 'one-time')?.amount).toBe('2000.00')
+    expect(state.mode.kind).toBe('regular')
+    expect(state.cards.find(c => c.kind === 'one-time')?.amount).toBe('2000')
 
     const renamed = [{ ...loanA, name: 'Renamed' }, loanB]
     state = step(state, { type: 'LoansUpdated', loans: renamed }, renamed).state
-    expect(state.cards.find(c => c.kind === 'one-time')?.amount).toBe('2000.00')
+    expect(state.cards.find(c => c.kind === 'one-time')?.amount).toBe('2000')
   })
 
   it('refreshes overdue payment dates cleanly after midnight on goal abort, goal request with pending comparison, and Reset', () => {
@@ -697,7 +813,7 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 0, payoffDate: '2025-01-31', oneTimeCents: 103486 },
+      result: goalFound(0, '2025-01-31', { oneTimeCents: 103486 }),
     }, [interestLoan], '2025-01-31')
     state = t.state
     expect(state.goalMonth).toBe('2025-01')
@@ -719,11 +835,37 @@ describe('simulatorState reducer', () => {
     t = step(t.state, {
       type: 'GoalResolved',
       generation: t.state.goalGeneration,
-      result: { extraMonthlyCents: 15_000, payoffDate: '2026-05-31' },
+      result: goalFound(15_000, '2026-05-31', { requestedGoalMonth: '2026-06' }),
     }, [clamped31], '2025-02-15')
     state = t.state
     expect(state.acceptedGoal).not.toBeNull()
     t = step(state, { type: 'LoansUpdated', loans: [clamped28] }, [clamped28], '2025-02-15')
     expect(t.state.acceptedGoal).toBeNull()
+  })
+
+  it('exits full-payoff-goal on a valid manual lump-sum edit so later monthly extra restores comparison options (S9)', () => {
+    const loans = [loanA, loanB]
+    let state = createSimulatorState(loans, TODAY)
+    let t = step(state, { type: 'GoalRequested', month: '2025-01' }, loans)
+    t = step(t.state, {
+      type: 'GoalResolved',
+      generation: t.state.goalGeneration,
+      result: goalFound(0, TODAY, { oneTimeCents: 152500 }),
+    }, loans)
+    state = t.state
+    expect(state.mode.kind).toBe('full-payoff-goal')
+
+    // Editing lump sum upward exits goal mode into regular spillover recommendations
+    t = step(state, { type: 'AmountEdited', cardId: 1, value: '1600', source: 'input' }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    expect(state.mode.kind).toBe('regular')
+    expect(selectRecommendations(state)?.plans['one-time']?.oneTimePlan.allPaidOffToday).toBe(true)
+
+    // Adding $100/mo produces combined + monthly recommendations for Compare payment options
+    t = step(state, { type: 'AmountEdited', cardId: 2, value: '100', source: 'input' }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    expect(state.mode.kind).toBe('regular')
+    expect(selectRecommendations(state)?.plans.combined).toBeDefined()
+    expect(selectRecommendations(state)?.plans.monthly).toBeDefined()
   })
 })

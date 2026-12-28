@@ -1,10 +1,12 @@
 import { onBeforeUnmount, ref } from 'vue'
-import { recommendPayments, type PaymentRecommendations } from '../domain/paymentRecommendations'
+import { recommendPaymentsSearch, type PaymentRecommendations } from '../domain/paymentRecommendations'
 import type { LoanRecord } from '../domain/portfolio'
 import type {
   PaymentRecommendationWorkerRequest,
   PaymentRecommendationWorkerResponse,
 } from '../workers/paymentRecommendation.worker'
+
+const FALLBACK_SLICE_MS = 12
 
 export interface ComparisonJob {
   loans: LoanRecord[]
@@ -39,6 +41,7 @@ export function usePaymentComparison(options: UsePaymentComparisonOptions = {}) 
 
   let generation = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  let fallbackTimer: ReturnType<typeof setTimeout> | undefined
   let deferredJob: ComparisonJob | null = null
   let worker: ComparisonWorkerLike | null = null
   let workerBusy = false
@@ -58,18 +61,53 @@ export function usePaymentComparison(options: UsePaymentComparisonOptions = {}) 
       clearTimeout(timer)
       timer = undefined
     }
+    if (fallbackTimer !== undefined) {
+      clearTimeout(fallbackTimer)
+      fallbackTimer = undefined
+    }
   }
 
+  // Cooperative main-thread fallback: completes tiny portfolios in the first
+  // slice while yielding via setTimeout(0) on larger workloads so UI stays responsive.
   function runFallback(job: ComparisonJob, requestGeneration: number) {
     if (requestGeneration !== generation) return
+    let search: Generator<void, PaymentRecommendations>
     try {
-      const recommendations = recommendPayments(job.loans, job.request)
-      isUpdating.value = false
-      job.onSuccess(recommendations)
+      search = recommendPaymentsSearch(job.loans, job.request)
     } catch (error) {
       isUpdating.value = false
       job.onError?.(error instanceof Error ? error.message : 'Could not calculate this recommendation.')
+      return
     }
+
+    const stepSlice = () => {
+      if (requestGeneration !== generation) return
+      const sliceStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      try {
+        while (requestGeneration === generation) {
+          const step = search.next()
+          if (step.done) {
+            isUpdating.value = false
+            job.onSuccess(step.value)
+            return
+          }
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+          if (now - sliceStart >= FALLBACK_SLICE_MS) {
+            isUpdating.value = true
+            fallbackTimer = setTimeout(() => {
+              fallbackTimer = undefined
+              stepSlice()
+            }, 0)
+            return
+          }
+        }
+      } catch (error) {
+        isUpdating.value = false
+        job.onError?.(error instanceof Error ? error.message : 'Could not calculate this recommendation.')
+      }
+    }
+
+    stepSlice()
   }
 
   function dispatch(job: ComparisonJob) {
@@ -153,8 +191,8 @@ export function usePaymentComparison(options: UsePaymentComparisonOptions = {}) 
   }
 
   function flush() {
-    clearPendingTimer()
     if (!deferredJob) return false
+    clearPendingTimer()
     const nextJob = deferredJob
     deferredJob = null
     dispatch(nextJob)

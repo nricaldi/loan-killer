@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { projectLoan } from './loan'
-import { compareOneTimePayment, oneTimePaymentAvailability } from './oneTimePayment'
+import { allocateOneTimeSpillover, compareOneTimePayment, compareOneTimePaymentPlan, oneTimePaymentAvailability } from './oneTimePayment'
 import { projectPortfolio, type LoanRecord } from './portfolio'
 
 const loan: LoanRecord = {
@@ -218,5 +218,93 @@ describe('payment today availability', () => {
     expect(oneTimePaymentAvailability([loan], '2024-12-31')).toContain('in the future')
     expect(oneTimePaymentAvailability([loan], '2025-02-29')).toContain('valid payment date')
     expect(oneTimePaymentAvailability([], '2025-01-01')).toContain('Add a loan')
+  })
+})
+
+describe('multi-loan lump-sum spillover', () => {
+  const gradPlus: LoanRecord = {
+    ...loan,
+    id: 'grad-plus',
+    name: 'Grad PLUS',
+    principalCents: 600_000,
+    accruedInterestCents: 0,
+    annualRatePercent: 6.8,
+    monthlyPaymentCents: 13_000,
+    balanceDate: '2025-01-01',
+    nextPaymentDate: '2025-02-01',
+  }
+  const unsubB: LoanRecord = {
+    ...gradPlus,
+    id: 'unsub-b',
+    name: 'Direct Unsub B',
+    principalCents: 600_000,
+    annualRatePercent: 5.5,
+    monthlyPaymentCents: 12_000,
+  }
+  const subC: LoanRecord = {
+    ...gradPlus,
+    id: 'sub-c',
+    name: 'Direct Sub C',
+    principalCents: 420_000,
+    annualRatePercent: 4.2,
+    monthlyPaymentCents: 15_500,
+  }
+
+  it('spills $10,000 across two $6,000 loans in highest-rate order with exact conservation', () => {
+    const plan = allocateOneTimeSpillover([gradPlus, unsubB, subC], 1_000_000, '2025-01-01', { kind: 'highest-rate' })
+    expect(plan.totalAppliedCents).toBe(1_000_000)
+    expect(plan.unusedCents).toBe(0)
+    expect(plan.allPaidOffToday).toBe(false)
+    expect(plan.allocations).toEqual([
+      { loanId: 'grad-plus', loanName: 'Grad PLUS', appliedCents: 600_000, principalPaidCents: 600_000, interestPaidCents: 0, balanceAfterExtraCents: 0, paidOff: true },
+      { loanId: 'unsub-b', loanName: 'Direct Unsub B', appliedCents: 400_000, principalPaidCents: 400_000, interestPaidCents: 0, balanceAfterExtraCents: 200_000, paidOff: false },
+    ])
+  })
+
+  it('spills in smallest-balance order and target-loan-then-highest-rate order', () => {
+    const snowball = allocateOneTimeSpillover([gradPlus, unsubB, subC], 1_000_000, '2025-01-01', { kind: 'smallest-balance' })
+    expect(snowball.allocations.map((a) => [a.loanId, a.appliedCents, a.paidOff])).toEqual([
+      ['sub-c', 420_000, true],
+      ['grad-plus', 580_000, false],
+    ])
+
+    const pinned = allocateOneTimeSpillover([gradPlus, unsubB, subC], 1_000_000, '2025-01-01', { kind: 'target-loan', loanId: 'sub-c' })
+    expect(pinned.allocations.map((a) => [a.loanId, a.appliedCents, a.paidOff])).toEqual([
+      ['sub-c', 420_000, true],
+      ['grad-plus', 580_000, false],
+    ])
+  })
+
+  it('handles exact payoff, 1¢ below, and 1¢ above total portfolio payoff cleanly', () => {
+    const exactTotal = 1_620_000
+    const below = allocateOneTimeSpillover([gradPlus, unsubB, subC], exactTotal - 1, '2025-01-01', { kind: 'highest-rate' })
+    expect(below.allPaidOffToday).toBe(false)
+    expect(below.unusedCents).toBe(0)
+    expect(below.allocations[2]?.balanceAfterExtraCents).toBe(1)
+
+    const exact = allocateOneTimeSpillover([gradPlus, unsubB, subC], exactTotal, '2025-01-01', { kind: 'highest-rate' })
+    expect(exact.allPaidOffToday).toBe(true)
+    expect(exact.unusedCents).toBe(0)
+
+    const above = allocateOneTimeSpillover([gradPlus, unsubB, subC], exactTotal + 1, '2025-01-01', { kind: 'highest-rate' })
+    expect(above.allPaidOffToday).toBe(true)
+    expect(above.totalAppliedCents).toBe(exactTotal)
+    expect(above.unusedCents).toBe(1)
+
+    const compared = compareOneTimePaymentPlan([gradPlus, unsubB, subC], above)
+    expect(compared.scenario.projection).toMatchObject({ status: 'paid-off', payoffDate: '2025-01-01', totalPaymentsCents: exactTotal })
+  })
+
+  it('supports partial lump-sum spillover on portfolios exceeding $10,000,000 total debt', () => {
+    const hugeA: LoanRecord = { ...gradPlus, id: 'huge-a', principalCents: 800_000_000 }
+    const hugeB: LoanRecord = { ...unsubB, id: 'huge-b', principalCents: 800_000_000 }
+    const plan = allocateOneTimeSpillover([hugeA, hugeB], 900_000_000, '2025-01-01', { kind: 'highest-rate' })
+    expect(plan.allPaidOffToday).toBe(false)
+    expect(plan.totalAppliedCents).toBe(900_000_000)
+    expect(plan.unusedCents).toBe(0)
+    expect(plan.allocations.map((a) => [a.loanId, a.appliedCents])).toEqual([
+      ['huge-a', 800_000_000],
+      ['huge-b', 100_000_000],
+    ])
   })
 })

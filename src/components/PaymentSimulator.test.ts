@@ -202,33 +202,19 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-invalid')
   })
 
-  it('keeps an oversized manual payment visibly unused and supports budget-preserving full payoff preview', async () => {
+  it('spills a covering lump sum automatically across all loans and exits smoothly if balances grow above budget', async () => {
     render([loan, other])
     await oneTime('5000')
-    expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $1,025.00 to Undergraduate loan today')
-    expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$3,975.00 left over')
-    expect(wrapper.get('.plan-action-button').text()).toBe('Preview paying off both loans today')
-
-    // Entering budget-driven full payoff preserves $5,000 input and is reversible
-    await wrapper.get('.plan-action-button').trigger('click')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5,000')
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Pay $1,525.00 across both loans today')
     expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$3,475.00 of your $5,000.00 is left over.')
 
-    // If balance grows above budget, exits budget-driven full payoff without mutating $5,000
+    // If balance grows above budget, smoothly returns to regular active plan without mutating $5,000
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 600000 }, other] })
     await wrapper.vm.$nextTick()
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5,000')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
-
-    // Re-enter and explicitly click Back to single-loan preview
-    await wrapper.setProps({ loans: [loan, other] })
-    await wrapper.vm.$nextTick()
-    await wrapper.get('.plan-action-button').trigger('click')
-    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
-    await wrapper.get('.plan-action-button').trigger('click')
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5,000')
-    expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $1,025.00 to Undergraduate loan today')
   })
 
   it('replaces excluded targets while preserving amounts when loan scope changes', async () => {
@@ -402,7 +388,7 @@ describe('guided payment exploration', () => {
       await oneTime('0')
       await monthly('0')
       expect(worker.terminate).toHaveBeenCalledOnce()
-      worker.onmessage?.({ data: { result: { extraMonthlyCents: 99900, payoffDate: '2025-03-01' } } })
+      worker.onmessage?.({ data: { result: { status: 'found', extraMonthlyCents: 99900, payoffDate: '2025-03-01', requestedGoalMonth: '2025-03', isCurrentMonthPayoff: false } } })
       await wrapper.vm.$nextTick()
       expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
       expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
@@ -434,7 +420,7 @@ describe('guided payment exploration', () => {
       await chooseGoal('2025-04')
       await vi.runAllTimersAsync()
       const worker = MockWorker.goalInstances[0]!
-      worker.onmessage?.({ data: { result: { extraMonthlyCents: 10000, payoffDate: '2025-04-01' } } })
+      worker.onmessage?.({ data: { result: { status: 'found', extraMonthlyCents: 10000, payoffDate: '2025-04-01', requestedGoalMonth: '2025-04', isCurrentMonthPayoff: false } } })
       await wrapper.vm.$nextTick()
       await wrapper.vm.$nextTick()
       await wrapper.get('[aria-label="Pay off one month earlier"]').trigger('click')
@@ -442,9 +428,8 @@ describe('guided payment exploration', () => {
       await vi.runAllTimersAsync()
       expect(MockWorker.goalInstances).toHaveLength(1)
       expect(worker.postMessage).toHaveBeenCalledTimes(2)
-      expect((worker.postMessage.mock.calls[1]![0] as { request: { extraMonthlyHintCents?: number } }).request.extraMonthlyHintCents).toBe(10000)
       expect(worker.terminate).not.toHaveBeenCalled()
-      worker.onmessage?.({ data: { result: { extraMonthlyCents: 25000, payoffDate: '2025-03-01' } } })
+      worker.onmessage?.({ data: { result: { status: 'found', extraMonthlyCents: 25000, payoffDate: '2025-03-01', requestedGoalMonth: '2025-03', isCurrentMonthPayoff: false } } })
       await wrapper.vm.$nextTick()
       await wrapper.vm.$nextTick()
       expect(wrapper.get('#goal-status').text()).toBe('')
@@ -645,10 +630,10 @@ describe('guided payment exploration', () => {
     await vi.runAllTimersAsync()
     await chooseGoal('2025-04')
     await vi.runAllTimersAsync()
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2,000.00')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2,000')
     await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed' }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2,000.00')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2,000')
     // S18/S21/S22: Goal-compatible allocation survives zero toggle and name-only edit
     await wrapper.get('.reset-extras').trigger('click')
     const tradeoffLoans = [
@@ -732,29 +717,61 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $250.00 to Undergraduate loan today')
   })
 
-  it('returns to single-loan one-time preview when exiting budget full payoff even with monthly extra enabled (S3)', async () => {
+  it('keeps monthly-only comparison selectable when a covering lump sum and monthly extra are both entered', async () => {
     render([loan, other])
     await oneTime('5000')
     await monthly('100')
-    await wrapper.get('[data-scenario-id="one-time"] button').trigger('click')
-    await wrapper.get('.plan-action-button').trigger('click')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
-    await wrapper.get('.plan-action-button').trigger('click')
+    expect(wrapper.get('[data-scenario-id="combined"] button').text()).toBe('Pay off today ($1,525.00)')
+    expect(wrapper.find('[data-scenario-id="one-time"]').exists()).toBe(false)
+
+    // Switch to Extra monthly only without editing any amount — collapsed "Pay off today" row must stay collapsed (S5)!
+    await wrapper.get('[data-scenario-id="monthly"] button').trigger('click')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
-    expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $1,025.00 to Undergraduate loan today')
-    expect(wrapper.get('.subset-banner').text()).toContain('Excluding your $100.00/mo extra')
+    expect(wrapper.get('.subset-banner').text()).toContain('Excluding your $5,000.00 one-time payment')
+    expect(wrapper.find('[data-scenario-id="one-time"]').exists()).toBe(false)
+    expect(wrapper.get('[data-scenario-id="combined"] button').text()).toBe('Pay off today ($1,525.00)')
+
+    // Return cleanly to Pay off today
+    await wrapper.get('[data-scenario-id="combined"] button').trigger('click')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
   })
 
-  it('exposes budget full-payoff preview on incomplete two-loan $0-minimum portfolios when cash covers both (S4)', async () => {
+  it('automatically pays off two $0-minimum loans when cash covers both via spillover', async () => {
     const zeroA: LoanRecord = { ...loan, monthlyPaymentCents: 0 }
     const zeroB: LoanRecord = { ...other, monthlyPaymentCents: 0 }
     render([zeroA, zeroB])
     await oneTime('5000')
-    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-incomplete')
-    expect(wrapper.get('.plan-action-button').text()).toBe('Preview paying off both loans today')
-    await wrapper.get('.plan-action-button').trigger('click')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Pay $1,525.00 across both loans today')
+  })
+
+  it('hides the Strategy row for a single loan and applies Rollover ON + Snowball from the Strategy sheet for multi-loan portfolios', async () => {
+    render([loan])
+    expect(wrapper.find('[data-testid="strategy-trigger"]').exists()).toBe(false)
+    wrapper.unmount()
+
+    render([loan, other])
+    const trigger = wrapper.get('[data-testid="strategy-trigger"]')
+    expect(trigger.text()).toContain('Auto')
+    expect(trigger.text()).toContain('Rollover off')
+
+    // Open Strategy sheet, turn Rollover ON at $0 extra, and Apply
+    await trigger.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="strategy-dialog"]').exists()).toBe(true)
+    await wrapper.get('[data-testid="strategy-rollover-switch"]').trigger('click')
+    await wrapper.get('[data-testid="strategy-apply"]').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.get('[data-testid="strategy-trigger"]').text()).toContain('Rollover on')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
+    expect(wrapper.get('#payment-plan-heading').text()).toContain('Keep paying')
+
+    // Reset restores Auto + Rollover off + idle
+    await wrapper.get('.reset-extras').trigger('click')
+    expect(wrapper.get('[data-testid="strategy-trigger"]').text()).toContain('Rollover off')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
   })
 
   it('hides scenario comparison while goal is busy and recomputes current amounts if goal is canceled without amount change (S6)', async () => {
@@ -809,7 +826,7 @@ describe('guided payment exploration', () => {
           const { request } = data as { request: { goalMonth: string } }
           setTimeout(() => {
             if (request.goalMonth === '2025-03') {
-              this.onmessage?.({ data: { result: { extraMonthlyCents: 10000, payoffDate: '2025-03-15' } } } as MessageEvent)
+              this.onmessage?.({ data: { result: { status: 'found', extraMonthlyCents: 10000, payoffDate: '2025-03-15', requestedGoalMonth: '2025-03', isCurrentMonthPayoff: false } } } as MessageEvent)
             } else {
               this.onmessage?.({ data: { error: 'This date cannot be reached.' } } as MessageEvent)
             }
@@ -861,7 +878,7 @@ describe('guided payment exploration', () => {
           const { request } = data as { request: { goalMonth: string } }
           setTimeout(() => {
             if (request.goalMonth === '2025-03') {
-              this.onmessage?.({ data: { result: { extraMonthlyCents: 10000, payoffDate: '2025-03-15' } } } as MessageEvent)
+              this.onmessage?.({ data: { result: { status: 'found', extraMonthlyCents: 10000, payoffDate: '2025-03-15', requestedGoalMonth: '2025-03', isCurrentMonthPayoff: false } } } as MessageEvent)
             } else {
               this.onmessage?.({ data: { error: 'This date cannot be reached.' } } as MessageEvent)
             }
@@ -911,7 +928,7 @@ describe('guided payment exploration', () => {
       postMessage(data: unknown) {
         if (this.isGoal) {
           setTimeout(() => {
-            this.onmessage?.({ data: { result: { extraMonthlyCents: 10000, payoffDate: '2025-03-15' } } } as MessageEvent)
+            this.onmessage?.({ data: { result: { status: 'found', extraMonthlyCents: 10000, payoffDate: '2025-03-15', requestedGoalMonth: '2025-03', isCurrentMonthPayoff: false } } } as MessageEvent)
           }, 0)
         } else {
           const req = data as PaymentRecommendationWorkerRequest
@@ -970,5 +987,22 @@ describe('guided payment exploration', () => {
 
     expect(wrapper.find('dialog.month-dialog').exists()).toBe(true)
     expect(input.attributes('aria-invalid')).toBe('true')
+  })
+
+  it('shows Rollover only comparison when lump sum and rollover are active with $0 extra monthly (S10)', async () => {
+    render([loan, other])
+    await oneTime('100')
+    await wrapper.get('[data-testid="strategy-trigger"]').trigger('click')
+    await wrapper.get('[data-testid="strategy-rollover-switch"]').trigger('click')
+    await wrapper.get('[data-testid="strategy-apply"]').trigger('click')
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('.plan-comparison').exists()).toBe(true)
+    const monthlyBtn = wrapper.get('[data-scenario-id="monthly"] button')
+    expect(monthlyBtn.text()).toBe('Rollover only')
+    await monthlyBtn.trigger('click')
+    expect(wrapper.text()).toContain('Excluding your $100.00 one-time payment')
+    await wrapper.get('.subset-back-button').trigger('click')
+    expect(wrapper.get('#payment-plan-heading').text()).toContain('Send $100.00')
   })
 })

@@ -3,7 +3,6 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { recommendPayments } from '../domain/paymentRecommendations'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
-import { payoffToday } from '../domain/payoffToday'
 import { projectPortfolio, type LoanRecord } from '../domain/portfolio'
 import { money } from '../format'
 import { buildActionPlan, type ActionPlanInput } from '../presenters/actionPlan'
@@ -48,7 +47,7 @@ function mountActionSurface(
     ...overrides,
   })
   const Harness = defineComponent({
-    emits: ['inspectLoan', 'reviewMinimums', 'includeAll', 'viewPlan', 'previewFullPayoff', 'exitFullPayoff', 'backToCombined'],
+    emits: ['inspectLoan', 'reviewMinimums', 'includeAll', 'viewPlan', 'backToCombined'],
     setup(_, { emit }) {
       return () => h('div', [
         h(PaymentActionCard, {
@@ -62,8 +61,6 @@ function mountActionSurface(
           ? h(PaymentInstructionsCard, {
               model: plan.instructions,
               onInspectLoan: (id: string) => emit('inspectLoan', id),
-              onPreviewFullPayoff: () => emit('previewFullPayoff'),
-              onExitFullPayoff: () => emit('exitFullPayoff'),
               onBackToCombined: () => emit('backToCombined'),
             }, activeRecommendation
               ? {
@@ -143,15 +140,14 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     wrapper.unmount()
   })
 
-  it('caps the displayed payment at the amount applied and emits budget full-payoff preview intent', async () => {
+  it('automatically transitions to full payoff today when a lump sum spills across all loans with leftover cash', () => {
     const other: LoanRecord = { ...loan, id: 'loan-b', name: 'Loan B', principalCents: 50000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 25000 }
-    const quote = payoffToday([loan, other], loan.balanceDate)
-    const { wrapper } = mountActionSurface([loan, other], { oneTimeCents: 200000 }, 'one-time', { payoffTodayTotalCents: quote.totalCents })
-    expect(wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Send $1,025.00 to Loan A')
-    expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $1,025.00 to Loan A today')
-    expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$975.00 left over')
-    await wrapper.get('.plan-action-button').trigger('click')
-    expect(wrapper.emitted('previewFullPayoff')).toHaveLength(1)
+    const { wrapper } = mountActionSurface([loan, other], { oneTimeCents: 200000 }, 'one-time')
+    expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
+    expect(wrapper.get('#action-heading').text()).toBe('Debt-free today')
+    expect(wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Pay $1,525.00 across both loans')
+    expect(wrapper.get('#payment-plan-heading').text()).toBe('Pay $1,525.00 across both loans today')
+    expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$475.00 of your $2,000.00 is left over.')
     wrapper.unmount()
   })
 
@@ -186,14 +182,15 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     wrapper.unmount()
   })
 
-  it('uses applied amounts in pairwise copy when the winner caps the one-time budget and labels monthly strategy rows with Plan interest', () => {
-    const smallLower: LoanRecord = { ...loan, id: 'loan-x', name: 'Loan X', principalCents: 10_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 500 }
-    const largeHigher: LoanRecord = { ...loan, id: 'loan-y', name: 'Loan Y', principalCents: 40_000, accruedInterestCents: 0, annualRatePercent: 7, monthlyPaymentCents: 40_000 }
-    const capped = mountActionSurface([smallLower, largeHigher], { oneTimeCents: 50_000 }, 'one-time')
-    expect(capped.wrapper.get('#payment-plan-heading').text()).toBe('Send $100.00 to Loan X today')
-    expect(capped.wrapper.get('[data-testid="pairwise-explanation"]').text()).toContain('Sending $100.00 to Loan X')
-    expect(capped.wrapper.get('[data-testid="pairwise-explanation"]').text()).not.toContain('Sending $500.00 to Loan X')
-    capped.wrapper.unmount()
+  it('renders multi-loan spillover recipients with Pays off pills and labels monthly strategy rows with Plan interest', () => {
+    const loanA: LoanRecord = { ...loan, id: 'loan-x', name: 'Loan X', principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 6.8, monthlyPaymentCents: 13_000 }
+    const loanB: LoanRecord = { ...loan, id: 'loan-y', name: 'Loan Y', principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 5.5, monthlyPaymentCents: 12_000 }
+    const split = mountActionSurface([loanA, loanB], { oneTimeCents: 1_000_000 }, 'one-time')
+    expect(split.wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Split $10,000.00 across 2 loans')
+    expect(split.wrapper.get('#payment-plan-heading').text()).toBe('Split $10,000.00 across 2 loans today')
+    expect(split.wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('Pays off')
+    expect(split.wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$2,000.00 left')
+    split.wrapper.unmount()
 
     const monthly = mountActionSurface(
       [
@@ -205,6 +202,163 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     )
     expect(monthly.wrapper.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Plan interest:')
     monthly.wrapper.unmount()
+
+    // S4: Accrued interest since balanceDate can push a single-loan lump sum above saved balance without spilling over
+    const accruedWinner: LoanRecord = {
+      ...loan,
+      id: 'acc-low',
+      name: 'Loan Low',
+      principalCents: 100_000,
+      accruedInterestCents: 0,
+      annualRatePercent: 6,
+      monthlyPaymentCents: 2_000,
+      balanceDate: '2025-01-01',
+      nextPaymentDate: '2025-04-01',
+    }
+    const accruedHigher: LoanRecord = {
+      ...loan,
+      id: 'acc-high',
+      name: 'Loan High',
+      principalCents: 100_000,
+      accruedInterestCents: 0,
+      annualRatePercent: 7,
+      monthlyPaymentCents: 50_000,
+      balanceDate: '2025-01-01',
+      nextPaymentDate: '2025-04-01',
+    }
+    const accruedRec = recommendPayments([accruedWinner, accruedHigher], {
+      oneTimeCents: 100_500,
+      extraMonthlyCents: 0,
+      date: '2025-03-01',
+      rollFreedMinimums: false,
+    }).plans['one-time']!
+    expect(accruedRec.oneTimePlan.allocations).toHaveLength(1)
+    const accruedModel = buildActionPlan({
+      allSortedLoans: [accruedWinner, accruedHigher],
+      includedLoans: [accruedWinner, accruedHigher],
+      baselinePortfolio: projectPortfolio([accruedWinner, accruedHigher]),
+      warningLoanCount: 0,
+      activeRecommendation: accruedRec,
+      selected: 'one-time',
+      fullPayoff: null,
+      fullPayoffSource: null,
+      payoffTodayTotalCents: null,
+      hasInvalidDraft: false,
+      invalidMessage: undefined,
+      unavailableMessage: undefined,
+      goalBusy: false,
+      isUpdating: false,
+      disabledOneTimeCents: 0,
+      disabledMonthlyCents: 0,
+    })
+    const accruedSurface = mount(PaymentRecommendationDetails, {
+      props: {
+        recommendation: accruedRec,
+        selected: 'one-time',
+        embedded: true,
+        ordinals: accruedModel.ordinals,
+        explanation: accruedModel.explanation,
+      },
+      attachTo: document.body,
+    })
+    expect(accruedSurface.get('[data-testid="pairwise-explanation"]').text()).not.toContain('starting $1,005.00')
+    expect(accruedSurface.get('[data-testid="pairwise-explanation"]').text()).not.toContain('spills over')
+    accruedSurface.unmount()
+
+    // S8: Auto winner using a targeted recurring policy labels it by loan name (not "Highest rate first")
+    const targetRec = recommendPayments(
+      [
+        { ...loan, id: 't-high', name: 'High Fast', principalCents: 100_000, accruedInterestCents: 0, annualRatePercent: 8, monthlyPaymentCents: 50_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' },
+        { ...loan, id: 't-mid', name: 'Mid Slow', principalCents: 500_000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 5_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' },
+        { ...loan, id: 't-small', name: 'Tiny Zero', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 1, monthlyPaymentCents: 2_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' },
+      ],
+      { oneTimeCents: 0, extraMonthlyCents: 10_000, date: '2025-01-01', preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: false } },
+    ).plans.monthly!
+    const targetRecModel = buildActionPlan({
+      allSortedLoans: targetRec.result.oneTime.baseline.loans.map((l) => l.loan),
+      includedLoans: targetRec.result.oneTime.baseline.loans.map((l) => l.loan),
+      baselinePortfolio: targetRec.result.oneTime.baseline,
+      warningLoanCount: 0,
+      activeRecommendation: targetRec,
+      selected: 'monthly',
+      fullPayoff: null,
+      fullPayoffSource: null,
+      payoffTodayTotalCents: null,
+      hasInvalidDraft: false,
+      invalidMessage: undefined,
+      unavailableMessage: undefined,
+      goalBusy: false,
+      isUpdating: false,
+      disabledOneTimeCents: 0,
+      disabledMonthlyCents: 0,
+    })
+    const targetSurface = mount(PaymentRecommendationDetails, {
+      props: {
+        recommendation: targetRec,
+        selected: 'monthly',
+        embedded: true,
+        ordinals: targetRecModel.ordinals,
+        explanation: targetRecModel.explanation,
+      },
+      attachTo: document.body,
+    })
+    expect(targetRec.option.recurringPolicy).toEqual({ kind: 'target-loan', loanId: 't-mid' })
+    expect(targetSurface.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Mid Slow first')
+    expect(targetSurface.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Highest rate first')
+    targetSurface.unmount()
+
+    // S9: Snowball spillover and pinned spillover starting on the same small loan get distinct labels & keys
+    const smallStart: LoanRecord = { ...loan, id: 'sp-small', name: 'Small Loan', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 4, monthlyPaymentCents: 2_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const midSecond: LoanRecord = { ...loan, id: 'sp-mid', name: 'Mid Loan', principalCents: 100_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 5_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const highThird: LoanRecord = { ...loan, id: 'sp-high', name: 'High Loan', principalCents: 200_000, accruedInterestCents: 0, annualRatePercent: 9, monthlyPaymentCents: 5_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const spillDupRec = recommendPayments([smallStart, midSecond, highThird], {
+      oneTimeCents: 100_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: false },
+    }).plans['one-time']!
+    const spillDupSurface = mount(PaymentRecommendationDetails, {
+      props: { recommendation: spillDupRec, selected: 'one-time', embedded: true },
+      attachTo: document.body,
+    })
+    const allRowsText = spillDupSurface.findAll('.all-options-list .row-loan strong').map((n) => n.text())
+    expect(allRowsText).toContain('Small Loan (smallest balance next)')
+    expect(allRowsText).toContain('Small Loan (highest rate next)')
+    spillDupSurface.unmount()
+
+    // S9 with rollover ON: one-time options that differ by rollover policy include the recurring policy in labels
+    const rollDupRec = recommendPayments([smallStart, midSecond, highThird], {
+      oneTimeCents: 50_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+    }).plans['one-time']!
+    const rollDupSurface = mount(PaymentRecommendationDetails, {
+      props: { recommendation: rollDupRec, selected: 'one-time', embedded: true },
+      attachTo: document.body,
+    })
+    const rollRowsText = rollDupSurface.findAll('.all-options-list .row-loan strong').map((n) => n.text())
+    expect(new Set(rollRowsText).size).toBe(rollRowsText.length)
+    expect(rollRowsText.some((text) => text.includes('today · Highest rate first'))).toBe(true)
+    rollDupSurface.unmount()
+
+    // S13: Multi-loan rollover plan where all strategies produce identical schedules does not say "There's one loan"
+    const identicalA: LoanRecord = { ...loan, id: 'eq-a', name: 'Equal A', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 10_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const identicalB: LoanRecord = { ...loan, id: 'eq-b', name: 'Equal B', principalCents: 50_000, accruedInterestCents: 0, annualRatePercent: 5, monthlyPaymentCents: 10_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01' }
+    const identicalRec = recommendPayments([identicalA, identicalB], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+    }).plans.monthly!
+    expect(identicalRec.alternatives).toHaveLength(1)
+    const identicalSurface = mount(PaymentRecommendationDetails, {
+      props: { recommendation: identicalRec, selected: 'monthly', embedded: true },
+      attachTo: document.body,
+    })
+    expect(identicalSurface.text()).not.toContain('There’s one loan in this view')
+    expect(identicalSurface.text()).toContain('Every compared strategy produces the same modeled payment schedule')
+    identicalSurface.unmount()
   })
 
   it('renders combined two-row plan, subset banner, and emits user navigation intents', async () => {

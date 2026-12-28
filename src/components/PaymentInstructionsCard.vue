@@ -6,8 +6,6 @@ import type { PaymentInstructionsModel } from '../presenters/actionPlan'
 defineProps<{ model: PaymentInstructionsModel }>()
 const emit = defineEmits<{
   inspectLoan: [loanId: string]
-  previewFullPayoff: []
-  exitFullPayoff: []
   backToCombined: []
 }>()
 
@@ -86,7 +84,13 @@ defineExpose({ focusPlan })
           </div>
           <ul v-if="step.recipients.length > 1" class="split-list">
             <li v-for="recipient in step.recipients" :key="recipient.loanId">
-              <span>{{ recipient.loanName }} — <strong>{{ money(recipient.amountCents) }}</strong></span>
+              <span class="split-item-copy">
+                <span>{{ recipient.loanName }} — <strong>{{ money(recipient.amountCents) }}</strong></span>
+                <span v-if="recipient.paidOff" class="pays-off-pill inline-pill">Pays off</span>
+                <span v-else-if="recipient.balanceAfterCents !== undefined && recipient.balanceAfterCents > 0" class="split-item-remaining">
+                  {{ money(recipient.balanceAfterCents) }} left
+                </span>
+              </span>
               <button class="view-loan-button compact" type="button" @click="emit('inspectLoan', recipient.loanId)">
                 View <span aria-hidden="true">›</span>
               </button>
@@ -111,24 +115,6 @@ defineExpose({ focusPlan })
       </ul>
 
       <p v-for="note in model.notes" :key="note" class="plan-note">{{ note }}</p>
-
-      <button
-        v-if="model.previewFullPayoffCta"
-        class="plan-action-button"
-        type="button"
-        @click="emit('previewFullPayoff')"
-      >
-        {{ model.previewFullPayoffCta }}
-      </button>
-
-      <button
-        v-if="model.showExitBudgetFullPayoff"
-        class="plan-action-button"
-        type="button"
-        @click="emit('exitFullPayoff')"
-      >
-        Back to single-loan preview
-      </button>
 
       <p v-if="model.tieNote" class="plan-note">{{ model.tieNote }}</p>
       <p v-if="model.tradeoffNote" class="plan-tradeoff">{{ model.tradeoffNote }}</p>
@@ -373,6 +359,18 @@ defineExpose({ focusPlan })
 .split-list strong,
 .inline-payoff-list strong {
   color: var(--text);
+}
+
+.split-item-copy {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.split-item-remaining {
+  font-size: var(--font-xs);
+  color: var(--text-muted);
 }
 
 .view-loan-button {

@@ -31,7 +31,7 @@ onMounted(() => {
   const selector = props.initialFocus === 'payment' ? '#monthly-payment' : '#loan-name'
   const field = dialog.value?.querySelector<HTMLInputElement>(selector)
     ?? dialog.value?.querySelector<HTMLInputElement>('#loan-name')
-  field?.focus()
+  field?.focus(props.initialFocus === 'payment' ? undefined : { preventScroll: true })
   if (props.initialFocus === 'payment' && field && (parseMoney(field.value) ?? 0) > 0) {
     field.select()
   }
