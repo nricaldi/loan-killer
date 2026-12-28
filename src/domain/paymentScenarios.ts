@@ -1,7 +1,24 @@
 import { daysBetween } from './dates'
-import { compareOneTimePayment, oneTimePaymentAvailability, type OneTimePaymentComparison, type PayoffSavings } from './oneTimePayment'
+import {
+  allocateOneTimeSpillover,
+  compareOneTimePayment,
+  oneTimePaymentAvailability,
+  planToTargetedPayments,
+  type OneTimePaymentComparison,
+  type OneTimePaymentPlan,
+  type PayoffSavings,
+} from './oneTimePayment'
 import type { LoanRecord, PortfolioProjection } from './portfolio'
-import { createRecurringPaymentCalendar, createRecurringPaymentProjector, recurringStartDate, strategyNames, validateRepaymentStrategy, type RepaymentStrategy } from './recurringPayments'
+import {
+  createRecurringPaymentProjector,
+  materializeRecurringProjection,
+  recurringStartDate,
+  strategyNames,
+  validateRepaymentStrategy,
+  type PreparedCalendar,
+  type RecurringPolicy,
+  type RepaymentStrategy,
+} from './recurringPayments'
 
 export type ScenarioId = 'minimum' | 'one-time' | 'monthly' | 'combined'
 export type ExtraScenarioId = Exclude<ScenarioId, 'minimum'>
@@ -20,6 +37,7 @@ export interface PaymentScenarioRequest {
   date: string
   rollFreedMinimums?: boolean
   strategy?: RepaymentStrategy
+  recurringPolicy?: RecurringPolicy
 }
 
 export interface StrategyProjection {
@@ -32,19 +50,50 @@ export interface StrategyProjection {
 export interface PaymentScenarios {
   request: PaymentScenarioRequest & { strategy: RepaymentStrategy }
   oneTime: OneTimePaymentComparison
+  oneTimePlan?: OneTimePaymentPlan
   scenarios: PaymentScenario[]
   monthlyBudgetCents: number
   recurringStartDate: string
   strategies: StrategyProjection[]
 }
 
+export function buildPaymentScenario(
+  id: ScenarioId,
+  label: string,
+  portfolio: PortfolioProjection,
+  baseline: PortfolioProjection,
+): PaymentScenario {
+  const baseProj = baseline.projection
+  const proj = portfolio.projection
+  return {
+    id,
+    label,
+    portfolio,
+    savings: baseProj.status === 'paid-off' && proj.status === 'paid-off'
+      ? {
+          interestCents: baseProj.remainingInterestCents - proj.remainingInterestCents,
+          days: daysBetween(proj.payoffDate, baseProj.payoffDate),
+        }
+      : null,
+  }
+}
+
 export function comparePaymentScenarios(loans: readonly LoanRecord[], request: PaymentScenarioRequest): PaymentScenarios {
-  return createPaymentScenarioComparer(loans, { date: request.date, extraMonthlyCents: request.extraMonthlyCents, rollFreedMinimums: request.rollFreedMinimums })(request)
+  return createPaymentScenarioComparer(loans, {
+    date: request.date,
+    extraMonthlyCents: request.extraMonthlyCents,
+    rollFreedMinimums: request.rollFreedMinimums,
+  })(request)
 }
 
 export function createPaymentScenarioComparer(
   loans: readonly LoanRecord[],
-  shared: { date: string; extraMonthlyCents: number; rollFreedMinimums?: boolean; calendar?: ReturnType<typeof createRecurringPaymentCalendar> },
+  shared: {
+    date: string
+    extraMonthlyCents: number
+    rollFreedMinimums?: boolean
+    calendar?: () => PreparedCalendar
+  },
 ) {
   const snapshot = loans.map((loan) => ({ ...loan }))
   const { calendar, ...captured } = { ...shared }
@@ -53,7 +102,7 @@ export function createPaymentScenarioComparer(
   const monthlyCache = new Map<RepaymentStrategy, PortfolioProjection>()
   return (input: { loanId: string; oneTimeCents: number; strategy?: RepaymentStrategy }): PaymentScenarios => {
     const request = { ...input, ...captured, rollFreedMinimums }
-    return compareWithProjector(snapshot, request, project, monthlyCache)
+    return compareWithProjector(snapshot, request, project, monthlyCache, calendar)
   }
 }
 
@@ -62,6 +111,7 @@ function compareWithProjector(
   request: PaymentScenarioRequest,
   project: ReturnType<typeof createRecurringPaymentProjector>,
   monthlyCache: Map<RepaymentStrategy, PortfolioProjection>,
+  calendar?: () => PreparedCalendar,
 ): PaymentScenarios {
   const strategy = request.strategy ?? 'highest-rate'
   validateRepaymentStrategy(strategy)
@@ -70,32 +120,35 @@ function compareWithProjector(
   const oneTime = compareOneTimePayment(loans, { loanId: request.loanId, amountCents: request.oneTimeCents, date: request.date })
   const start = recurringStartDate(loans)
   if (!start) throw new Error('Add a loan before comparing payments.')
-  const baseline = oneTime.baseline.projection
+  const rollFreed = request.rollFreedMinimums ?? true
+  const oneTimePlan = allocateOneTimeSpillover(loans, request.oneTimeCents, request.date, { kind: 'target-loan', loanId: request.loanId })
+  const effectiveRoll = rollFreed && loans.length > 1
 
-  function plan(id: ScenarioId, label: string, portfolio: PortfolioProjection): PaymentScenario {
-    return {
-      id, label, portfolio,
-      savings: baseline.status === 'paid-off' && portfolio.projection.status === 'paid-off'
-        ? {
-            interestCents: baseline.remainingInterestCents - portfolio.projection.remainingInterestCents,
-            days: daysBetween(portfolio.projection.payoffDate, baseline.payoffDate),
-          }
-        : null,
-    }
-  }
+  const oneTimePortfolio = effectiveRoll && request.oneTimeCents > 0
+    ? materializeRecurringProjection(loans, {
+        extraMonthlyCents: 0,
+        extraPayments: planToTargetedPayments(oneTimePlan),
+        policy: strategy,
+        rollFreedMinimums: true,
+        calendar,
+      })!.portfolio
+    : oneTime.scenario
 
   const strategies: StrategyProjection[] = (['highest-rate', 'smallest-balance'] as const).map((choice) => {
     const monthly = monthlyCache.get(choice) ?? project(undefined, choice)
     if (!monthly) throw new Error('Add a loan before comparing payments.')
     monthlyCache.set(choice, monthly)
-    const combined = request.extraMonthlyCents === 0 ? oneTime.scenario
-      : request.oneTimeCents === 0 ? monthly : project(oneTime.payment, choice)
+    const combined = request.extraMonthlyCents === 0 && !effectiveRoll
+      ? oneTime.scenario
+      : request.oneTimeCents === 0
+        ? monthly
+        : project(oneTime.payment, choice)
     if (!combined) throw new Error('Add a loan before comparing payments.')
     return {
       strategy: choice,
       label: strategyNames[choice],
-      monthly: plan('monthly', 'Extra monthly only', monthly),
-      combined: plan('combined', 'One-time + monthly', combined),
+      monthly: buildPaymentScenario('monthly', 'Extra monthly only', monthly, oneTime.baseline),
+      combined: buildPaymentScenario('combined', 'One-time + monthly', combined, oneTime.baseline),
     }
   })
   const chosen = strategies.find((projection) => projection.strategy === strategy)
@@ -103,10 +156,16 @@ function compareWithProjector(
   return {
     request: { ...request, strategy },
     oneTime,
+    oneTimePlan,
     monthlyBudgetCents: oneTime.baseline.monthlyPaymentCents + request.extraMonthlyCents,
     recurringStartDate: start,
     strategies,
-    scenarios: [plan('minimum', 'Minimum only', oneTime.baseline), plan('one-time', 'One-time only', oneTime.scenario), chosen.monthly, chosen.combined],
+    scenarios: [
+      buildPaymentScenario('minimum', 'Minimum only', oneTime.baseline, oneTime.baseline),
+      buildPaymentScenario('one-time', 'One-time only', oneTimePortfolio, oneTime.baseline),
+      chosen.monthly,
+      chosen.combined,
+    ],
   }
 }
 

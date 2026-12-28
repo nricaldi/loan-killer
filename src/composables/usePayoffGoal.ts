@@ -1,7 +1,9 @@
 import { onBeforeUnmount } from 'vue'
-import { payoffGoalSearch, type PayoffGoalRequest } from '../domain/payoffGoal'
+import { payoffGoalSearch, type PayoffGoalOutcome, type PayoffGoalRequest } from '../domain/payoffGoal'
 import type { LoanRecord } from '../domain/portfolio'
 import type { PayoffGoalResult } from '../domain/simulatorState'
+
+const NOT_FOUND_MESSAGE = 'We couldn’t find a monthly amount that reaches this date with your current strategy. Try a later month or another strategy.'
 
 export interface PayoffGoalJob {
   generation: number
@@ -35,11 +37,16 @@ export function usePayoffGoal() {
     activeGeneration = job.generation
     const { generation, loans, request, onResult, onFailure } = job
 
-    function finish(message: { result?: PayoffGoalResult | null; error?: string }) {
+    function finish(message: { result?: PayoffGoalOutcome | null; error?: string }) {
       if (activeGeneration !== generation) return
       activeGeneration = null
-      if (message.result) onResult(generation, message.result)
-      else onFailure(generation, message.error)
+      if (message.result?.status === 'found') {
+        onResult(generation, message.result)
+      } else if (message.result?.status === 'not-found') {
+        onFailure(generation, NOT_FOUND_MESSAGE)
+      } else {
+        onFailure(generation, message.error)
+      }
     }
 
     let fallbackStarted = false
@@ -72,7 +79,7 @@ export function usePayoffGoal() {
       }
       try {
         const instance = worker ??= new Worker(new URL('../workers/payoffGoal.worker.ts', import.meta.url), { type: 'module' })
-        instance.onmessage = (event: MessageEvent<{ result?: PayoffGoalResult | null; error?: string }>) => {
+        instance.onmessage = (event: MessageEvent<{ result?: PayoffGoalOutcome | null; error?: string }>) => {
           finish(event.data)
         }
         instance.onerror = (event: ErrorEvent) => {

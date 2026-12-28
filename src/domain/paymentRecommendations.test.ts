@@ -68,7 +68,7 @@ describe('automatic payment recommendations', () => {
   it('prefers a complete estimate over an unavailable lifetime cost', () => {
     const { plans } = recommendPayments([
       { ...large, monthlyPaymentCents: 1 }, { ...small, annualRatePercent: 0 },
-    ], { oneTimeCents: 200000, extraMonthlyCents: 0, date })
+    ], { oneTimeCents: 100000, extraMonthlyCents: 0, date })
     expect(plans['one-time']!.option.loanId).toBe('a')
     expect(plans['one-time']!.option.payoffDate).not.toBeNull()
     expect(plans['one-time']!.alternatives[1]!.interestCents).toBeNull()
@@ -148,5 +148,77 @@ describe('reused recommendation calendars', () => {
     const second = compare({ loanId: 'b', oneTimeCents: 20000, strategy: 'smallest-balance' })
     expect(first).toEqual(comparePaymentScenarios([large, small], { date, extraMonthlyCents: 5000, loanId: 'a', oneTimeCents: 10000 }))
     expect(second).toEqual(comparePaymentScenarios([large, small], { date, extraMonthlyCents: 5000, loanId: 'b', oneTimeCents: 20000, strategy: 'smallest-balance' }))
+  })
+})
+
+describe('strategy preferences, Auto benchmark, spillover, and pure rollover', () => {
+  const gradPlus: LoanRecord = {
+    id: 'grad-plus', name: 'Grad PLUS', fromExample: false, type: 'unsubsidized',
+    principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 6.8, monthlyPaymentCents: 13_000,
+    balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01',
+  }
+  const unsubB: LoanRecord = {
+    ...gradPlus, id: 'unsub-b', name: 'Direct Unsub B', principalCents: 600_000, annualRatePercent: 5.5, monthlyPaymentCents: 12_000,
+  }
+  const subC: LoanRecord = {
+    ...gradPlus, id: 'sub-c', name: 'Direct Sub C', principalCents: 420_000, annualRatePercent: 4.2, monthlyPaymentCents: 15_500,
+  }
+
+  it('spills $10,000 across two $6,000 loans and produces zero unused cash', () => {
+    const rec = recommendPayments([gradPlus, unsubB, subC], {
+      oneTimeCents: 1_000_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: false },
+    }).plans['one-time']!
+    expect(rec.oneTimePlan.totalAppliedCents).toBe(1_000_000)
+    expect(rec.oneTimePlan.unusedCents).toBe(0)
+    expect(rec.oneTimePlan.allocations.map((a) => [a.loanId, a.appliedCents, a.paidOff])).toEqual([
+      ['grad-plus', 600_000, true],
+      ['unsub-b', 400_000, false],
+    ])
+  })
+
+  it('guarantees Auto is never beaten by Avalanche, Snowball, or any Target Loan under identical settings', () => {
+    const loans = [gradPlus, unsubB, subC]
+    for (const rollFreedMinimums of [false, true]) {
+      const auto = recommendPayments(loans, {
+        oneTimeCents: 200_000,
+        extraMonthlyCents: 20_000,
+        date: '2025-01-01',
+        preferences: { strategy: { kind: 'auto' }, rollFreedMinimums },
+      }).plans.combined!
+
+      const manualStrategies = [
+        { kind: 'highest-rate' as const },
+        { kind: 'smallest-balance' as const },
+        ...loans.map((l) => ({ kind: 'target-loan' as const, loanId: l.id })),
+      ]
+      for (const strategy of manualStrategies) {
+        const manual = recommendPayments(loans, {
+          oneTimeCents: 200_000,
+          extraMonthlyCents: 20_000,
+          date: '2025-01-01',
+          preferences: { strategy, rollFreedMinimums },
+        }).plans.combined!
+        expect(manual.autoBenchmark).not.toBeNull()
+        expect(manual.autoBenchmark!.option.interestCents).toBe(auto.option.interestCents)
+        expect(manual.option.interestCents!).toBeGreaterThanOrEqual(auto.option.interestCents!)
+      }
+    }
+  })
+
+  it('supports pure $0-extra rollover plans with explicit rollover events', () => {
+    const rec = recommendPayments([gradPlus, unsubB, subC], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+    }).plans.monthly!
+    expect(rec.firstMonthlyPayments).toEqual([])
+    const firstRedirect = rec.recurringExtraEvents.find((event) => event.appliedRolloverCents > 0)
+    expect(firstRedirect).toBeDefined()
+    expect(firstRedirect!.rolloverSources[0]?.loanId).toBe('sub-c')
+    expect(firstRedirect!.allocations[0]?.loanId).toBe('grad-plus')
   })
 })

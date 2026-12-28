@@ -1,15 +1,25 @@
 import { parseMoney } from './loanForm'
-import { oneTimePaymentAvailability } from './oneTimePayment'
-import type { PaymentRecommendation, PaymentRecommendations } from './paymentRecommendations'
+import {
+  DEFAULT_PLAN_PREFERENCES,
+  oneTimePaymentAvailability,
+  type PlanPreferences,
+  type StrategyPreference,
+} from './oneTimePayment'
+import {
+  effectivePreferences,
+  normalizePlanPreferences,
+  type PaymentRecommendation,
+  type PaymentRecommendations,
+} from './paymentRecommendations'
 import type { ExtraScenarioId } from './paymentScenarios'
-import { goalMonthEnd, type monthlyExtraForGoal, type PayoffGoalRequest } from './payoffGoal'
+import { goalMonthEnd, type PayoffGoalFound, type PayoffGoalRequest } from './payoffGoal'
 import { payoffToday } from './payoffToday'
-import { loanTermsKey, projectPortfolio, type LoanRecord, type PortfolioProjection } from './portfolio'
+import { loanTermsKey, type LoanRecord } from './portfolio'
 
 export type SavingCardKind = 'one-time' | 'monthly'
 export type ExtraChangeSource = 'input' | 'nudge' | 'ruler' | 'blur'
 export type ComparisonScheduleMode = 'immediate' | 'debounced' | 'deferred'
-export type FullPayoffSource = 'goal' | 'budget'
+export type FullPayoffSource = 'goal'
 
 export interface SavingCard {
   readonly id: number
@@ -40,6 +50,8 @@ export interface AcceptedGoal {
   readonly oneTimeCents: number
   readonly extraMonthlyCents: number
   readonly payoffBy: string
+  readonly requestedGoalMonth: string
+  readonly preferences: PlanPreferences
 }
 
 export interface LastValidRequest {
@@ -47,6 +59,7 @@ export interface LastValidRequest {
   readonly extraMonthlyCents: number
   readonly usedFullPayoffSource: FullPayoffSource | null
   readonly payoffBy?: string
+  readonly preferences: PlanPreferences
 }
 
 export interface ComparisonRequestSpec {
@@ -55,6 +68,7 @@ export interface ComparisonRequestSpec {
   readonly date: string
   readonly payoffBy?: string
   readonly rollFreedMinimums: boolean
+  readonly preferences: PlanPreferences
 }
 
 export type SimulatorMode =
@@ -70,12 +84,6 @@ export type SimulatorMode =
       readonly kind: 'full-payoff-goal'
       readonly quote: FullPayoffQuote | null
       readonly preFullPayoff: FullPayoffSnapshot | null
-      readonly recommendations: PaymentRecommendations | null
-      readonly selected: ExtraScenarioId
-    }
-  | {
-      readonly kind: 'full-payoff-budget'
-      readonly quote: FullPayoffQuote | null
       readonly recommendations: PaymentRecommendations | null
       readonly selected: ExtraScenarioId
     }
@@ -115,6 +123,9 @@ export type ComparisonState =
 
 export interface SimulatorState {
   readonly cards: readonly SavingCard[]
+  readonly preferences: PlanPreferences
+  readonly preferenceNotice: string
+  readonly earlyGoalNotice: string
   readonly mode: SimulatorMode
   readonly goalSearch: GoalSearchState
   readonly comparison: ComparisonState
@@ -130,11 +141,12 @@ export interface SimulatorState {
   readonly lastLoanTermsKey: string
 }
 
-export type PayoffGoalResult = NonNullable<ReturnType<typeof monthlyExtraForGoal>>
+export type PayoffGoalResult = PayoffGoalFound
 
 export type SimulatorEvent =
   | { readonly type: 'AmountEdited'; readonly cardId: number; readonly value: string; readonly source: ExtraChangeSource }
   | { readonly type: 'CardToggled'; readonly cardId: number }
+  | { readonly type: 'PlanPreferencesApplied'; readonly preferences: PlanPreferences }
   | { readonly type: 'DraggingChanged'; readonly active: boolean }
   | { readonly type: 'ComparisonFlushed' }
   | { readonly type: 'StopMotion' }
@@ -144,8 +156,6 @@ export type SimulatorEvent =
   | { readonly type: 'GoalFailed'; readonly generation: number; readonly message?: string }
   | { readonly type: 'GoalError'; readonly message: string }
   | { readonly type: 'ScenarioSelected'; readonly scenario: ExtraScenarioId }
-  | { readonly type: 'PreviewBudgetFullPayoff' }
-  | { readonly type: 'ExitBudgetFullPayoff' }
   | { readonly type: 'LoansUpdated'; readonly loans: readonly LoanRecord[] }
   | { readonly type: 'Reset' }
   | { readonly type: 'ComparisonSettled'; readonly generation: number; readonly recommendations: PaymentRecommendations }
@@ -172,6 +182,7 @@ export type SimulatorEffect =
 
 export interface SimulatorContext {
   readonly loans: readonly LoanRecord[]
+  readonly allLoanIds?: readonly string[]
   readonly today: string
 }
 
@@ -181,6 +192,41 @@ export interface SimulatorTransition {
 }
 
 const INVALID_AMOUNT_MESSAGE = 'Enter $0–$10,000,000 with up to two decimal places.'
+
+const LONG_MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+] as const
+
+function formatLongMonth(ym: string): string {
+  const year = ym.slice(0, 4)
+  const monthIdx = Number(ym.slice(5, 7)) - 1
+  return `${LONG_MONTH_NAMES[monthIdx] ?? ym} ${year}`
+}
+
+export function strategiesEqual(left: StrategyPreference, right: StrategyPreference): boolean {
+  if (left.kind !== right.kind) return false
+  if (left.kind === 'target-loan' && right.kind === 'target-loan') {
+    return left.loanId === right.loanId
+  }
+  return true
+}
+
+export function preferencesEqual(left: PlanPreferences, right: PlanPreferences): boolean {
+  return left.rollFreedMinimums === right.rollFreedMinimums
+    && strategiesEqual(left.strategy, right.strategy)
+}
+
+export function isPlanActive(
+  oneTimeCents: number,
+  extraMonthlyCents: number,
+  effectivePrefs: PlanPreferences,
+  includedLoanCount: number,
+): boolean {
+  return oneTimeCents > 0
+    || extraMonthlyCents > 0
+    || (effectivePrefs.rollFreedMinimums && includedLoanCount >= 2)
+}
 
 export function createInitialCards(): SavingCard[] {
   return [
@@ -194,6 +240,9 @@ export { loanTermsKey }
 export function createSimulatorState(loans: readonly LoanRecord[], today: string): SimulatorState {
   return {
     cards: createInitialCards(),
+    preferences: DEFAULT_PLAN_PREFERENCES,
+    preferenceNotice: '',
+    earlyGoalNotice: '',
     mode: { kind: 'idle' },
     goalSearch: { status: 'idle' },
     comparison: { status: 'idle' },
@@ -257,19 +306,15 @@ export function selectActiveRecommendation(state: SimulatorState): PaymentRecomm
 }
 
 export function selectFullPayoff(state: SimulatorState): FullPayoffQuote | null {
-  return state.mode.kind === 'full-payoff-goal' || state.mode.kind === 'full-payoff-budget'
-    ? state.mode.quote
-    : null
+  return state.mode.kind === 'full-payoff-goal' ? state.mode.quote : null
 }
 
 export function selectFullPayoffSource(state: SimulatorState): FullPayoffSource | null {
-  if (state.mode.kind === 'full-payoff-goal') return 'goal'
-  if (state.mode.kind === 'full-payoff-budget') return 'budget'
-  return null
+  return state.mode.kind === 'full-payoff-goal' ? 'goal' : null
 }
 
 export function selectIsFullPayoffMode(state: SimulatorState): boolean {
-  return state.mode.kind === 'full-payoff-goal' || state.mode.kind === 'full-payoff-budget'
+  return state.mode.kind === 'full-payoff-goal'
 }
 
 export function selectHasInvalidDraft(state: SimulatorState): boolean {
@@ -292,6 +337,9 @@ export function selectIsComparisonUpdating(state: SimulatorState): boolean {
 
 export function selectCanReset(state: SimulatorState): boolean {
   return state.cards.some(card => !card.enabled || parseExtraAmount(card.amount) !== 0)
+    || !preferencesEqual(state.preferences, DEFAULT_PLAN_PREFERENCES)
+    || !!state.preferenceNotice
+    || !!state.earlyGoalNotice
     || !!state.goalMonth
     || selectIsGoalBusy(state)
     || !!selectGoalStatus(state)
@@ -303,19 +351,13 @@ function cardFor(cards: readonly SavingCard[], kind: SavingCardKind): SavingCard
   return cards.find(card => card.kind === kind)!
 }
 
-function matchesLastSettledAmounts(state: SimulatorState): boolean {
-  return state.lastValidRequest !== null
-    && effectiveCents(state.cards, 'one-time') === state.lastValidRequest.oneTimeCents
+function matchesLastSettledRequest(state: SimulatorState, loans: readonly LoanRecord[]): boolean {
+  if (state.lastValidRequest === null) return false
+  const effPrefs = effectivePreferences(state.preferences, loans)
+  const lastEff = effectivePreferences(state.lastValidRequest.preferences, loans)
+  return effectiveCents(state.cards, 'one-time') === state.lastValidRequest.oneTimeCents
     && effectiveCents(state.cards, 'monthly') === state.lastValidRequest.extraMonthlyCents
-}
-
-function actualPayoffProjection(state: SimulatorState, loans: readonly LoanRecord[]): PortfolioProjection['projection'] | undefined {
-  const quote = selectFullPayoff(state)
-  if (quote) return quote.portfolio.projection
-  const active = selectActiveRecommendation(state)
-  const selectedPlan = active?.result.scenarios.find(scenario => scenario.id === selectSelectedScenario(state))
-  if (selectedPlan) return selectedPlan.portfolio.projection
-  return projectPortfolio(loans)?.projection
+    && preferencesEqual(effPrefs, lastEff)
 }
 
 function clearRecommendations(state: SimulatorState): SimulatorState {
@@ -324,7 +366,7 @@ function clearRecommendations(state: SimulatorState): SimulatorState {
 }
 
 function clearQuote(state: SimulatorState): SimulatorState {
-  if (state.mode.kind === 'full-payoff-goal' || state.mode.kind === 'full-payoff-budget') {
+  if (state.mode.kind === 'full-payoff-goal') {
     return { ...state, mode: { ...state.mode, quote: null } }
   }
   return state
@@ -344,6 +386,7 @@ function cancelGoalState(state: SimulatorState, clearMonth: boolean): SimulatorT
     goalGeneration: state.goalGeneration + 1,
     goalSearch: { status: 'idle' },
     goalMonth: clearMonth ? '' : state.goalMonth,
+    earlyGoalNotice: clearMonth ? '' : state.earlyGoalNotice,
   }
   return {
     state: nextState,
@@ -390,6 +433,7 @@ function applyComparisonStep(
   paymentDate: string,
   oneTimeCents: number,
   extraMonthlyCents: number,
+  rawPreferences: PlanPreferences,
   options: {
     preserveSelection: boolean
     fallback: boolean
@@ -398,6 +442,8 @@ function applyComparisonStep(
     scheduleMode: ComparisonScheduleMode
   },
 ): SimulatorTransition {
+  // Always normalize preferences against current included scope on every dispatch path.
+  const effPrefs = effectivePreferences(rawPreferences, loans)
   const modeSource = selectFullPayoffSource(state)
   const effectiveSource = options.fallback
     ? (options.allowedFullPayoffSource && modeSource === options.allowedFullPayoffSource ? options.allowedFullPayoffSource : null)
@@ -418,20 +464,13 @@ function applyComparisonStep(
           requestedOneTimeCents: oneTimeCents,
           requestedMonthlyCents: extraMonthlyCents,
         }
-        const nextMode: SimulatorMode = effectiveSource === 'goal'
-          ? {
-              kind: 'full-payoff-goal',
-              quote: fullQuote,
-              preFullPayoff: nextState.mode.kind === 'full-payoff-goal' ? nextState.mode.preFullPayoff : null,
-              recommendations: null,
-              selected: 'one-time',
-            }
-          : {
-              kind: 'full-payoff-budget',
-              quote: fullQuote,
-              recommendations: null,
-              selected: 'one-time',
-            }
+        const nextMode: SimulatorMode = {
+          kind: 'full-payoff-goal',
+          quote: fullQuote,
+          preFullPayoff: nextState.mode.kind === 'full-payoff-goal' ? nextState.mode.preFullPayoff : null,
+          recommendations: null,
+          selected: 'one-time',
+        }
         return {
           state: {
             ...nextState,
@@ -441,8 +480,9 @@ function applyComparisonStep(
               : {
                   oneTimeCents,
                   extraMonthlyCents,
-                  usedFullPayoffSource: effectiveSource,
+                  usedFullPayoffSource: 'goal',
                   payoffBy: options.payoffBy,
+                  preferences: effPrefs,
                 },
           },
           effects,
@@ -464,16 +504,14 @@ function applyComparisonStep(
 
   nextState = clearQuote(nextState)
 
-  if (oneTimeCents === 0 && extraMonthlyCents === 0) {
+  if (!isPlanActive(oneTimeCents, extraMonthlyCents, effPrefs, loans.length)) {
     const canceled = cancelComparisonState(nextState)
     nextState = canceled.state
     effects.push(...canceled.effects)
     const nextMode: SimulatorMode =
       nextState.mode.kind === 'full-payoff-goal'
         ? { ...nextState.mode, quote: null, recommendations: null }
-        : nextState.mode.kind === 'full-payoff-budget'
-          ? { ...nextState.mode, quote: null, recommendations: null }
-          : { kind: 'idle' }
+        : { kind: 'idle' }
     return {
       state: {
         ...nextState,
@@ -485,6 +523,7 @@ function applyComparisonStep(
               extraMonthlyCents: 0,
               usedFullPayoffSource: null,
               payoffBy: options.payoffBy,
+              preferences: effPrefs,
             },
       },
       effects,
@@ -497,7 +536,8 @@ function applyComparisonStep(
     extraMonthlyCents,
     date: paymentDate,
     payoffBy: options.payoffBy,
-    rollFreedMinimums: false,
+    rollFreedMinimums: effPrefs.rollFreedMinimums,
+    preferences: effPrefs,
   }
   const comparison: ComparisonState = options.scheduleMode === 'immediate'
     ? {
@@ -557,12 +597,17 @@ function evaluateComparison(
   const paymentDate = today
   const oneTimeCents = effectiveCents(state.cards, 'one-time')
   const extraMonthlyCents = effectiveCents(state.cards, 'monthly')
+  const effPrefs = effectivePreferences(state.preferences, loans)
   const unavailable = oneTimePaymentAvailability(loans, paymentDate)
 
   const errors: { amount?: string; monthly?: string; general?: string } = {}
   if (oneTimeCents === null) errors.amount = INVALID_AMOUNT_MESSAGE
   if (extraMonthlyCents === null) errors.monthly = INVALID_AMOUNT_MESSAGE
-  if ((oneTimeCents || extraMonthlyCents) && unavailable) errors.general = unavailable
+  const activeWithValidAmounts = oneTimeCents !== null && extraMonthlyCents !== null
+    && isPlanActive(oneTimeCents, extraMonthlyCents, effPrefs, loans.length)
+  if ((activeWithValidAmounts || (oneTimeCents ?? 0) > 0 || (extraMonthlyCents ?? 0) > 0) && unavailable) {
+    errors.general = unavailable
+  }
 
   let nextState: SimulatorState = {
     ...state,
@@ -582,12 +627,15 @@ function evaluateComparison(
         && nextState.mode.kind === 'full-payoff-goal'
         && nextState.mode.preFullPayoff !== null
       const effectiveOneTime = refreshedAutoQuote ? oneTimeCents : nextState.lastValidRequest.oneTimeCents
+      // Always normalize fallback preferences against the current included scope so excluded targets can never resurrect.
+      const fallbackPrefs = normalizePlanPreferences(nextState.preferences, loans)
       const fallback = applyComparisonStep(
         nextState,
         loans,
         paymentDate,
         effectiveOneTime,
         nextState.lastValidRequest.extraMonthlyCents,
+        fallbackPrefs,
         {
           preserveSelection: options.preserveSelection,
           fallback: true,
@@ -615,7 +663,7 @@ function evaluateComparison(
   }
 
   const payoffBy = nextState.goalMonth ? goalMonthEnd(nextState.goalMonth) : undefined
-  return applyComparisonStep(nextState, loans, paymentDate, oneTimeCents, extraMonthlyCents, {
+  return applyComparisonStep(nextState, loans, paymentDate, oneTimeCents, extraMonthlyCents, nextState.preferences, {
     preserveSelection: options.preserveSelection,
     fallback: false,
     payoffBy,
@@ -628,22 +676,24 @@ function restoreComparisonAfterGoalAbort(state: SimulatorState, context: Simulat
   if (selectHasInvalidDraft(state)) return { state, effects: [] }
   if (oneTimePaymentAvailability(context.loans, state.paymentDate)) return { state, effects: [] }
 
-  const sameAmounts = matchesLastSettledAmounts(state)
+  const sameRequest = matchesLastSettledRequest(state, context.loans)
   const oneTimeCents = effectiveCents(state.cards, 'one-time')
   const monthlyCents = effectiveCents(state.cards, 'monthly')
+  const effPrefs = effectivePreferences(state.preferences, context.loans)
 
   let nextState = state
   if (
     state.acceptedGoal
     && oneTimeCents === state.acceptedGoal.oneTimeCents
     && monthlyCents === state.acceptedGoal.extraMonthlyCents
+    && preferencesEqual(effPrefs, effectivePreferences(state.acceptedGoal.preferences, context.loans))
   ) {
-    nextState = { ...nextState, goalMonth: state.acceptedGoal.payoffBy.slice(0, 7) }
+    nextState = { ...nextState, goalMonth: state.acceptedGoal.requestedGoalMonth }
   }
 
   return evaluateComparison(nextState, context.loans, context.today, {
     focusErrors: false,
-    preserveSelection: sameAmounts,
+    preserveSelection: sameRequest,
     loansChanged: false,
     scheduleMode: 'immediate',
   })
@@ -676,7 +726,7 @@ export function reduceSimulator(
       const effects: SimulatorEffect[] = []
 
       if (changed) {
-        nextState = { ...nextState, acceptedGoal: null }
+        nextState = { ...nextState, acceptedGoal: null, preferenceNotice: '', earlyGoalNotice: '' }
       }
       if (wasGoalBusy || changed) {
         const canceled = cancelGoalState(nextState, true)
@@ -721,7 +771,7 @@ export function reduceSimulator(
       const effects: SimulatorEffect[] = []
 
       if (changed) {
-        nextState = { ...nextState, acceptedGoal: null }
+        nextState = { ...nextState, acceptedGoal: null, preferenceNotice: '', earlyGoalNotice: '' }
       }
       if (wasGoalBusy || changed) {
         const canceled = cancelGoalState(nextState, true)
@@ -739,6 +789,55 @@ export function reduceSimulator(
       const compared = evaluateComparison(nextState, context.loans, context.today, {
         focusErrors: false,
         preserveSelection: false,
+        loansChanged: false,
+        scheduleMode: 'immediate',
+      })
+      return { state: compared.state, effects: [...effects, ...compared.effects] }
+    }
+
+    case 'PlanPreferencesApplied': {
+      const normalized = normalizePlanPreferences(event.preferences, context.loans)
+      if (preferencesEqual(normalized, state.preferences)) {
+        return { state, effects: [] }
+      }
+
+      const activeCurrentMonthQuote = state.mode.kind === 'full-payoff-goal' && state.mode.quote !== null
+      const hadRegularGoal = !activeCurrentMonthQuote
+        && (state.goalSearch.status === 'searching' || state.acceptedGoal !== null || state.goalMonth !== '')
+
+      let nextState: SimulatorState = {
+        ...state,
+        preferences: normalized,
+        isDragging: false,
+        preferenceNotice: hadRegularGoal
+          ? 'Strategy changed. Your payment amounts stayed the same. Choose a payoff month again to update your goal.'
+          : '',
+        earlyGoalNotice: '',
+      }
+      const effects: SimulatorEffect[] = []
+
+      if (activeCurrentMonthQuote) {
+        // Preserve current-month full-payoff quote and restoration snapshot across preference changes.
+        return { state: nextState, effects }
+      }
+
+      const canceledGoal = cancelGoalState(nextState, true)
+      nextState = {
+        ...canceledGoal.state,
+        acceptedGoal: null,
+        lastValidRequest: canceledGoal.state.lastValidRequest?.payoffBy
+          ? { ...canceledGoal.state.lastValidRequest, payoffBy: undefined }
+          : canceledGoal.state.lastValidRequest,
+      }
+      effects.push(...canceledGoal.effects)
+
+      const canceledComp = cancelComparisonState(nextState)
+      nextState = canceledComp.state
+      effects.push(...canceledComp.effects)
+
+      const compared = evaluateComparison(nextState, context.loans, context.today, {
+        focusErrors: false,
+        preserveSelection: true,
         loansChanged: false,
         scheduleMode: 'immediate',
       })
@@ -771,7 +870,7 @@ export function reduceSimulator(
     case 'GoalRequested': {
       const wasGoalBusy = state.goalSearch.status === 'searching'
       const canceled = cancelGoalState(state, true)
-      let nextState = canceled.state
+      let nextState: SimulatorState = { ...canceled.state, preferenceNotice: '' }
       const effects: SimulatorEffect[] = [...canceled.effects]
 
       if (!event.month || !context.loans.length) {
@@ -840,17 +939,12 @@ export function reduceSimulator(
       effects.push(...cancelComp.effects)
 
       const generation = nextState.goalGeneration + 1
-      const currentPayoff = actualPayoffProjection(nextState, context.loans)
-      const enteredMonthlyCents = effectiveCents(nextState.cards, 'monthly')
-      const nearby = !exitingFullPayoff
-        && currentPayoff?.status === 'paid-off'
-        && Math.abs(monthDistance(currentPayoff.payoffDate, `${event.month}-01`)) <= 2
-
+      const effPrefs = effectivePreferences(nextState.preferences, context.loans)
       const request: PayoffGoalRequest = {
         date,
         goalMonth: event.month,
         oneTimeCents,
-        extraMonthlyHintCents: nearby && enteredMonthlyCents !== null ? enteredMonthlyCents : undefined,
+        preferences: effPrefs,
       }
 
       nextState = {
@@ -892,7 +986,7 @@ export function reduceSimulator(
       const monthly = cardFor(state.cards, 'monthly')
       const wasFullPayoff = selectIsFullPayoffMode(state)
       const existingPreFullPayoff = state.mode.kind === 'full-payoff-goal' ? state.mode.preFullPayoff : null
-      const enteringFullPayoff = event.result.oneTimeCents !== undefined
+      const enteringFullPayoff = event.result.isCurrentMonthPayoff && event.result.oneTimeCents !== undefined
 
       let nextPreFullPayoff: FullPayoffSnapshot | null = existingPreFullPayoff
       if (enteringFullPayoff && isCurrentMonth && (!wasFullPayoff || existingPreFullPayoff === null)) {
@@ -926,11 +1020,22 @@ export function reduceSimulator(
       )
 
       const nextEffectiveLump = nextLumpEnabled ? (parseExtraAmount(nextLumpAmount) ?? 0) : 0
-      const nextGoalMonth = event.result.payoffDate.slice(0, 7)
+      const requestedMonth = event.result.requestedGoalMonth || targetMonth
+      const actualPayoffMonth = event.result.payoffDate.slice(0, 7)
+      const effPrefs = effectivePreferences(state.preferences, context.loans)
       const nextAcceptedGoal: AcceptedGoal = {
         oneTimeCents: nextEffectiveLump,
         extraMonthlyCents: event.result.extraMonthlyCents,
-        payoffBy: goalMonthEnd(nextGoalMonth),
+        payoffBy: goalMonthEnd(requestedMonth),
+        requestedGoalMonth: requestedMonth,
+        preferences: effPrefs,
+      }
+
+      let earlyGoalNotice = ''
+      if (!enteringFullPayoff && actualPayoffMonth < requestedMonth) {
+        earlyGoalNotice = event.result.extraMonthlyCents === 0
+          ? `Your plan already finishes in ${formatLongMonth(actualPayoffMonth)}. No additional monthly payment is needed for this goal.`
+          : `Your projected payoff is ${formatLongMonth(actualPayoffMonth)}, ahead of your ${formatLongMonth(requestedMonth)} goal.`
       }
 
       const nextMode: SimulatorMode = enteringFullPayoff
@@ -952,8 +1057,9 @@ export function reduceSimulator(
         cards: nextCards,
         mode: nextMode,
         goalSearch: { status: 'idle' },
-        goalMonth: nextGoalMonth,
+        goalMonth: requestedMonth,
         acceptedGoal: nextAcceptedGoal,
+        earlyGoalNotice,
       }
 
       return evaluateComparison(nextState, context.loans, context.today, {
@@ -971,6 +1077,7 @@ export function reduceSimulator(
       const nextState: SimulatorState = {
         ...state,
         goalMonth: '',
+        earlyGoalNotice: '',
         goalSearch: {
           status: 'failed',
           message: event.message ?? 'This date cannot be reached with the entered payment dates. Try a later month.',
@@ -1017,58 +1124,6 @@ export function reduceSimulator(
       return { state: nextState, effects: canceled.effects }
     }
 
-    case 'PreviewBudgetFullPayoff': {
-      if (!context.loans.length || selectHasInvalidDraft(state)) return { state, effects: [] }
-      const unavailable = oneTimePaymentAvailability(context.loans, state.paymentDate)
-      if (unavailable) return { state, effects: [] }
-      const oneTimeCents = effectiveCents(state.cards, 'one-time')
-      const extraMonthlyCents = effectiveCents(state.cards, 'monthly')
-      if (oneTimeCents === null || extraMonthlyCents === null) return { state, effects: [] }
-      let quote: ReturnType<typeof payoffToday>
-      try {
-        quote = payoffToday(context.loans, state.paymentDate)
-      } catch {
-        return { state, effects: [] }
-      }
-      if (oneTimeCents < quote.totalCents) return { state, effects: [] }
-
-      const canceledGoal = cancelGoalState(state, true)
-      const canceledComp = cancelComparisonState(canceledGoal.state)
-      return {
-        state: {
-          ...canceledComp.state,
-          acceptedGoal: null,
-          mode: {
-            kind: 'full-payoff-budget',
-            quote: { ...quote, requestedOneTimeCents: oneTimeCents, requestedMonthlyCents: extraMonthlyCents },
-            recommendations: null,
-            selected: 'one-time',
-          },
-          lastValidRequest: {
-            oneTimeCents,
-            extraMonthlyCents,
-            usedFullPayoffSource: 'budget',
-            payoffBy: undefined,
-          },
-        },
-        effects: [...canceledGoal.effects, ...canceledComp.effects],
-      }
-    }
-
-    case 'ExitBudgetFullPayoff': {
-      if (state.mode.kind !== 'full-payoff-budget') return { state, effects: [] }
-      const nextState: SimulatorState = {
-        ...state,
-        mode: { kind: 'regular', recommendations: null, selected: 'one-time' },
-      }
-      return evaluateComparison(nextState, context.loans, context.today, {
-        focusErrors: false,
-        preserveSelection: true,
-        loansChanged: false,
-        scheduleMode: 'immediate',
-      })
-    }
-
     case 'LoansUpdated': {
       const loans = event.loans
       const nextTermsKey = loanTermsKey(loans)
@@ -1076,10 +1131,35 @@ export function reduceSimulator(
       let nextState: SimulatorState = { ...state, anchorDate: context.today, lastLoanTermsKey: nextTermsKey }
       const effects: SimulatorEffect[] = []
 
+      // Clear target-loan pin if the pinned loan left included scope (hidden or deleted).
+      if (
+        nextState.preferences.strategy.kind === 'target-loan'
+        && !loans.some((loan) => loan.id === (nextState.preferences.strategy as { kind: 'target-loan'; loanId: string }).loanId)
+      ) {
+        const missingId = nextState.preferences.strategy.loanId
+        const stillSaved = context.allLoanIds?.includes(missingId) ?? false
+        nextState = {
+          ...nextState,
+          preferences: {
+            strategy: { kind: 'auto' },
+            rollFreedMinimums: nextState.preferences.rollFreedMinimums,
+          },
+          preferenceNotice: stillSaved
+            ? 'Your target loan is excluded. Switched to Auto.'
+            : 'Your target loan was removed. Switched to Auto.',
+          acceptedGoal: null,
+          earlyGoalNotice: '',
+        }
+        const canceled = cancelGoalState(nextState, true)
+        nextState = canceled.state
+        effects.push(...canceled.effects)
+      }
+
       if (termsChanged) {
         nextState = {
           ...nextState,
           acceptedGoal: null,
+          earlyGoalNotice: '',
           lastValidRequest: nextState.lastValidRequest?.payoffBy
             ? { ...nextState.lastValidRequest, payoffBy: undefined }
             : nextState.lastValidRequest,
@@ -1089,7 +1169,7 @@ export function reduceSimulator(
         effects.push(...canceled.effects)
       }
       if (!loans.length) {
-        nextState = { ...nextState, acceptedGoal: null }
+        nextState = { ...nextState, acceptedGoal: null, earlyGoalNotice: '' }
       }
 
       const cancelComp = cancelComparisonState(nextState)
@@ -1152,7 +1232,7 @@ export function reduceSimulator(
         }
       }
 
-      const preserveOnLoanRefresh = selectHasInvalidDraft(nextState) || matchesLastSettledAmounts(nextState)
+      const preserveOnLoanRefresh = selectHasInvalidDraft(nextState) || matchesLastSettledRequest(nextState, loans)
       const compared = evaluateComparison(nextState, loans, context.today, {
         focusErrors: false,
         preserveSelection: preserveOnLoanRefresh,
@@ -1165,12 +1245,16 @@ export function reduceSimulator(
     case 'Reset': {
       const changedAmounts = effectiveCents(state.cards, 'one-time') !== 0
         || effectiveCents(state.cards, 'monthly') !== 0
+        || !preferencesEqual(state.preferences, DEFAULT_PLAN_PREFERENCES)
       const canceledGoal = cancelGoalState(state, true)
       const canceledComp = cancelComparisonState(canceledGoal.state)
       return {
         state: {
           ...canceledComp.state,
           cards: createInitialCards(),
+          preferences: DEFAULT_PLAN_PREFERENCES,
+          preferenceNotice: '',
+          earlyGoalNotice: '',
           mode: { kind: 'idle' },
           goalSearch: { status: 'idle' },
           comparison: { status: 'idle' },
@@ -1191,19 +1275,21 @@ export function reduceSimulator(
       }
       const { request, preserveSelection, fallback } = state.comparison
       const prevSelected = selectSelectedScenario(state)
+      const defaultSelected: ExtraScenarioId =
+        request.extraMonthlyCents > 0
+          ? (request.oneTimeCents > 0 ? 'combined' : 'monthly')
+          : request.oneTimeCents > 0
+            ? 'one-time'
+            : 'monthly'
       const nextSelected: ExtraScenarioId =
         preserveSelection && event.recommendations.plans[prevSelected]
           ? prevSelected
-          : request.extraMonthlyCents > 0
-            ? (request.oneTimeCents > 0 ? 'combined' : 'monthly')
-            : 'one-time'
+          : defaultSelected
 
       const nextMode: SimulatorMode =
         state.mode.kind === 'full-payoff-goal'
           ? { ...state.mode, quote: null, recommendations: event.recommendations, selected: nextSelected }
-          : state.mode.kind === 'full-payoff-budget'
-            ? { ...state.mode, quote: null, recommendations: event.recommendations, selected: nextSelected }
-            : { kind: 'regular', recommendations: event.recommendations, selected: nextSelected }
+          : { kind: 'regular', recommendations: event.recommendations, selected: nextSelected }
 
       const nextLastValidRequest: LastValidRequest | null = fallback
         ? state.lastValidRequest
@@ -1212,6 +1298,7 @@ export function reduceSimulator(
             extraMonthlyCents: request.extraMonthlyCents,
             usedFullPayoffSource: null,
             payoffBy: request.payoffBy,
+            preferences: request.preferences,
           }
 
       return {

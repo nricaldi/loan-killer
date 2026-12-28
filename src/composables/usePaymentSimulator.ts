@@ -1,16 +1,17 @@
 import { computed, shallowRef, watch } from 'vue'
 import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import { today } from '../domain/dates'
-import { oneTimePaymentAvailability } from '../domain/oneTimePayment'
+import { oneTimePaymentAvailability, type PlanPreferences } from '../domain/oneTimePayment'
+import { effectivePreferences } from '../domain/paymentRecommendations'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
 import { paymentWarning } from '../domain/paymentWarning'
-import { payoffToday } from '../domain/payoffToday'
 import { projectPortfolio, type LoanRecord } from '../domain/portfolio'
 import {
   createSimulatorState,
   disabledCents,
   effectiveCents,
   goalAnchorDate,
+  isPlanActive,
   monthDistance,
   reduceSimulator,
   selectActiveRecommendation,
@@ -93,6 +94,7 @@ export function usePaymentSimulator(
   function dispatch(event: SimulatorEvent) {
     const transition = reduceSimulator(state.value, event, {
       loans: loans(),
+      allLoanIds: allLoans().map(loan => loan.id),
       today: today(),
     })
     state.value = transition.state
@@ -104,6 +106,9 @@ export function usePaymentSimulator(
   })
 
   const cards = computed(() => [...state.value.cards])
+  const preferences = computed(() => state.value.preferences)
+  const preferenceNotice = computed(() => state.value.preferenceNotice)
+  const earlyGoalNotice = computed(() => state.value.earlyGoalNotice)
   const errors = computed(() => state.value.errors)
   const selected = computed(() => selectSelectedScenario(state.value))
   const recommendations = computed(() => selectRecommendations(state.value))
@@ -136,9 +141,18 @@ export function usePaymentSimulator(
   const canReset = computed(() => selectCanReset(state.value))
 
   const selectedPlan = computed(() => result.value?.scenarios.find(({ id }) => id === selected.value))
+  const isRegularFullPayoff = computed(() =>
+    selected.value !== 'monthly' && Boolean(activeRecommendation.value?.oneTimePlan.allPaidOffToday),
+  )
   const chartLabel = computed(() => {
+    if (isRegularFullPayoff.value) return 'With full payoff today'
     if (selected.value === 'one-time') return 'With one-time payment'
-    return selected.value === 'monthly' ? 'With extra monthly payments' : 'With one-time + monthly payments'
+    if (selected.value === 'monthly') {
+      return (result.value?.request.extraMonthlyCents ?? 0) === 0 && result.value?.request.rollFreedMinimums
+        ? 'With rollover plan'
+        : 'With extra monthly payments'
+    }
+    return 'With one-time + monthly payments'
   })
 
   const previewData = computed(() => {
@@ -164,25 +178,10 @@ export function usePaymentSimulator(
     state.value.goalMonth || (actualPayoff.value?.status === 'paid-off' ? actualPayoff.value.payoffDate.slice(0, 7) : ''),
   )
 
-  // Lazily compute payoffToday quote ONLY for valid settled multi-loan one-time plans with unused remainder
-  const oversizedPayoffQuoteTotalCents = computed(() => {
+  const planIsActive = computed(() => {
     const currentLoans = loans()
-    if (
-      fullPayoff.value
-      || !activeRecommendation.value
-      || selected.value !== 'one-time'
-      || currentLoans.length < 2
-      || activeRecommendation.value.result.oneTime.unusedCents <= 0
-      || hasInvalidDraft.value
-      || unavailable.value
-    ) {
-      return null
-    }
-    try {
-      return payoffToday(currentLoans, state.value.paymentDate).totalCents
-    } catch {
-      return null
-    }
+    const eff = effectivePreferences(state.value.preferences, currentLoans)
+    return isPlanActive(enteredOneTimeCents.value ?? 0, enteredMonthlyCents.value ?? 0, eff, currentLoans.length)
   })
 
   const actionPlan = computed(() => buildActionPlan({
@@ -194,10 +193,10 @@ export function usePaymentSimulator(
     selected: selected.value,
     fullPayoff: fullPayoff.value,
     fullPayoffSource: fullPayoffSource.value,
-    payoffTodayTotalCents: oversizedPayoffQuoteTotalCents.value,
+    payoffTodayTotalCents: null,
     hasInvalidDraft: hasInvalidDraft.value,
     invalidMessage: errors.value.amount ?? errors.value.monthly,
-    unavailableMessage: errors.value.general ?? ((enteredOneTimeCents.value || enteredMonthlyCents.value) ? (unavailable.value ?? undefined) : undefined),
+    unavailableMessage: errors.value.general ?? (planIsActive.value ? (unavailable.value ?? undefined) : undefined),
     goalBusy: goalBusy.value,
     isUpdating: isUpdating.value,
     disabledOneTimeCents: disabledCents(state.value.cards, 'one-time'),
@@ -217,6 +216,10 @@ export function usePaymentSimulator(
 
   function toggleAmount(cardId: number) {
     dispatch({ type: 'CardToggled', cardId })
+  }
+
+  function applyPreferences(next: PlanPreferences) {
+    dispatch({ type: 'PlanPreferencesApplied', preferences: next })
   }
 
   function handleDragging(active: boolean) {
@@ -247,14 +250,6 @@ export function usePaymentSimulator(
     dispatch({ type: 'ScenarioSelected', scenario })
   }
 
-  function previewFullPayoffFromBudget() {
-    dispatch({ type: 'PreviewBudgetFullPayoff' })
-  }
-
-  function exitBudgetFullPayoff() {
-    dispatch({ type: 'ExitBudgetFullPayoff' })
-  }
-
   function resetExtras() {
     dispatch({ type: 'Reset' })
   }
@@ -266,6 +261,9 @@ export function usePaymentSimulator(
 
   return {
     cards,
+    preferences,
+    preferenceNotice,
+    earlyGoalNotice,
     errors,
     selected,
     activeRecommendation,
@@ -288,6 +286,7 @@ export function usePaymentSimulator(
     chartStaleReason,
     updateAmount,
     toggleAmount,
+    applyPreferences,
     handleDragging,
     flushComparison,
     stopMotion,
@@ -295,8 +294,6 @@ export function usePaymentSimulator(
     setGoal,
     setGoalError,
     selectScenario,
-    previewFullPayoffFromBudget,
-    exitBudgetFullPayoff,
     resetExtras,
     dispose,
   }

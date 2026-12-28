@@ -1,3 +1,4 @@
+import type { PlanPreferences } from '../domain/oneTimePayment'
 import { recommendPayments, type PaymentRecommendations } from '../domain/paymentRecommendations'
 import type { LoanRecord } from '../domain/portfolio'
 
@@ -10,6 +11,7 @@ export interface PaymentRecommendationWorkerRequest {
     date: string
     payoffBy?: string
     rollFreedMinimums?: boolean
+    preferences?: PlanPreferences
   }
 }
 

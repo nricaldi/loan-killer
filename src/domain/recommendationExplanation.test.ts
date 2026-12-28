@@ -66,8 +66,8 @@ describe('recommendation explanation engine', () => {
     if (explanation?.kind === 'lower-rate-beats-higher-rate') {
       expect(explanation.mode).toBe('combined')
       expect(explanation.monthlyStrategy).toBe(rec.option.strategy)
-      // Isolated Today delta ($20.12) holding strategy constant, not confounded ($25.69).
-      expect(explanation.interestDeltaCents).toBe(2_012)
+      // Isolated Today delta ($10.24) holding winning recurring policy constant, not confounded ($61.61).
+      expect(explanation.interestDeltaCents).toBe(1_024)
     }
   })
 
@@ -127,24 +127,44 @@ describe('recommendation explanation engine', () => {
       expect(explanation.cueKind).toBe('same-interest-earlier-payoff')
       expect(explanation.interestDeltaCents).toBe(0)
       expect(explanation.payoffDaysDelta).toBeGreaterThan(0)
-      expect(explanation.comparator.oneTimeEffect?.unusedCents).toBe(5_000)
+      expect(explanation.comparator.oneTimeEffect?.unusedCents).toBe(0)
     }
   })
 
-  it('promotes more-unused-cash when one-time payment exceeds a higher-APR loan balance', () => {
+  it('spills excess lump-sum cash onto the next loan so a small high-APR loan is no longer penalized', () => {
     const loanX = makeLoan({ id: 'loan-x', name: 'Loan X', principalCents: 500_000, annualRatePercent: 6.0, monthlyPaymentCents: 10_000 })
-    const loanY = makeLoan({ id: 'loan-y', name: 'Loan Y', principalCents: 20_000, annualRatePercent: 7.5, monthlyPaymentCents: 10_000 })
+    const loanY = makeLoan({ id: 'loan-y', name: 'Loan Y', principalCents: 20_000, annualRatePercent: 7.5, monthlyPaymentCents: 1_000 })
 
     const rec = recommendPayments([loanX, loanY], {
-      oneTimeCents: 100_000, extraMonthlyCents: 0, date: '2025-01-01', rollFreedMinimums: false,
+      oneTimeCents: 100_000, extraMonthlyCents: 0, date: '2025-01-01', rollFreedMinimums: true,
     }).plans['one-time']!
 
-    const explanation = explainRecommendationChoice(rec, 'one-time')
-    expect(explanation?.kind).toBe('lower-rate-beats-higher-rate')
-    if (explanation?.kind === 'lower-rate-beats-higher-rate') {
-      expect(explanation.cueKind).toBe('more-unused-cash')
-      expect(explanation.comparator.oneTimeEffect?.unusedCents).toBe(80_000)
-      expect(explanation.winner.oneTimeEffect?.unusedCents).toBe(0)
+    // With spillover, $200 wipes out Loan Y (7.5%) and $800 spills to Loan X (6.0%) with $0 unused.
+    expect(rec.oneTimePlan.unusedCents).toBe(0)
+    expect(rec.oneTimePlan.allocations.map((a) => [a.loanId, a.appliedCents, a.paidOff])).toEqual([
+      ['loan-y', 20_000, true],
+      ['loan-x', 80_000, false],
+    ])
+    expect(explainRecommendationChoice(rec, 'one-time')).toBeNull()
+  })
+
+  it('produces manual-vs-auto explanation with same-loan payoff gain instead of winner-centric copy', () => {
+    const gradPlus = makeLoan({ id: 'grad', name: 'Grad PLUS', principalCents: 600_000, annualRatePercent: 6.8, monthlyPaymentCents: 13_000 })
+    const subC = makeLoan({ id: 'sub', name: 'Direct Sub C', principalCents: 420_000, annualRatePercent: 4.2, monthlyPaymentCents: 15_500 })
+
+    const rec = recommendPayments([gradPlus, subC], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 20_000,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'smallest-balance' }, rollFreedMinimums: true },
+    }).plans.monthly!
+
+    const explanation = explainRecommendationChoice(rec, 'monthly')
+    expect(explanation?.kind).toBe('manual-vs-auto')
+    if (explanation?.kind === 'manual-vs-auto') {
+      expect(explanation.extraInterestCents).toBeGreaterThan(0)
+      expect(explanation.earliestLoanGain?.loanId).toBe('sub')
+      expect(explanation.earliestLoanGain?.daysEarlier).toBeGreaterThan(0)
     }
   })
 

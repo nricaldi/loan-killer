@@ -1,9 +1,11 @@
 import { daysBetween } from './dates'
 import type { Projection } from './loan'
+import { allocateOneTimeSpillover, planToTargetedPayments } from './oneTimePayment'
+import type { StrategyPreference } from './oneTimePayment'
 import type { OneTimeEffectSummary, PaymentRecommendation, RecommendedOption } from './paymentRecommendations'
 import type { ExtraScenarioId } from './paymentScenarios'
 import type { ProjectedLoan } from './portfolio'
-import type { RepaymentStrategy } from './recurringPayments'
+import { projectRecurringSummary, recurringPolicyKey, type RepaymentStrategy } from './recurringPayments'
 
 export type PairwiseRankingOutcome =
   | 'exact-tie'
@@ -67,7 +69,31 @@ export interface MonthlyStrategyExplanation {
   firstMonthlyPayments: PaymentRecommendation['firstMonthlyPayments']
 }
 
-export type RecommendationExplanation = HigherRateComparisonExplanation | MonthlyStrategyExplanation
+export interface SameLoanPayoffGain {
+  readonly loanId: string
+  readonly loanName: string
+  readonly chosenPayoffDate: string
+  readonly autoPayoffDate: string
+  readonly daysEarlier: number
+}
+
+export interface ManualStrategyComparisonExplanation {
+  readonly kind: 'manual-vs-auto'
+  readonly chosenStrategy: StrategyPreference
+  readonly chosenInterestCents: number | null
+  readonly autoInterestCents: number | null
+  readonly chosenPayoffDate: string | null
+  readonly autoPayoffDate: string | null
+  readonly extraInterestCents: number | null
+  readonly overallPayoffDaysDelta: number | null // >0 = chosen finishes earlier, <0 = later
+  readonly earliestLoanGain: SameLoanPayoffGain | null
+  readonly payoffBy?: string
+}
+
+export type RecommendationExplanation =
+  | HigherRateComparisonExplanation
+  | MonthlyStrategyExplanation
+  | ManualStrategyComparisonExplanation
 
 function toLoanFacts(projected: ProjectedLoan, option: RecommendedOption): LoanComparisonFacts {
   const { loan, projection } = projected
@@ -158,7 +184,80 @@ export function explainRecommendationChoice(
   selected: ExtraScenarioId,
 ): RecommendationExplanation | null {
   const baselineLoans = recommendation.result.oneTime.baseline.loans
-  if (recommendation.option.payoffDate === null || baselineLoans.length < 2) return null
+  if (baselineLoans.length < 2) return null
+
+  // Manual strategy choice: compare chosen plan honestly against Auto benchmark,
+  // never emitting winner-centric "Why Loan A over Loan B?" copy.
+  if (recommendation.preferences.strategy.kind !== 'auto' && recommendation.autoBenchmark) {
+    const chosenScenario = recommendation.result.scenarios.find((s) => s.id === selected)
+    const chosenProj = chosenScenario?.portfolio.projection
+    const autoProj = recommendation.autoBenchmark.portfolio.projection
+    const chosenInterestCents = chosenProj?.status === 'paid-off' ? chosenProj.remainingInterestCents : null
+    const autoInterestCents = autoProj.status === 'paid-off' ? autoProj.remainingInterestCents : null
+    const chosenPayoffDate = chosenProj?.status === 'paid-off' ? chosenProj.payoffDate : null
+    const autoPayoffDate = autoProj.status === 'paid-off' ? autoProj.payoffDate : null
+
+    const extraInterestCents = chosenInterestCents !== null && autoInterestCents !== null
+      ? chosenInterestCents - autoInterestCents
+      : null
+    const overallPayoffDaysDelta = chosenPayoffDate !== null && autoPayoffDate !== null
+      ? daysBetween(chosenPayoffDate, autoPayoffDate)
+      : null
+
+    // Compare the SAME loan across chosen vs Auto schedules to detect genuine earlier payoffs.
+    let earliestLoanGain: SameLoanPayoffGain | null = null
+    if (chosenScenario) {
+      const autoDates = new Map(
+        recommendation.autoBenchmark.portfolio.loans.map(({ loan, projection }) => [
+          loan.id,
+          projection.status === 'paid-off' ? projection.payoffDate : null,
+        ]),
+      )
+      for (const { loan, projection } of chosenScenario.portfolio.loans) {
+        if (projection.status !== 'paid-off') continue
+        const autoDate = autoDates.get(loan.id)
+        if (!autoDate) continue
+        const daysEarlier = daysBetween(projection.payoffDate, autoDate)
+        if (daysEarlier > 0) {
+          // Prefer the user's pinned target loan if it finishes earlier; otherwise the largest gain.
+          const isPinned = recommendation.preferences.strategy.kind === 'target-loan'
+            && recommendation.preferences.strategy.loanId === loan.id
+          const prevIsPinned = earliestLoanGain !== null
+            && recommendation.preferences.strategy.kind === 'target-loan'
+            && recommendation.preferences.strategy.loanId === earliestLoanGain.loanId
+          if (
+            !earliestLoanGain
+            || (isPinned && !prevIsPinned)
+            || (!prevIsPinned && daysEarlier > earliestLoanGain.daysEarlier)
+            || (!prevIsPinned && daysEarlier === earliestLoanGain.daysEarlier && loan.id.localeCompare(earliestLoanGain.loanId) < 0)
+          ) {
+            earliestLoanGain = {
+              loanId: loan.id,
+              loanName: loan.name,
+              chosenPayoffDate: projection.payoffDate,
+              autoPayoffDate: autoDate,
+              daysEarlier,
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      kind: 'manual-vs-auto',
+      chosenStrategy: recommendation.preferences.strategy,
+      chosenInterestCents,
+      autoInterestCents,
+      chosenPayoffDate,
+      autoPayoffDate,
+      extraInterestCents,
+      overallPayoffDaysDelta,
+      earliestLoanGain,
+      payoffBy: recommendation.payoffBy,
+    }
+  }
+
+  if (recommendation.option.payoffDate === null) return null
 
   if (selected === 'monthly') {
     const winningOption = recommendation.option
@@ -185,8 +284,9 @@ export function explainRecommendationChoice(
     }
   }
 
-  // One-time or Combined Today target comparison.
+  // One-time or Combined Today target comparison (Auto mode).
   if (recommendation.result.request.oneTimeCents <= 0) return null
+  if (recommendation.oneTimePlan.allPaidOffToday) return null
   const winnerProjected = baselineLoans.find(({ loan }) => loan.id === recommendation.option.loanId)
   if (!winnerProjected) return null
 
@@ -199,11 +299,45 @@ export function explainRecommendationChoice(
   const comparatorProjected = higherRateLoans[0]
   if (!comparatorProjected) return null
 
-  // In combined mode, hold the winning monthly strategy constant to isolate today's choice.
-  const comparatorOption = recommendation.alternatives.find((option) =>
+  // In combined mode, hold the winning recurring policy constant to isolate today's choice.
+  const winningPolicy = recommendation.option.recurringPolicy ?? { kind: recommendation.option.strategy }
+  const winningPolicyKey = recurringPolicyKey(winningPolicy)
+  let comparatorOption = recommendation.alternatives.find((option) =>
     option.loanId === comparatorProjected.loan.id
-    && (selected === 'one-time' || option.strategy === recommendation.option.strategy),
+    && (selected === 'one-time'
+      || (option.recurringPolicy ? recurringPolicyKey(option.recurringPolicy) : option.strategy) === winningPolicyKey),
   )
+  if (!comparatorOption && selected === 'combined') {
+    const loans = baselineLoans.map(({ loan }) => loan)
+    const compPlan = allocateOneTimeSpillover(
+      loans,
+      recommendation.result.request.oneTimeCents,
+      recommendation.result.request.date,
+      { kind: 'target-loan', loanId: comparatorProjected.loan.id },
+    )
+    const summary = projectRecurringSummary(loans, {
+      extraMonthlyCents: recommendation.result.request.extraMonthlyCents,
+      extraPayments: planToTargetedPayments(compPlan),
+      policy: winningPolicy,
+      rollFreedMinimums: recommendation.preferences.rollFreedMinimums,
+    })
+    if (summary) {
+      comparatorOption = {
+        loanId: comparatorProjected.loan.id,
+        loanName: comparatorProjected.loan.name,
+        strategy: recommendation.option.strategy,
+        recurringPolicy: winningPolicy,
+        interestCents: summary.remainingInterestCents,
+        payoffDate: summary.payoffDate,
+        oneTimeEffect: {
+          appliedCents: compPlan.totalAppliedCents,
+          principalPaidCents: compPlan.allocations.reduce((s, a) => s + a.principalPaidCents, 0),
+          interestPaidCents: compPlan.allocations.reduce((s, a) => s + a.interestPaidCents, 0),
+          unusedCents: compPlan.unusedCents,
+        },
+      }
+    }
+  }
   if (!comparatorOption) return null
 
   const winner = toLoanFacts(winnerProjected, recommendation.option)
