@@ -686,5 +686,26 @@ describe('simulatorState reducer', () => {
     }))
     t = step(t.state, { type: 'LoansUpdated', loans: [laterLoan] }, [laterLoan], '2025-02-01')
     expect(t.state.anchorDate).toBe('2025-02-01')
+
+    // S7: Name-only loan update after month rollover that changes an auto-payoff amount clears the stale goalMonth while keeping preFullPayoff
+    const interestLoan = { ...loanA, annualRatePercent: 12, nextPaymentDate: '2025-05-01' }
+    state = createSimulatorState([interestLoan], '2025-01-31')
+    t = step(state, { type: 'AmountEdited', cardId: 1, value: '100', source: 'nudge' }, [interestLoan], '2025-01-31')
+    state = settleComparison(t.state, t.effects, [interestLoan], '2025-01-31')
+    t = step(state, { type: 'GoalRequested', month: '2025-01' }, [interestLoan], '2025-01-31')
+    t = step(t.state, {
+      type: 'GoalResolved',
+      generation: t.state.goalGeneration,
+      result: { extraMonthlyCents: 0, payoffDate: '2025-01-31', oneTimeCents: 103486 },
+    }, [interestLoan], '2025-01-31')
+    state = t.state
+    expect(state.goalMonth).toBe('2025-01')
+    const renamedInterestLoan = { ...interestLoan, name: 'Renamed' }
+    t = step(state, { type: 'LoansUpdated', loans: [renamedInterestLoan] }, [renamedInterestLoan], '2025-02-01')
+    expect(t.state.goalMonth).toBe('')
+    expect(t.state.mode.kind).toBe('full-payoff-goal')
+    if (t.state.mode.kind === 'full-payoff-goal') {
+      expect(t.state.mode.preFullPayoff?.oneTimeAmount).toBe('100')
+    }
   })
 })

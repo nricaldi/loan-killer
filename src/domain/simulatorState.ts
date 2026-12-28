@@ -1114,11 +1114,16 @@ export function reduceSimulator(
             const nextAmountValue = (quote.totalCents / 100).toFixed(2)
             const lump = cardFor(nextState.cards, 'one-time')
             if (lump.amount !== nextAmountValue) {
-              nextState = {
-                ...nextState,
-                cards: nextState.cards.map(card =>
-                  card.kind === 'one-time' ? { ...card, amount: nextAmountValue } : card,
-                ),
+              const beforeOneTime = effectiveCents(nextState.cards, 'one-time')
+              const nextCards = nextState.cards.map(card =>
+                card.kind === 'one-time' ? { ...card, amount: nextAmountValue } : card,
+              )
+              nextState = { ...nextState, cards: nextCards }
+              if (effectiveCents(nextCards, 'one-time') !== beforeOneTime) {
+                nextState = { ...nextState, acceptedGoal: null }
+                const canceled = cancelGoalState(nextState, true)
+                nextState = canceled.state
+                effects.push(...canceled.effects)
               }
             }
           }
