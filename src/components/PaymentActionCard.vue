@@ -142,6 +142,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border);
+  background: var(--surface);
   box-shadow: var(--shadow-sm);
   min-width: 0;
 }
@@ -149,6 +150,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 .action-card-top {
   background: var(--highlight-background);
   color: var(--highlight-text);
+  border-radius: calc(var(--radius-lg) - 1px);
   padding: var(--space-4);
   display: flex;
   flex-direction: column;
@@ -311,11 +313,10 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   overflow-wrap: break-word;
 }
 
-/* Attached 44px light footer — single-line to keep card height rock-solid */
+/* Attached 44px light footer extending beneath the rounded dark card */
 .action-card-footer {
   background: var(--surface);
   color: var(--text);
-  border-top: 1px solid var(--border);
 }
 
 .footer-action-button {

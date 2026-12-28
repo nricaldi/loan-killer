@@ -27,30 +27,40 @@ async function monthly(amount = '100', wait = true) {
   await wrapper.get('#extra-monthly-amount').setValue(amount)
   if (wait) await settle()
 }
+async function chooseGoal(month: string) {
+  await wrapper.get('#payoff-goal-month').trigger('click')
+  const [year, mon] = month.split('-')
+  await wrapper.get('#payoff-picker-year').setValue(year!)
+  await wrapper.get('#payoff-picker-month').setValue(String(Number(mon!)))
+  await wrapper.get('.month-dialog .primary-button').trigger('click')
+}
+function goalMonthAttr() {
+  return wrapper.get('#payoff-goal-month').attributes('data-month') ?? ''
+}
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(2025, 0, 1, 12)) })
 afterEach(() => { wrapper.unmount(); vi.useRealTimers() })
 
 describe('guided payment exploration', () => {
-  it('starts in idle state with action hero above Pay once, Extra each month, and Debt-free by', () => {
+  it('starts in idle state with action hero above Once, Each month, and Debt-free by', () => {
     render()
     expect(wrapper.find('#extra-payment-amount').exists()).toBe(true)
     expect(wrapper.find('#extra-monthly-amount').exists()).toBe(true)
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
     expect(wrapper.get('#action-heading').text()).toContain('Debt-free')
     expect(wrapper.find('.plan-comparison').exists()).toBe(false)
-    expect(wrapper.findAll('[role="slider"]')).toHaveLength(3)
+    expect(wrapper.findAll('[role="slider"]')).toHaveLength(2)
     expect(wrapper.find('input[type="range"]').exists()).toBe(false)
 
-    // Verify control DOM order: Pay once -> Extra each month -> Debt-free by
+    // Verify control DOM order: Once -> Each month -> Debt-free by
     const html = wrapper.get('#extra-payment').html()
-    expect(html.indexOf('Pay once')).toBeLessThan(html.indexOf('Extra each month'))
-    expect(html.indexOf('Extra each month')).toBeLessThan(html.indexOf('Debt-free by'))
+    expect(html.indexOf('Once')).toBeLessThan(html.indexOf('Each month'))
+    expect(html.indexOf('Each month')).toBeLessThan(html.indexOf('Debt-free by'))
   })
 
   it('opens and focuses the chosen control and supports quick amounts immediately via keyboard nudge', async () => {
     render()
     wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.focus()
-    for (let step = 0; step < 5; step++) await wrapper.get('[aria-label="Extra each month ruler"]').trigger('keydown', { key: 'ArrowRight' })
+    for (let step = 0; step < 5; step++) await wrapper.get('[aria-label="Each month amount"]').trigger('keydown', { key: 'ArrowRight' })
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('25')
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Send your first $25.00 extra to Undergraduate loan')
     expect(wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Send $25.00 extra to Undergraduate loan')
@@ -102,12 +112,12 @@ describe('guided payment exploration', () => {
     expect(loan.monthlyPaymentCents).toBe(30000)
   })
 
-  it('supports five-dollar buttons and restores a full-payoff simulation after toggling it', async () => {
+  it('supports keyboard slider steps and restores a full-payoff simulation after toggling it', async () => {
     render()
-    await wrapper.get('[aria-label="Increase pay once by five dollars"]').trigger('click')
+    await wrapper.get('[aria-label="Once amount"]').trigger('keydown', { key: 'ArrowRight' })
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5')
-    await wrapper.get('[aria-label="Decrease pay once by five dollars"]').trigger('click')
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await wrapper.get('[aria-label="Once amount"]').trigger('keydown', { key: 'ArrowLeft' })
+    await chooseGoal('2025-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#payment-plan-heading').text()).toContain('to pay off Undergraduate loan today')
     await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
@@ -201,14 +211,14 @@ describe('guided payment exploration', () => {
 
     // Entering budget-driven full payoff preserves $5,000 input and is reversible
     await wrapper.get('.plan-action-button').trigger('click')
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5000')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5,000')
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Pay $1,525.00 across both loans today')
     expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$3,475.00 of your $5,000.00 is left over.')
 
     // If balance grows above budget, exits budget-driven full payoff without mutating $5,000
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 600000 }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5000')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5,000')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
 
     // Re-enter and explicitly click Back to single-loan preview
@@ -217,7 +227,7 @@ describe('guided payment exploration', () => {
     await wrapper.get('.plan-action-button').trigger('click')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-full-payoff')
     await wrapper.get('.plan-action-button').trigger('click')
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5000')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('5,000')
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $1,025.00 to Undergraduate loan today')
   })
 
@@ -315,7 +325,7 @@ describe('guided payment exploration', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     await oneTime('100')
     await monthly('50')
-    expect(wrapper.get('[aria-label="Extra each month ruler"]').attributes('aria-valuenow')).toBe('50')
+    expect(wrapper.get('[aria-label="Each month amount"]').attributes('aria-valuenow')).toBe('5000')
     const recurring = wrapper.get<HTMLInputElement>('#extra-monthly-amount')
     await recurring.setValue('')
     await settle()
@@ -334,7 +344,7 @@ describe('guided payment exploration', () => {
   it('solves a payoff month while preserving the one-time payment and cancels pending goals when an amount is edited', async () => {
     render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
     await oneTime('100')
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await chooseGoal('2026-01')
     expect(wrapper.get('#goal-status').text()).toContain('Calculating')
     await vi.runAllTimersAsync()
     expect(Number(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value)).toBeGreaterThan(0)
@@ -354,14 +364,14 @@ describe('guided payment exploration', () => {
   it('shows impossible goal feedback inline without replacing the current amounts', async () => {
     render([{ ...loan, nextPaymentDate: '2028-01-01' }])
     await oneTime('1')
-    await wrapper.get('#payoff-goal-month').setValue('2025-02')
+    await chooseGoal('2025-02')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#goal-status').text()).toContain('Try a later month')
     expect(wrapper.get('#goal-status').classes()).toContain('sr-only')
     expect(wrapper.get('.goal-error').text()).toContain('Try a later month')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1')
-    expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).not.toBe('2025-02')
+    expect(goalMonthAttr()).not.toBe('2025-02')
   })
 
   it('ignores a worker reply after editing an amount has canceled the goal', async () => {
@@ -385,7 +395,7 @@ describe('guided payment exploration', () => {
     vi.stubGlobal('Worker', MockWorker)
     try {
       render()
-      await wrapper.get('#payoff-goal-month').setValue('2025-03')
+      await chooseGoal('2025-03')
       await vi.runAllTimersAsync()
       const worker = MockWorker.goalLatest
       expect(worker.postMessage).toHaveBeenCalledOnce()
@@ -421,14 +431,14 @@ describe('guided payment exploration', () => {
     vi.stubGlobal('Worker', MockWorker)
     try {
       render()
-      await wrapper.get('#payoff-goal-month').setValue('2025-04')
+      await chooseGoal('2025-04')
       await vi.runAllTimersAsync()
       const worker = MockWorker.goalInstances[0]!
       worker.onmessage?.({ data: { result: { extraMonthlyCents: 10000, payoffDate: '2025-04-01' } } })
       await wrapper.vm.$nextTick()
       await wrapper.vm.$nextTick()
       await wrapper.get('[aria-label="Pay off one month earlier"]').trigger('click')
-      expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2025-03')
+      expect(goalMonthAttr()).toBe('2025-03')
       await vi.runAllTimersAsync()
       expect(MockWorker.goalInstances).toHaveLength(1)
       expect(worker.postMessage).toHaveBeenCalledTimes(2)
@@ -438,11 +448,11 @@ describe('guided payment exploration', () => {
       await wrapper.vm.$nextTick()
       await wrapper.vm.$nextTick()
       expect(wrapper.get('#goal-status').text()).toBe('')
-      expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2025-03')
+      expect(goalMonthAttr()).toBe('2025-03')
       await monthly('0')
       worker.onerror?.({ preventDefault: vi.fn() })
       expect(worker.terminate).toHaveBeenCalledOnce()
-      await wrapper.get('#payoff-goal-month').setValue('2025-04')
+      await chooseGoal('2025-04')
       await vi.runAllTimersAsync()
       expect(MockWorker.goalInstances).toHaveLength(2)
     } finally { vi.unstubAllGlobals() }
@@ -452,7 +462,7 @@ describe('guided payment exploration', () => {
     vi.stubGlobal('Worker', class { constructor() { throw new Error('Workers unavailable') } })
     try {
       render([{ ...loan, monthlyPaymentCents: 1000 }])
-      await wrapper.get('#payoff-goal-month').setValue('2026-01')
+      await chooseGoal('2026-01')
       await vi.runAllTimersAsync()
       expect(wrapper.get('#goal-status').text()).toBe('')
       expect(Number(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value)).toBeGreaterThan(0)
@@ -470,14 +480,14 @@ describe('guided payment exploration', () => {
     vi.stubGlobal('Worker', BrokenWorker)
     try {
       render([{ ...loan, monthlyPaymentCents: 1000 }])
-      const initial = wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value
-      await wrapper.get('#payoff-goal-month').setValue('2024-12')
+      const initial = goalMonthAttr()
+      wrapper.findComponent({ name: 'PaymentControls' }).vm.$emit('goal', '2024-12')
       await wrapper.vm.$nextTick()
-      expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe(initial)
-      await wrapper.get('#payoff-goal-month').setValue('2026-01')
+      expect(goalMonthAttr()).toBe(initial)
+      await chooseGoal('2026-01')
       await vi.runAllTimersAsync()
       expect(wrapper.get('#goal-status').text()).toBe('')
-      expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value <= '2026-01').toBe(true)
+      expect(goalMonthAttr() <= '2026-01').toBe(true)
       expect(Number(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value)).toBeGreaterThan(0)
     } finally { vi.unstubAllGlobals() }
   })
@@ -486,10 +496,10 @@ describe('guided payment exploration', () => {
     render([loan, other])
     const saved = structuredClone([loan, other])
     await monthly('100')
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await chooseGoal('2025-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#goal-status').text()).toBe('')
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1525.00')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1,525.00')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0.00')
     const preview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { status: string; payoffDate: string; totalPaymentsCents: number } }
     expect(preview.projection).toMatchObject({ status: 'paid-off', payoffDate: '2025-01-01', totalPaymentsCents: 152500 })
@@ -515,33 +525,33 @@ describe('guided payment exploration', () => {
     render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
     await oneTime('100')
     await monthly('50')
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await chooseGoal('2025-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#payment-plan-heading').text()).toContain('to pay off Undergraduate loan today')
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1000.00')
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1,000.00')
+    await chooseGoal('2026-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
     expect(Number(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value)).toBeGreaterThan(0)
-    expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2026-01')
+    expect(goalMonthAttr()).toBe('2026-01')
   })
 
   it('recomputes full payoff across loan edits and retains pre-payoff inputs for later escape', async () => {
     render([loan, other])
     await oneTime('100')
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await chooseGoal('2025-01')
     await vi.runAllTimersAsync()
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1525.00')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1,525.00')
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 110000 }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1625.00')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1,625.00')
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Pay $1,625.00 across both loans today')
     // Even with invalid monthly draft text, a loan edit refreshes the quote while keeping the invalid-draft guard on the hero
     await monthly('bad', false)
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 120000 }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1725.00')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('1,725.00')
     expect(wrapper.get('#extra-monthly-amount').attributes('aria-invalid')).toBe('true')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-invalid')
     await monthly('0')
@@ -553,7 +563,7 @@ describe('guided payment exploration', () => {
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 120000 }, other], allLoans: [{ ...loan, principalCents: 120000 }, other] })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Pay $1,725.00 across both loans today')
-    await wrapper.get('#payoff-goal-month').setValue('2025-04')
+    await chooseGoal('2025-04')
     await vi.runAllTimersAsync()
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
@@ -581,7 +591,7 @@ describe('guided payment exploration', () => {
     render([loan])
     await oneTime('100')
     await monthly('50')
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await chooseGoal('2025-01')
     await vi.runAllTimersAsync()
     await wrapper.setProps({ loans: [{ ...loan, principalCents: 1_000_000_000 }, { ...other, principalCents: 100_000 }] })
     await wrapper.vm.$nextTick()
@@ -592,25 +602,25 @@ describe('guided payment exploration', () => {
 
   it('handles invalid pre-payoff snapshots, excluded lump sums, repeated rejected goals, and pending draft edits cleanly', async () => {
     render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
-    const initialMonth = wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value
+    const initialMonth = goalMonthAttr()
     await oneTime('bad', false)
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await chooseGoal('2026-01')
     await wrapper.vm.$nextTick()
-    expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe(initialMonth)
-    await wrapper.get('#payoff-goal-month').setValue('2026-02')
+    expect(goalMonthAttr()).toBe(initialMonth)
+    await chooseGoal('2026-02')
     await wrapper.vm.$nextTick()
-    expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe(initialMonth)
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    expect(goalMonthAttr()).toBe(initialMonth)
+    await chooseGoal('2025-01')
     await vi.runAllTimersAsync()
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await chooseGoal('2026-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#goal-status').text()).toBe('')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('0')
     await oneTime('100')
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await chooseGoal('2025-01')
     await vi.runAllTimersAsync()
     await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await chooseGoal('2026-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get('[aria-label="Include one-time payment"]').attributes('aria-checked')).toBe('false')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('100')
@@ -627,18 +637,18 @@ describe('guided payment exploration', () => {
     // Chart preview stays on $100 one-time + $50 monthly, NOT pending $400
     const chartLabel = wrapper.emitted('preview')!.at(-1)![1]
     expect(chartLabel).toBe('With one-time + monthly payments')
-    // S14: manually entered covering lump sum stays 2000.00 across current-month -> later-month -> rename
+    // S14: manually entered covering lump sum stays 2,000.00 across current-month -> later-month -> rename
     await monthly('0')
     await oneTime('2000')
     await wrapper.setProps({ loans: [loan, other] })
-    await wrapper.get('#payoff-goal-month').setValue('2025-01')
+    await chooseGoal('2025-01')
     await vi.runAllTimersAsync()
-    await wrapper.get('#payoff-goal-month').setValue('2025-04')
+    await chooseGoal('2025-04')
     await vi.runAllTimersAsync()
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2000.00')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2,000.00')
     await wrapper.setProps({ loans: [{ ...loan, name: 'Renamed' }, other] })
     await wrapper.vm.$nextTick()
-    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2000.00')
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('2,000.00')
     // S18/S21/S22: Goal-compatible allocation survives zero toggle and name-only edit
     await wrapper.get('.reset-extras').trigger('click')
     const tradeoffLoans = [
@@ -649,7 +659,7 @@ describe('guided payment exploration', () => {
     await oneTime('100')
     await monthly('50')
     await wrapper.get('[aria-label="Include extra monthly payment"]').trigger('click')
-    await wrapper.get('#payoff-goal-month').setValue('2033-01')
+    await chooseGoal('2033-01')
     await vi.runAllTimersAsync()
     const goalPreview = wrapper.emitted('preview')!.at(-1)![0] as { projection: { payoffDate: string } }
     expect(goalPreview.projection.payoffDate <= '2033-01-31').toBe(true)
@@ -666,46 +676,46 @@ describe('guided payment exploration', () => {
     expect(renamedPreview.projection.payoffDate <= '2033-01-31').toBe(true)
   })
 
-  it('does not cancel an active goal when focusing and blurring a zero MoneyRuler', async () => {
+  it('does not cancel an active goal when focusing and blurring a zero MoneySliderRow', async () => {
     render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await chooseGoal('2026-01')
     await vi.runAllTimersAsync()
     const solvedMonthly = wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value
     const oneTimeInput = wrapper.get<HTMLInputElement>('#extra-payment-amount')
     oneTimeInput.element.focus()
     oneTimeInput.element.blur()
     await wrapper.vm.$nextTick()
-    expect(wrapper.get<HTMLInputElement>('#payoff-goal-month').element.value).toBe('2026-01')
+    expect(goalMonthAttr()).toBe('2026-01')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe(solvedMonthly)
   })
 
   it('solves a payoff goal even when extra monthly contains invalid draft text', async () => {
     render([{ ...loan, principalCents: 100000, accruedInterestCents: 0, annualRatePercent: 6, monthlyPaymentCents: 1000 }])
     await monthly('abc', false)
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await chooseGoal('2026-01')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#goal-status').text()).toBe('')
     expect(Number(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value)).toBeGreaterThan(0)
   })
 
-  it('shows Reset extras when active and restores extras, switches, and goal state', async () => {
+  it('keeps Reset mounted and enables it when active to restore extras, switches, and goal state', async () => {
     render()
-    expect(wrapper.find('.reset-extras').exists()).toBe(false)
+    expect(wrapper.get('.reset-extras').attributes('disabled')).toBeDefined()
     await oneTime('100')
     await monthly('50')
     await wrapper.get('[aria-label="Include one-time payment"]').trigger('click')
-    expect(wrapper.find('.reset-extras').exists()).toBe(true)
+    expect(wrapper.get('.reset-extras').attributes('disabled')).toBeUndefined()
     await wrapper.get('.reset-extras').trigger('click')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('0')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
     expect(wrapper.get('[aria-label="Include one-time payment"]').attributes('aria-checked')).toBe('true')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
-    expect(wrapper.find('.reset-extras').exists()).toBe(false)
+    expect(wrapper.get('.reset-extras').attributes('disabled')).toBeDefined()
   })
 
-  it('shows inline out-of-range feedback when an earlier month is entered', async () => {
+  it('shows inline out-of-range feedback when an earlier month is requested', async () => {
     render([{ ...loan, monthlyPaymentCents: 1000 }])
-    await wrapper.get('#payoff-goal-month').setValue('2024-12')
+    wrapper.findComponent({ name: 'PaymentControls' }).vm.$emit('goal', '2024-12')
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.goal-error').text()).toContain('this month or later')
   })
@@ -716,7 +726,7 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $100.00 to Undergraduate loan today')
     // Type $250 (debounced, not settled yet) then trigger an impossible goal
     await oneTime('250', false)
-    await wrapper.get('#payoff-goal-month').setValue('2025-02')
+    await chooseGoal('2025-02')
     await vi.runAllTimersAsync()
     expect(wrapper.get('.goal-error').text()).toContain('Try a later month')
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $250.00 to Undergraduate loan today')
@@ -755,7 +765,7 @@ describe('guided payment exploration', () => {
 
     // Type new pending one-time amount ($250), then start a goal
     await oneTime('250', false)
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
+    await chooseGoal('2026-01')
     expect(wrapper.find('.plan-comparison').exists()).toBe(false)
 
     // Re-enter the same $250 to cancel the in-flight goal without changing effective amount
@@ -766,8 +776,8 @@ describe('guided payment exploration', () => {
 
     // Out-of-range replacement month while goal is busy also recomputes the current pending amount (S9)
     await oneTime('300', false)
-    await wrapper.get('#payoff-goal-month').setValue('2026-01')
-    await wrapper.get('#payoff-goal-month').setValue('2024-12')
+    await chooseGoal('2026-01')
+    wrapper.findComponent({ name: 'PaymentControls' }).vm.$emit('goal', '2024-12')
     await wrapper.vm.$nextTick()
     expect(wrapper.get('.goal-error').text()).toContain('this month or later')
     expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$300.00')
@@ -778,7 +788,7 @@ describe('guided payment exploration', () => {
     await oneTime('100')
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $100.00 to Undergraduate loan today')
     await monthly('50', false)
-    await wrapper.get('#payoff-goal-month').setValue('2025-02')
+    await chooseGoal('2025-02')
     await vi.runAllTimersAsync()
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Your two-part payment plan')
     expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$50.00')
@@ -815,13 +825,13 @@ describe('guided payment exploration', () => {
     try {
       render([loan, other])
       // Goal A succeeds, dispatching a recommendation worker request that stays pending
-      await wrapper.get('#payoff-goal-month').setValue('2025-03')
+      await chooseGoal('2025-03')
       await vi.runAllTimersAsync()
       expect(recRequests).toHaveLength(1)
       expect(recRequests[0]!.request.payoffBy).toBe('2025-03-31')
 
       // Before Goal A's recommendation settles, user tries Goal B which fails
-      await wrapper.get('#payoff-goal-month').setValue('2025-02')
+      await chooseGoal('2025-02')
       await vi.runAllTimersAsync()
       expect(wrapper.get('.goal-error').text()).toContain('cannot be reached')
       expect(recRequests).toHaveLength(2)
@@ -869,7 +879,7 @@ describe('guided payment exploration', () => {
     try {
       render([loan, other])
       await oneTime('100')
-      await wrapper.get('#payoff-goal-month').setValue('2025-03')
+      await chooseGoal('2025-03')
       await vi.runAllTimersAsync()
       expect(recRequests.at(-1)!.request.payoffBy).toBe('2025-03-31')
 
@@ -879,7 +889,7 @@ describe('guided payment exploration', () => {
       expect(wrapper.get('#payment-plan-heading').text()).toContain('Send your first $100.00 extra')
 
       // A subsequent failed goal does not restore the cleared deadline (S4)
-      await wrapper.get('#payoff-goal-month').setValue('2025-02')
+      await chooseGoal('2025-02')
       await vi.runAllTimersAsync()
       expect(recRequests.at(-1)!.request.payoffBy).toBeUndefined()
     } finally {
@@ -919,7 +929,7 @@ describe('guided payment exploration', () => {
     try {
       render([loan, other])
       await oneTime('100')
-      await wrapper.get('#payoff-goal-month').setValue('2025-03')
+      await chooseGoal('2025-03')
       await vi.runAllTimersAsync()
 
       const details = wrapper.get<HTMLDetailsElement>('.plan-comparison').element
@@ -944,5 +954,21 @@ describe('guided payment exploration', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('commits a focused trailing-decimal draft without closing the payoff month picker when opening it', async () => {
+    render()
+    const input = wrapper.get<HTMLInputElement>('#extra-payment-amount')
+    input.element.focus()
+    await input.trigger('focus')
+    input.element.value = '123.'
+    await input.trigger('input')
+
+    await wrapper.get('#payoff-goal-month').trigger('click')
+    await wrapper.vm.$nextTick()
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('dialog.month-dialog').exists()).toBe(true)
+    expect(input.attributes('aria-invalid')).toBe('true')
   })
 })

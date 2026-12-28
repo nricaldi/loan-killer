@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
-import MoneyRuler, { type MoneyChangeSource } from './MoneyRuler.vue'
-import DateRuler from './DateRuler.vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import type { ExtraChangeSource } from '../domain/simulatorState'
+import { buildSliderSteps, sliderMaxCents } from '../domain/sliderScale'
+import MoneySliderRow from './MoneySliderRow.vue'
+import PayoffDateControl from './PayoffDateControl.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   cards: { id: number; kind: 'monthly' | 'one-time'; amount: string; enabled: boolean }[]
   disabled: boolean
   balanceCents: number
@@ -14,12 +16,16 @@ const props = defineProps<{
   goalBusy: boolean
   goalStatus: string
   goalDisabled: boolean
+  hasFullPayoffQuote?: boolean
   errors: { amount?: string; monthly?: string; general?: string }
   hasInvalidDraft: boolean
   canReset: boolean
-}>()
+}>(), {
+  hasFullPayoffQuote: false,
+})
+
 const emit = defineEmits<{
-  amount: [id: number, value: string, source: MoneyChangeSource]
+  amount: [id: number, value: string, source: ExtraChangeSource]
   dragging: [active: boolean]
   commit: []
   toggle: [id: number]
@@ -28,17 +34,47 @@ const emit = defineEmits<{
   reset: []
   submit: []
 }>()
-const inputId = (kind: 'monthly' | 'one-time') => kind === 'monthly' ? 'extra-monthly-amount' : 'extra-payment-amount'
-const rulers = ref<InstanceType<typeof MoneyRuler>[]>([])
-const dateRuler = ref<InstanceType<typeof DateRuler> | null>(null)
+
+const containerRef = ref<HTMLElement | null>(null)
+const moneyRows = ref<InstanceType<typeof MoneySliderRow>[]>([])
+const dateControl = ref<InstanceType<typeof PayoffDateControl> | null>(null)
+const suppressingResetBlur = ref(false)
+
 const draggingCards = new Set<number>()
-let pendingSource: MoneyChangeSource = 'input'
 let preparingGoal = false
 let goalIntent = 0
+let cleanupResetPointerListeners: (() => void) | null = null
+
+const onceSteps = computed(() =>
+  buildSliderSteps(sliderMaxCents('one-time', props.balanceCents, props.minimumCents)),
+)
+const monthlySteps = computed(() =>
+  buildSliderSteps(sliderMaxCents('monthly', props.balanceCents, props.minimumCents)),
+)
+
+const inputId = (kind: 'monthly' | 'one-time') =>
+  kind === 'monthly' ? 'extra-monthly-amount' : 'extra-payment-amount'
+
+const rowLabel = (kind: 'monthly' | 'one-time') =>
+  kind === 'monthly' ? 'Each month' : 'Once'
+
+const switchLabel = (kind: 'monthly' | 'one-time') =>
+  kind === 'monthly' ? 'Include extra monthly payment' : 'Include one-time payment'
+
+const sliderLabel = (kind: 'monthly' | 'one-time') =>
+  kind === 'monthly' ? 'Each month amount' : 'Once amount'
+
+const stepsFor = (kind: 'monthly' | 'one-time') =>
+  kind === 'monthly' ? monthlySteps.value : onceSteps.value
+
+function clearResetPointerListeners() {
+  cleanupResetPointerListeners?.()
+  cleanupResetPointerListeners = null
+}
 
 function stopMoney() {
   preparingGoal = true
-  rulers.value.forEach(ruler => ruler.stop())
+  moneyRows.value.forEach(row => row.stop())
   if (draggingCards.size) {
     draggingCards.clear()
     emit('dragging', false)
@@ -54,106 +90,299 @@ function handleDragging(id: number, active: boolean) {
   if (wasDragging !== isDragging) emit('dragging', isDragging)
 }
 
-function handleSource(source: MoneyChangeSource) {
-  pendingSource = source
-}
-
-function changeAmount(id: number, value: string) {
-  const source = pendingSource
-  pendingSource = 'input'
-  if (!preparingGoal) { goalIntent++; void dateRuler.value?.reset() }
+function changeAmount(id: number, value: string, source: ExtraChangeSource) {
+  if (!preparingGoal) {
+    goalIntent++
+    void dateControl.value?.reset()
+  }
   emit('amount', id, value, source)
 }
 
 function toggle(id: number) {
   stopMoney()
   goalIntent++
-  void dateRuler.value?.reset()
+  void dateControl.value?.reset()
   emit('toggle', id)
 }
 
 async function chooseGoal(month: string) {
   const intent = ++goalIntent
   stopMoney()
-  // Commit a coasting amount before starting the date calculation.
   await nextTick()
   if (intent !== goalIntent) return
   emit('goal', month)
   await nextTick()
-  if (intent === goalIntent && !props.goalBusy && props.goalStatus) void dateRuler.value?.reset()
+  if (intent === goalIntent && !props.goalBusy && props.goalStatus) {
+    void dateControl.value?.reset()
+  }
 }
 
-function reset() {
+function prepareResetPointerDown(event: PointerEvent) {
+  if (props.disabled || !props.canReset) return
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+
+  clearResetPointerListeners()
+  suppressingResetBlur.value = true
+
+  const onPointerFinish = () => {
+    clearResetPointerListeners()
+    // Wait one microtask/tick so a successful click runs first and clears suppressingResetBlur
+    window.setTimeout(() => {
+      if (!suppressingResetBlur.value) return
+      suppressingResetBlur.value = false
+      moneyRows.value.forEach(row => row.flushSuppressedBlur())
+    }, 0)
+  }
+
+  window.addEventListener('pointerup', onPointerFinish, { once: true })
+  window.addEventListener('pointercancel', onPointerFinish, { once: true })
+  cleanupResetPointerListeners = () => {
+    window.removeEventListener('pointerup', onPointerFinish)
+    window.removeEventListener('pointercancel', onPointerFinish)
+  }
+}
+
+function handleResetClick(event: MouseEvent) {
+  if (props.disabled || !props.canReset) return
+  clearResetPointerListeners()
+  suppressingResetBlur.value = false
+  moneyRows.value.forEach(row => row.discardDraft())
   stopMoney()
   goalIntent++
-  void dateRuler.value?.reset()
+  void dateControl.value?.reset()
   emit('reset')
+
+  // If activated via keyboard (detail === 0), move focus off the newly disabled Reset button
+  if (event.detail === 0) {
+    void nextTick(() => {
+      const firstSwitch = containerRef.value?.querySelector<HTMLButtonElement>('.payment-toggle:not(:disabled)')
+      firstSwitch?.focus({ preventScroll: true })
+    })
+  }
 }
 
 function stopAll() {
+  clearResetPointerListeners()
+  suppressingResetBlur.value = false
   stopMoney()
-  dateRuler.value?.cancelMotion()
+  dateControl.value?.cancelMotion()
 }
+
+onBeforeUnmount(() => {
+  clearResetPointerListeners()
+})
 
 defineExpose({ stop: stopAll })
 </script>
 
 <template>
-  <section id="extra-payment" class="simulator" aria-labelledby="extra-payment-heading">
-    <div class="explore-heading">
-      <h2 id="extra-payment-heading">Explore payments</h2>
-      <button v-if="canReset" class="text-button reset-extras" type="button" :disabled="disabled" @click="reset">Reset extras</button>
-    </div>
+  <section id="extra-payment" ref="containerRef" class="simulator" aria-labelledby="extra-payment-heading">
     <form class="scenario-form" novalidate @submit.prevent="emit('submit')">
-      <div class="exploration-options">
-        <section v-for="card in cards" :key="card.id" class="saving-card" :class="{ excluded: !card.enabled }">
-          <button class="payment-toggle" type="button" role="switch" :aria-label="card.kind === 'monthly' ? 'Include extra monthly payment' : 'Include one-time payment'" :aria-checked="card.enabled" :disabled="disabled" @click="toggle(card.id)"><span /></button>
-          <MoneyRuler :id="inputId(card.kind)" ref="rulers" :label="card.kind === 'monthly' ? 'Extra each month' : 'Pay once'" :value="card.amount" :disabled="disabled || !card.enabled" @source="handleSource" @change="changeAmount(card.id, $event)" @dragging="handleDragging(card.id, $event)" @commit="emit('commit')" />
+      <div class="controls-card">
+        <div class="controls-header">
+          <h2 id="extra-payment-heading" class="controls-title">Extra payments</h2>
+          <button
+            class="text-button reset-extras"
+            type="button"
+            :disabled="disabled || !canReset"
+            @pointerdown="prepareResetPointerDown"
+            @click="handleResetClick"
+          >
+            Reset
+          </button>
+        </div>
+
+        <div class="money-rows">
+          <template v-for="(card, index) in cards" :key="card.id">
+            <div v-if="index > 0" class="row-divider money-divider" aria-hidden="true" />
+            <MoneySliderRow
+              :id="inputId(card.kind)"
+              ref="moneyRows"
+              :label="rowLabel(card.kind)"
+              :switch-label="switchLabel(card.kind)"
+              :slider-label="sliderLabel(card.kind)"
+              :value="card.amount"
+              :enabled="card.enabled"
+              :disabled="disabled"
+              :steps="stepsFor(card.kind)"
+              :has-full-payoff-quote="hasFullPayoffQuote"
+              :goal-busy="goalBusy"
+              :suppress-blur-commit="suppressingResetBlur"
+              @change="(value, source) => changeAmount(card.id, value, source)"
+              @toggle="toggle(card.id)"
+              @dragging="handleDragging(card.id, $event)"
+              @commit="emit('commit')"
+            />
+          </template>
+        </div>
+
+        <div class="row-divider date-divider" aria-hidden="true" />
+
+        <section class="goal-control" :aria-busy="goalBusy">
+          <PayoffDateControl
+            ref="dateControl"
+            :month="goalMonth"
+            :anchor="goalAnchor"
+            :max-months="goalMaxMonths"
+            :busy="goalBusy"
+            :status="goalStatus"
+            :disabled="goalDisabled"
+            @engage="stopMoney"
+            @goal="chooseGoal"
+            @invalid="emit('goalError', $event)"
+          />
+          <p id="goal-help" class="sr-only">
+            Step one month earlier or later, or open the payoff month picker to calculate the monthly extra needed. Choosing this month uses a full one-time payoff and no monthly extra; later goals keep your one-time payment fixed.
+          </p>
+          <p id="goal-status" class="sr-only" role="status">
+            {{ goalBusy ? 'Calculating monthly extra…' : goalStatus }}
+          </p>
         </section>
       </div>
-      <section class="goal-control" :aria-busy="goalBusy">
-        <DateRuler ref="dateRuler" :month="goalMonth" :anchor="goalAnchor" :max-months="goalMaxMonths" :busy="goalBusy" :status="goalStatus" :disabled="goalDisabled" @engage="stopMoney" @goal="chooseGoal" @invalid="emit('goalError', $event)">
-          <div class="goal-feedback-slot"><span v-if="goalBusy" class="goal-spinner" aria-hidden="true" /></div>
-        </DateRuler>
-        <p v-if="goalStatus && !goalBusy" class="goal-error">{{ goalStatus }}</p>
 
-        <p id="goal-help" class="sr-only">Swipe the date in one-month steps or choose a month to calculate the monthly extra needed once the date settles. This month uses a full one-time payoff and no monthly extra; other goals keep your one-time payment fixed.</p>
-        <p id="goal-status" class="sr-only" role="status">{{ goalBusy ? 'Calculating monthly extra…' : goalStatus }}</p>
-      </section>
-      <p v-if="Object.keys(errors).length" class="field-error" role="alert" tabindex="-1">{{ errors.general ?? 'Check the highlighted fields.' }}</p>
-      <p v-if="hasInvalidDraft" class="date-warning" role="status">Invalid inputs aren’t applied; the chart still shows your last valid comparison.</p>
+      <div
+        v-if="errors.amount || errors.monthly || errors.general || (goalStatus && !goalBusy) || hasInvalidDraft"
+        class="controls-feedback"
+      >
+        <p v-if="errors.amount" id="extra-payment-amount-error" class="field-error">
+          Once: {{ errors.amount }}
+        </p>
+        <p v-if="errors.monthly" id="extra-monthly-amount-error" class="field-error">
+          Each month: {{ errors.monthly }}
+        </p>
+        <p v-if="goalStatus && !goalBusy" class="goal-error">
+          {{ goalStatus }}
+        </p>
+        <p v-if="Object.keys(errors).length" class="field-error form-alert" role="alert" tabindex="-1">
+          {{ errors.general ?? 'Check the highlighted fields.' }}
+        </p>
+        <p v-if="hasInvalidDraft" class="date-warning" role="status">
+          Invalid inputs aren’t applied; the chart still shows your last valid comparison.
+        </p>
+      </div>
     </form>
   </section>
 </template>
 
 <style scoped>
-.simulator { margin: 12px 0; min-width: 0; }
-.explore-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--size-touch-target); }
-.reset-extras { min-height: var(--size-touch-target); display: inline-flex; align-items: center; font-size: var(--font-sm); color: var(--text-link); font-weight: 600; }
-h2 { font-size: 16px; margin: 0; }
-.scenario-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 8px; }
-.exploration-options { display: contents; }
-.saving-card, .goal-control { position: relative; min-width: 0; padding: 12px; border: 0; border-radius: var(--radius-lg); background: var(--surface); }
-.goal-control { grid-column: 1 / -1; padding: 6px 12px; }
-.excluded :deep(.money-ruler) { opacity: .5; }
-.payment-toggle { position: absolute; z-index: 1; right: 8px; top: 2px; display: flex; align-items: center; width: 44px; height: 36px; padding: 9px 6px; border: 0; background: transparent; cursor: pointer; }
-.payment-toggle::before { content: ''; position: absolute; width: 32px; height: 18px; border-radius: 10px; background: #858585; }
-.payment-toggle[aria-checked='true']::before { background: var(--text); }
-.payment-toggle span { position: relative; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); transform: translateX(3px); transition: transform 120ms ease; }
-.payment-toggle[aria-checked='true'] span { transform: translateX(17px); }
-.payment-toggle:disabled { cursor: default; opacity: .5; }
-.saving-card :deep(label) { display: block; padding: 0 48px; min-height: 18px; }
-.date-warning { font-size: 12px; line-height: 1.5; color: var(--text-secondary); margin: 8px 0 0; }
-.goal-feedback-slot { display: flex; align-items: center; justify-content: center; width: 20px; height: 18px; flex: 0 0 20px; }
-.goal-error { margin: 6px 0 2px; color: var(--danger); font-size: 12px; line-height: 1.5; text-align: center; }
-.goal-spinner { width: 14px; height: 14px; border: 2px solid var(--border-strong); border-top-color: var(--chart-line); border-radius: 50%; animation: goal-spin 800ms linear infinite; }
-@keyframes goal-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .goal-spinner { animation: none; } }
-.field-error { margin: 8px 0 0; color: var(--danger); font-size: 12px; }
-@container plan (min-width: 39rem) {
-  .scenario-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.simulator {
+  margin: var(--space-2) 0;
+  min-width: 0;
 }
-.scenario-form > .field-error, .scenario-form > .date-warning { grid-column: 1 / -1; }
-@media (prefers-reduced-motion: reduce) { .payment-toggle span { transition: none; } }
-@media (any-pointer: coarse) { .payment-toggle { height: 44px; top: 0; } .saving-card :deep(label) { display: flex; align-items: center; justify-content: center; min-height: 32px; } }
+
+.scenario-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.controls-card {
+  --card-pad: 14px;
+  --control-right-width: 172px;
+  padding: var(--card-pad);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+
+.controls-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 20px;
+  margin-bottom: 10px;
+}
+
+.controls-title {
+  margin: 0;
+  font-size: var(--font-xs);
+  line-height: 1.3;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.reset-extras {
+  min-height: var(--size-touch-target);
+  margin-block: -12px;
+  margin-right: -4px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  color: var(--text-link);
+}
+
+.reset-extras:disabled {
+  color: var(--text-muted);
+  opacity: 0.42;
+  cursor: not-allowed;
+  text-decoration: none;
+}
+
+.money-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.row-divider {
+  height: 1px;
+  background: var(--border);
+}
+
+/* Slider rows already have 10px below their 24px thumb inside the 44px track band */
+.money-divider {
+  margin: 2px 0 10px;
+}
+
+.date-divider {
+  margin: 2px 0 12px;
+}
+
+.goal-control {
+  min-width: 0;
+}
+
+.controls-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 4px;
+}
+
+.field-error,
+.goal-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--font-xs);
+  line-height: 1.45;
+}
+
+.date-warning {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  line-height: 1.45;
+}
+
+@container plan (max-width: 21rem) {
+  .controls-card {
+    --card-pad: 12px;
+  }
+}
+
+@container plan (min-width: 39rem) {
+  .money-rows {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-4);
+  }
+
+  .money-divider {
+    display: none;
+  }
+}
 </style>
