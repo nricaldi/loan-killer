@@ -35,7 +35,7 @@ export interface ActionStepRow {
 }
 
 export interface ActionImpactSummary {
-  kind: 'savings' | 'plan-totals'
+  kind: 'savings' | 'plan-totals' | 'baseline'
   interestValue?: string
   interestTone?: 'savings' | 'warning' | 'neutral'
   timeText?: string
@@ -43,6 +43,7 @@ export interface ActionImpactSummary {
   payoffDateValue: string
   planInterestValue?: string
   planTotalValue?: string
+  baselineMonthlyValue?: string
   note?: string
 }
 
@@ -641,12 +642,20 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     ? 'Enter an extra payment below to see where it goes.'
     : 'Review minimums in Loans or enter an extra monthly payment below.'
 
-  const staleCount = freshness?.staleIncludedLoanIds.length ?? 0
+  const idleImpact: ActionImpactSummary | undefined = baselineProjection.status === 'paid-off'
+    ? {
+        kind: 'baseline',
+        payoffDateLabel: payoffLabel(hasHidden),
+        payoffDateValue: formatDate(baselineProjection.payoffDate),
+        planInterestValue: money(baselineProjection.remainingInterestCents),
+        planTotalValue: money(baselineProjection.totalPaymentsCents),
+        baselineMonthlyValue: `${money(baselinePortfolio.monthlyPaymentCents)}/mo`,
+      }
+    : undefined
+
   const footerSublabel = warningLoanCount > 0
     ? `${warningLoanCount} ${warningLoanCount === 1 ? 'needs' : 'need'} attention`
-    : staleCount > 0
-      ? `${staleCount} ${staleCount === 1 ? 'balance' : 'balances'} to check`
-      : `${money(baselinePortfolio.monthlyPaymentCents)}/mo`
+    : `${money(baselinePortfolio.monthlyPaymentCents)}/mo`
 
   return withUpdatingState({
     hero: {
@@ -656,6 +665,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       headline: idleHeadline,
       subline: idleSubline,
       notes: idleNotes,
+      impact: idleImpact,
+      staleNotice: buildStaleNotice(freshness, false),
       footer: {
         kind: 'review-minimums',
         label: 'Review minimums',

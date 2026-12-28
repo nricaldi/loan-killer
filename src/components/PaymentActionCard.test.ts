@@ -193,8 +193,10 @@ describe('PaymentActionCard', () => {
     subset.wrapper.unmount()
   })
 
-  it('emits reviewMinimums in idle state and includeAll when all loans are hidden', async () => {
+  it('emits reviewMinimums in idle state with baseline metrics and includeAll when all loans are hidden', async () => {
     const idle = mountActionCard([loan], { oneTimeCents: 0, extraMonthlyCents: 0 })
+    expect(idle.wrapper.get('[data-testid="action-baseline-interest"]').text()).toMatch(/^\$/)
+    expect(idle.wrapper.get('[data-testid="action-baseline-total"]').text()).toMatch(/^\$/)
     expect(idle.wrapper.get('.footer-action-button').text()).toContain('Review minimums')
     await idle.wrapper.get('.footer-action-button').trigger('click')
     expect(idle.wrapper.emitted('reviewMinimums')).toHaveLength(1)

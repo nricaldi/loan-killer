@@ -156,6 +156,18 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
             </span>
           </div>
         </template>
+        <template v-else-if="model.impact.kind === 'baseline'">
+          <div class="metric-cell">
+            <span class="metric-label">Future interest</span>
+            <span class="metric-value" data-testid="action-baseline-interest">{{ model.impact.planInterestValue }}</span>
+            <span class="metric-caption">on minimums</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">Total to repay</span>
+            <span class="metric-value" data-testid="action-baseline-total">{{ model.impact.planTotalValue }}</span>
+            <span class="metric-caption">at {{ model.impact.baselineMonthlyValue }}</span>
+          </div>
+        </template>
         <template v-else>
           <div class="metric-cell">
             <span class="metric-label">Plan interest</span>
@@ -262,6 +274,12 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+.kind-idle .action-card-top,
+.kind-active .action-card-top,
+.kind-incomplete .action-card-top {
+  min-height: 14.75rem;
 }
 
 .action-card-top :focus-visible {
@@ -535,7 +553,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3) var(--space-4);
-  margin-top: var(--space-2);
+  margin-top: auto;
   padding-top: var(--space-3);
   border-top: 1px solid rgba(255, 255, 255, 0.14);
   font-variant-numeric: tabular-nums;
