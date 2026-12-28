@@ -416,7 +416,6 @@ async function cancelRemoval() {
               No minimum?
             </button>
           </div>
-          <p v-if="initialLoan" class="editing-context">{{ values.name || initialLoan.name }}</p>
           <div class="input-affix">
             <span aria-hidden="true">$</span>
             <input
@@ -586,14 +585,14 @@ async function cancelRemoval() {
 .example-button { color: var(--text-link); background: var(--surface-muted); width: 100%; padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: var(--font-sm); font-weight: 600; text-align: left; display: flex; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-3); }
 form { margin-top: var(--space-4); }
 .field { min-width: 0; margin-bottom: var(--space-4); }
-.field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3); }
+.field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3); align-items: start; }
 .field-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
 .field-label-row label { margin-bottom: 0; }
-label { display: block; margin-bottom: var(--space-2); font-size: var(--font-sm); font-weight: 650; }
-.editing-context { margin: -4px 0 var(--space-2); font-size: var(--font-xs); color: var(--text-muted); font-weight: 600; }
-.no-minimum-toggle { padding: 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); font-weight: 650; text-decoration: underline; text-underline-offset: 0.2em; min-height: 2rem; }
+label { display: block; margin-bottom: var(--space-2); font-size: var(--font-sm); font-weight: 650; line-height: 1.4; }
+.no-minimum-toggle { position: relative; padding: 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); font-weight: 650; line-height: 1.4; white-space: nowrap; text-decoration: underline; text-underline-offset: 0.2em; min-height: 0; }
+.no-minimum-toggle::after { content: ''; position: absolute; inset: -10px -4px; }
 @media (any-pointer: coarse), (max-width: 45.999rem) {
-  .no-minimum-toggle { min-height: var(--size-touch-target); margin-block: -10px; display: inline-flex; align-items: center; }
+  .no-minimum-toggle::after { inset: -14px -6px; }
 }
 /* Keep form fields at least 16px so iOS Safari never auto-zooms on focus. */
 input, select { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
