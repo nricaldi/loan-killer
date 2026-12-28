@@ -443,6 +443,16 @@ describe('simulatorState reducer', () => {
     expect(state.mode.kind).toBe('regular')
     expect(selectFullPayoff(state)).toBeNull()
     expect(effectiveCents(state.cards, 'one-time')).toBe(500000)
+
+    // Uses settled state.paymentDate consistently if midnight rolls over before clicking PreviewBudgetFullPayoff
+    const interestLoans = [{ ...loanA, annualRatePercent: 36.5 }, loanB]
+    let midnightState = createSimulatorState(interestLoans, '2025-01-01')
+    t = step(midnightState, { type: 'AmountEdited', cardId: 1, value: '1525', source: 'nudge' }, interestLoans, '2025-01-01')
+    midnightState = settleComparison(t.state, t.effects, interestLoans, '2025-01-01')
+    t = step(midnightState, { type: 'PreviewBudgetFullPayoff' }, interestLoans, '2025-01-02')
+    expect(t.state.mode.kind).toBe('full-payoff-budget')
+    expect(t.state.paymentDate).toBe('2025-01-01')
+    expect(selectFullPayoff(t.state)?.totalCents).toBe(152500)
   })
 
   it('retains lastValidRequest amounts and selected scenario on loan edit when a draft is invalid', () => {

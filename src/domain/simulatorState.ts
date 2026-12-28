@@ -1023,14 +1023,14 @@ export function reduceSimulator(
 
     case 'PreviewBudgetFullPayoff': {
       if (!context.loans.length || selectHasInvalidDraft(state)) return { state, effects: [] }
-      const unavailable = oneTimePaymentAvailability(context.loans, context.today)
+      const unavailable = oneTimePaymentAvailability(context.loans, state.paymentDate)
       if (unavailable) return { state, effects: [] }
       const oneTimeCents = effectiveCents(state.cards, 'one-time')
       const extraMonthlyCents = effectiveCents(state.cards, 'monthly')
       if (oneTimeCents === null || extraMonthlyCents === null) return { state, effects: [] }
       let quote: ReturnType<typeof payoffToday>
       try {
-        quote = payoffToday(context.loans, context.today)
+        quote = payoffToday(context.loans, state.paymentDate)
       } catch {
         return { state, effects: [] }
       }
@@ -1041,7 +1041,6 @@ export function reduceSimulator(
       return {
         state: {
           ...canceledComp.state,
-          paymentDate: context.today,
           acceptedGoal: null,
           mode: {
             kind: 'full-payoff-budget',
