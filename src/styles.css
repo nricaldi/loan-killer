@@ -64,7 +64,7 @@
 body { margin: 0; min-width: 20rem; }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
-a, button, input, select, summary, [tabindex] { -webkit-tap-highlight-color: transparent; }
+a, button, input, select, summary, [tabindex] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 input:focus-visible, select:focus-visible { outline-offset: 1px; }
 ::selection { background: var(--surface-muted); color: var(--text); }

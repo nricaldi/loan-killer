@@ -72,13 +72,6 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
           <template v-if="model.primaryRecipient.annualRatePercent !== undefined && model.primaryRecipient.balanceCents !== undefined"> · </template>
           <template v-if="model.primaryRecipient.balanceCents !== undefined">{{ money(model.primaryRecipient.balanceCents) }} balance</template>
         </span>
-        <button
-          class="view-loan-button"
-          type="button"
-          @click="emit('inspectLoan', model.primaryRecipient.loanId)"
-        >
-          View loan <span aria-hidden="true">›</span>
-        </button>
       </div>
 
       <p v-if="model.subline" class="action-subline">{{ model.subline }}</p>
@@ -138,35 +131,42 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
         Back to single-loan preview
       </button>
 
-      <div v-if="model.impact" class="action-impact">
+      <div v-if="model.impact" class="action-metrics">
         <template v-if="model.impact.kind === 'savings'">
-          <span
-            class="impact-primary"
-            :class="`tone-${model.impact.interestTone}`"
-            data-testid="action-interest-saved"
-          >
-            {{ model.impact.interestTone === 'warning' ? `${model.impact.interestValue} additional interest` : `Save ${model.impact.interestValue}` }}
-          </span>
-          <span aria-hidden="true" class="impact-sep">·</span>
-          <span
-            :class="model.impact.interestTone === 'savings' && model.impact.timeText?.endsWith('sooner') ? 'impact-primary tone-savings' : 'impact-secondary'"
-            data-testid="action-time-saved"
-          >
-            {{ model.impact.timeText }}
-          </span>
-          <span aria-hidden="true" class="impact-sep">·</span>
-          <span class="impact-secondary" data-testid="action-payoff-date">
-            {{ model.impact.payoffDateLabel }} {{ model.impact.payoffDateValue }}
-          </span>
+          <div class="metric-cell">
+            <span class="metric-label">{{ model.impact.interestTone === 'warning' ? 'Extra interest' : 'Save' }}</span>
+            <span
+              class="metric-value"
+              :class="`tone-${model.impact.interestTone}`"
+              data-testid="action-interest-saved"
+            >
+              {{ model.impact.interestTone === 'warning' ? `${model.impact.interestValue} additional interest` : model.impact.interestValue }}
+            </span>
+            <span v-if="model.impact.interestTone !== 'warning'" class="metric-caption">in interest</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">{{ model.impact.payoffDateLabel }}</span>
+            <span class="metric-value" data-testid="action-payoff-date">{{ model.impact.payoffDateValue }}</span>
+            <span
+              v-if="model.impact.timeText"
+              class="metric-caption"
+              :class="{ 'tone-savings': model.impact.interestTone === 'savings' && model.impact.timeText.endsWith('sooner') }"
+              data-testid="action-time-saved"
+            >
+              {{ model.impact.timeText }}
+            </span>
+          </div>
         </template>
         <template v-else>
-          <span class="impact-primary" data-testid="action-payoff-date">
-            {{ model.impact.payoffDateLabel }} {{ model.impact.payoffDateValue }}
-          </span>
-          <span aria-hidden="true" class="impact-sep">·</span>
-          <span class="impact-secondary" data-testid="action-interest-total">{{ model.impact.planInterestValue }} interest</span>
-          <span aria-hidden="true" class="impact-sep">·</span>
-          <span class="impact-secondary" data-testid="action-total-payments">{{ model.impact.planTotalValue }} total</span>
+          <div class="metric-cell">
+            <span class="metric-label">Plan interest</span>
+            <span class="metric-value" data-testid="action-interest-total">{{ model.impact.planInterestValue }}</span>
+            <span class="metric-caption" data-testid="action-total-payments">{{ model.impact.planTotalValue }} total</span>
+          </div>
+          <div class="metric-cell">
+            <span class="metric-label">{{ model.impact.payoffDateLabel }}</span>
+            <span class="metric-value" data-testid="action-payoff-date">{{ model.impact.payoffDateValue }}</span>
+          </div>
         </template>
       </div>
 
@@ -207,7 +207,10 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 
       <details v-else-if="model.footer.kind === 'why'" class="footer-details impact-details">
         <summary class="footer-summary">
-          <span>{{ model.footer.label }}</span>
+          <span class="footer-summary-text">
+            <span class="footer-summary-title">{{ model.footer.label }}</span>
+            <span v-if="model.footer.subtitle" class="footer-summary-subtitle" data-testid="why-subtitle">{{ model.footer.subtitle }}</span>
+          </span>
         </summary>
         <div class="footer-details-body">
           <slot name="why" />
@@ -229,6 +232,17 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
       </details>
     </div>
   </section>
+  <p v-if="model.kind !== 'empty' && model.staleNotice" class="stale-notice-row" data-testid="plan-stale-notice">
+    <span>{{ model.staleNotice.text }}</span>
+    <span aria-hidden="true">·</span>
+    <button
+      class="stale-review-link"
+      type="button"
+      @click="emit('inspectLoan', model.staleNotice.targetLoanId)"
+    >
+      {{ model.staleNotice.actionLabel }} <span aria-hidden="true">›</span>
+    </button>
+  </p>
 </template>
 
 <style scoped>
@@ -506,33 +520,115 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   background: rgba(255, 255, 255, 0.2);
 }
 
-.action-impact {
+.action-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  font-variant-numeric: tabular-nums;
+}
+
+@container plan (max-width: 19rem) {
+  .action-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.metric-cell {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px var(--space-2);
-  margin-top: var(--space-1);
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.metric-label {
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #b5b5b5;
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
+
+.metric-value {
+  font-size: clamp(1.05rem, 3.2vw, 1.25rem);
+  font-weight: 700;
+  line-height: 1.22;
+  color: var(--highlight-text);
+  overflow-wrap: break-word;
+}
+
+.metric-value.tone-savings {
+  color: var(--savings-on-dark);
+}
+
+.metric-value.tone-warning {
+  color: var(--danger-on-dark);
   font-size: var(--font-sm);
+}
+
+.metric-caption {
+  font-size: var(--font-xs);
+  line-height: 1.35;
+  color: var(--highlight-muted);
+  overflow-wrap: break-word;
+}
+
+.metric-caption.tone-savings {
+  color: var(--savings-on-dark);
+}
+
+.footer-summary-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-right: var(--space-2);
+}
+
+.footer-summary-title {
+  color: var(--text-link);
+  font-size: var(--font-sm);
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.footer-summary-subtitle {
+  color: var(--text-secondary);
+  font-size: var(--font-xs);
+  font-weight: 500;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
 
-.impact-primary {
-  font-weight: 700;
-  color: var(--highlight-text);
+.stale-notice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 2px 0;
+  font-size: var(--font-xs);
+  color: var(--text-secondary);
+  line-height: 1.4;
 }
 
-.impact-primary.tone-savings {
-  color: var(--savings-on-dark);
-}
-
-.impact-primary.tone-warning {
-  color: var(--danger-on-dark);
-}
-
-.impact-secondary,
-.impact-sep {
-  color: var(--highlight-muted);
+.stale-review-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: var(--size-touch-target);
+  margin-block: -10px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-link);
+  font-size: var(--font-xs);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 /* Attached 44px light footer */

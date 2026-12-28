@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { usePaymentSimulator } from '../composables/usePaymentSimulator'
+import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import type { LoanRecord, PortfolioProjection } from '../domain/portfolio'
 import type { CanonicalLoanAllocation } from '../presenters/actionPlan'
 import LoanTrajectory from './LoanTrajectory.vue'
@@ -12,13 +13,15 @@ import ScenarioComparison from './ScenarioComparison.vue'
 const props = withDefaults(defineProps<{
   loans: readonly LoanRecord[]
   allLoans?: readonly LoanRecord[]
-}>(), { allLoans: undefined })
+  freshness?: PortfolioFreshnessSummary | null
+}>(), { allLoans: undefined, freshness: null })
 
 const emit = defineEmits<{
   preview: [portfolio: PortfolioProjection | null, label: string]
   allocations: [items: CanonicalLoanAllocation[]]
   announcement: [text: string, suppressed: boolean]
   inspectLoan: [loanId: string]
+  editLoan: [loanId: string, event: MouseEvent]
   reviewMinimums: []
   includeAll: []
 }>()
@@ -41,7 +44,10 @@ async function focusFirstError() {
 const simulator = usePaymentSimulator(
   () => props.loans,
   () => props.allLoans ?? props.loans,
-  { onFocusFirstError: () => { void focusFirstError() } },
+  {
+    onFocusFirstError: () => { void focusFirstError() },
+    freshness: () => props.freshness,
+  },
 )
 
 const {
@@ -118,7 +124,10 @@ defineExpose({ stopMotion })
           :recommendation="activeRecommendation"
           :selected="selected"
           :ordinals="actionPlan.ordinals"
+          :explanation="actionPlan.explanation"
           embedded
+          @inspect-loan="emit('inspectLoan', $event)"
+          @edit-loan="(id, event) => emit('editLoan', id, event)"
         />
       </template>
     </PaymentActionCard>

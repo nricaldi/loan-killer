@@ -1,4 +1,5 @@
 import { computed, shallowRef, watch } from 'vue'
+import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import { today } from '../domain/dates'
 import { oneTimePaymentAvailability } from '../domain/oneTimePayment'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
@@ -33,6 +34,7 @@ import { usePayoffGoal } from './usePayoffGoal'
 
 export interface UsePaymentSimulatorOptions {
   onFocusFirstError?: () => void
+  freshness?: () => PortfolioFreshnessSummary | null
 }
 
 export function usePaymentSimulator(
@@ -199,6 +201,7 @@ export function usePaymentSimulator(
     isUpdating: isUpdating.value,
     disabledOneTimeCents: disabledCents(state.value.cards, 'one-time'),
     disabledMonthlyCents: disabledCents(state.value.cards, 'monthly'),
+    freshness: options.freshness?.() ?? null,
   }))
 
   const chartStaleReason = computed(() => {

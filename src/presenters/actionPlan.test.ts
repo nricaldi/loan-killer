@@ -78,7 +78,9 @@ describe('actionPlan presenter', () => {
     expect(out.hero.headline).toMatch(/^Send \$/)
     expect(out.hero.notes[0]).toContain('left over')
     expect(out.hero.previewFullPayoffCta).toBe('Preview paying off both loans today')
-    expect(out.hero.footer).toEqual({ kind: 'why', label: 'Why this plan?' })
+    expect(out.hero.footer.kind).toBe('why')
+    expect(out.hero.footer.label).toBe('Why Loan A over Loan B?')
+    expect(out.hero.footer.subtitle).toContain('only owes $500.00')
   })
 
   it('derives monthly recipients strictly from firstMonthlyPayments including splits and partial first months', () => {

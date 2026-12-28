@@ -68,9 +68,10 @@ describe('PaymentActionCard', () => {
     const { wrapper, activeRecommendation } = mountActionCard()
     const result = activeRecommendation!.result
     expect(wrapper.get('#action-heading').text()).toBe('Send $300.00 to Loan A today')
-    expect(wrapper.get('[data-testid="action-interest-saved"]').text()).toBe(`Save ${money(result.oneTime.savings!.interestCents)}`)
+    expect(wrapper.get('[data-testid="action-interest-saved"]').text()).toBe(money(result.oneTime.savings!.interestCents))
     expect(wrapper.get('[data-testid="action-time-saved"]').text()).toBe('1 month sooner')
-    expect(wrapper.get('[data-testid="action-payoff-date"]').text()).toBe('Debt-free Apr 1, 2025')
+    expect(wrapper.get('[data-testid="action-payoff-date"]').text()).toBe('Apr 1, 2025')
+    expect(wrapper.text()).toContain('Debt-free')
     expect(wrapper.attributes('aria-live')).toBeUndefined()
     expect(wrapper.get('.footer-summary').text()).toBe('Why this plan?')
     wrapper.unmount()
@@ -124,6 +125,31 @@ describe('PaymentActionCard', () => {
     expect(wrapper.text()).toContain('$975.00 left over')
     await wrapper.get('.dark-action-button').trigger('click')
     expect(wrapper.emitted('previewFullPayoff')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('surfaces the Why Loan X over Loan Y white-footer cue, pairwise breakdown, and unboxed stale notice', async () => {
+    const loanX: LoanRecord = { ...loan, id: 'loan-x', name: 'Loan X', principalCents: 350_000, accruedInterestCents: 0, annualRatePercent: 6.1, monthlyPaymentCents: 8_500 }
+    const loanY: LoanRecord = { ...loan, id: 'loan-y', name: 'Loan Y', principalCents: 400_000, accruedInterestCents: 0, annualRatePercent: 6.8, monthlyPaymentCents: 30_000 }
+    const { wrapper } = mountActionCard([loanX, loanY], { oneTimeCents: 15_000 }, 'one-time', {
+      freshness: {
+        referenceDate: '2025-01-29',
+        byLoanId: {},
+        includedCount: 2,
+        staleIncludedLoanIds: ['loan-x', 'loan-y'],
+        firstStaleIncludedLoanId: 'loan-x',
+        staleAllLoanIds: ['loan-x', 'loan-y'],
+        uniformStaleAgeLabel: '4 weeks ago',
+      },
+    })
+    expect(wrapper.get('#action-heading').text()).toBe('Send $150.00 to Loan X today')
+    expect(wrapper.get('.footer-summary-title').text()).toBe('Why Loan X over Loan Y?')
+    expect(wrapper.get('[data-testid="why-subtitle"]').text()).toContain('Loan Y (6.8%) ends Mar 2026 at $300.00/mo')
+    expect(wrapper.get('[data-testid="pairwise-explanation"]').text()).toContain('$26.89')
+    expect(wrapper.get('[data-testid="check-comparator-loan"]').text()).toContain('Check Loan Y’s $300.00/mo')
+    expect(wrapper.get('[data-testid="plan-stale-notice"]').text()).toContain('2 balances need checking')
+    await wrapper.get('.stale-review-link').trigger('click')
+    expect(wrapper.emitted('inspectLoan')).toEqual([['loan-x']])
     wrapper.unmount()
   })
 

@@ -3,6 +3,12 @@ import { computed } from 'vue'
 import { daysBetween } from '../domain/dates'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
 import type { PaymentRecommendation, RecommendedOption } from '../domain/paymentRecommendations'
+import {
+  explainRecommendationChoice,
+  type HigherRateComparisonExplanation,
+  type MonthlyStrategyExplanation,
+  type RecommendationExplanation,
+} from '../domain/recommendationExplanation'
 import { strategyNames } from '../domain/recurringPayments'
 import { dateDistance, formatDate, money } from '../format'
 import { formatLoanName } from '../presenters/actionPlan'
@@ -12,13 +18,41 @@ const props = withDefaults(defineProps<{
   selected: ExtraScenarioId
   embedded?: boolean
   ordinals?: Record<string, number>
-}>(), { embedded: false, ordinals: () => ({}) })
+  explanation?: RecommendationExplanation | null
+}>(), { embedded: false, ordinals: () => ({}), explanation: undefined })
+
+const emit = defineEmits<{
+  inspectLoan: [loanId: string]
+  editLoan: [loanId: string, event: MouseEvent]
+}>()
 
 const plan = computed(() => props.recommendation.result.scenarios.find(({ id }) => id === props.selected))
 const includesOneTime = computed(() => props.selected !== 'monthly' && props.recommendation.result.request.oneTimeCents > 0)
 const monthlyExtraCents = computed(() => props.selected === 'one-time' ? 0 : props.recommendation.result.request.extraMonthlyCents)
 const minimumCents = computed(() => props.recommendation.result.oneTime.baseline.monthlyPaymentCents)
-const targetName = computed(() => formatLoanName(props.recommendation.result.oneTime.targetBaseline.loan, props.ordinals))
+const targetLoan = computed(() => props.recommendation.result.oneTime.targetBaseline.loan)
+const targetName = computed(() => formatLoanName(targetLoan.value, props.ordinals))
+const primaryInspectTarget = computed(() => {
+  if (includesOneTime.value) return { id: targetLoan.value.id, name: targetName.value }
+  const firstMonthly = props.recommendation.firstMonthlyPayments[0]
+  if (firstMonthly && props.recommendation.firstMonthlyPayments.length === 1) {
+    return { id: firstMonthly.loanId, name: optionLoanName(firstMonthly.loanId, firstMonthly.loanName) }
+  }
+  return null
+})
+
+const resolvedExplanation = computed(() =>
+  props.explanation !== undefined
+    ? props.explanation
+    : explainRecommendationChoice(props.recommendation, props.selected),
+)
+const higherRateComparison = computed<HigherRateComparisonExplanation | null>(() =>
+  resolvedExplanation.value?.kind === 'lower-rate-beats-higher-rate' ? resolvedExplanation.value : null,
+)
+const monthlyStrategyComparison = computed<MonthlyStrategyExplanation | null>(() =>
+  resolvedExplanation.value?.kind === 'monthly-strategy' ? resolvedExplanation.value : null,
+)
+
 const targetPayoffChange = computed(() => {
   if (!includesOneTime.value || !plan.value) return null
   const before = props.recommendation.result.oneTime.targetBaseline.projection
@@ -35,8 +69,71 @@ function optionLoanName(loanId: string, loanName: string) {
 function label(option: RecommendedOption, selected: ExtraScenarioId) {
   if (selected === 'monthly') return strategyNames[option.strategy]
   const name = optionLoanName(option.loanId, option.loanName)
-  return selected === 'one-time' ? name : `${name} today · ${strategyNames[option.strategy]} monthly`
+  return selected === 'one-time' ? name : `${name} today · ${strategyNames[option.strategy]}`
 }
+
+function formatBaselineEnd(date: string | null, sameMonthCollision: boolean, status: string) {
+  if (!date) {
+    return status === 'insufficient-payment' ? 'Below monthly interest' : 'Over 100 yrs at min'
+  }
+  return `Ends ${formatDate(date, !sameMonthCollision)} at min`
+}
+
+const sameBaselineMonth = computed(() => {
+  const cmp = higherRateComparison.value
+  if (!cmp?.winner.baselinePayoffDate || !cmp.comparator.baselinePayoffDate) return false
+  return cmp.winner.baselinePayoffDate.slice(0, 7) === cmp.comparator.baselinePayoffDate.slice(0, 7)
+})
+
+const comparisonLead = computed(() => {
+  const cmp = higherRateComparison.value
+  if (!cmp) return null
+  const winnerName = optionLoanName(cmp.winner.loanId, cmp.winner.loanName)
+  const comparatorName = optionLoanName(cmp.comparator.loanId, cmp.comparator.loanName)
+  const amount = money(props.recommendation.result.request.oneTimeCents)
+  const strategyPrefix = cmp.mode === 'combined' ? 'With this monthly strategy, ' : ''
+
+  switch (cmp.rankingOutcome) {
+    case 'exact-tie':
+      return `${strategyPrefix}sending ${amount} to ${winnerName} or ${comparatorName} produces the same total interest and payoff date.`
+    case 'complete-over-incomplete':
+      return `${strategyPrefix}sending ${amount} to ${winnerName} reaches a complete payoff estimate, while sending it to ${comparatorName} does not.`
+    case 'meets-goal-date': {
+      const goal = formatDate(cmp.payoffBy!, true)
+      if (cmp.interestDeltaCents !== null && cmp.interestDeltaCents < 0) {
+        return `${strategyPrefix}sending ${amount} to ${winnerName} meets your ${goal} goal (costs ${money(Math.abs(cmp.interestDeltaCents))} more in projected interest than ${comparatorName}).`
+      }
+      return `${strategyPrefix}sending ${amount} to ${winnerName} meets your ${goal} goal, while sending it to ${comparatorName} misses it.`
+    }
+    case 'same-interest-earlier-payoff':
+      return `${strategyPrefix}total interest is the same, and ${winnerName} finishes the plan ${dateDistance(cmp.winner.optionPayoffDate!, cmp.comparator.optionPayoffDate!)} earlier than ${comparatorName}.`
+    default:
+      return `${strategyPrefix}sending ${amount} to ${winnerName} costs ${money(Math.abs(cmp.interestDeltaCents ?? 0))} less in projected interest than sending it to ${comparatorName}.`
+  }
+})
+
+function oneTimeEffectNote(cmp: HigherRateComparisonExplanation, which: 'winner' | 'comparator') {
+  const facts = cmp[which]
+  const effect = facts.oneTimeEffect
+  if (!effect) return null
+  if (effect.unusedCents > 0) {
+    return `${money(effect.appliedCents)} applied today (${money(effect.unusedCents)} unused)`
+  }
+  if (effect.principalPaidCents === 0 && effect.interestPaidCents > 0) {
+    return `${money(effect.interestPaidCents)} to unpaid interest today ($0.00 to principal)`
+  }
+  if (effect.interestPaidCents > 0 && effect.principalPaidCents > 0) {
+    return `${money(effect.principalPaidCents)} to principal, ${money(effect.interestPaidCents)} to unpaid interest`
+  }
+  return null
+}
+
+const allOptionsLabel = computed(() => {
+  const count = props.recommendation.alternatives.length
+  if (props.selected === 'one-time') return `Compare all ${count} targets`
+  if (props.selected === 'combined') return `Compare all ${count} plans`
+  return `Compare both strategies`
+})
 </script>
 
 <template>
@@ -44,6 +141,87 @@ function label(option: RecommendedOption, selected: ExtraScenarioId) {
     <p v-if="!embedded && recommendation.fastestAlternative" class="tradeoff">An alternative finishes {{ dateDistance(recommendation.option.payoffDate!, recommendation.fastestAlternative.payoffDate!) }} sooner for {{ money(recommendation.fastestAlternative.interestCents! - recommendation.option.interestCents!) }} more interest.</p>
     <component :is="embedded ? 'div' : 'details'">
       <summary v-if="!embedded">Why this recommendation?</summary>
+
+      <div v-if="higherRateComparison" class="pairwise-section" data-testid="pairwise-explanation">
+        <p class="pairwise-lead">{{ comparisonLead }}</p>
+
+        <div class="comparison-rows">
+          <div class="comparison-row is-winner recommended">
+            <div class="row-top">
+              <span class="row-loan">
+                <span class="row-dot winner-dot" aria-hidden="true" />
+                <strong>{{ optionLoanName(higherRateComparison.winner.loanId, higherRateComparison.winner.loanName) }}</strong>
+                <span class="row-apr">{{ higherRateComparison.winner.annualRatePercent }}%</span>
+              </span>
+              <span class="row-payment">{{ money(higherRateComparison.winner.monthlyPaymentCents) }}/mo min</span>
+            </div>
+            <div class="row-bottom">
+              <span>{{ formatBaselineEnd(higherRateComparison.winner.baselinePayoffDate, sameBaselineMonth, higherRateComparison.winner.baselineStatus) }}</span>
+              <span>Plan interest: <strong>{{ higherRateComparison.winner.optionInterestCents === null ? 'Not available' : money(higherRateComparison.winner.optionInterestCents) }}</strong></span>
+            </div>
+            <p v-if="oneTimeEffectNote(higherRateComparison, 'winner')" class="row-effect">
+              {{ oneTimeEffectNote(higherRateComparison, 'winner') }}
+            </p>
+          </div>
+
+          <div class="comparison-row">
+            <div class="row-top">
+              <span class="row-loan">
+                <span class="row-dot" aria-hidden="true" />
+                <strong>{{ optionLoanName(higherRateComparison.comparator.loanId, higherRateComparison.comparator.loanName) }}</strong>
+                <span class="row-apr">{{ higherRateComparison.comparator.annualRatePercent }}%</span>
+              </span>
+              <span class="row-payment strong-payment">{{ money(higherRateComparison.comparator.monthlyPaymentCents) }}/mo min</span>
+            </div>
+            <div class="row-bottom">
+              <span>{{ formatBaselineEnd(higherRateComparison.comparator.baselinePayoffDate, sameBaselineMonth, higherRateComparison.comparator.baselineStatus) }}</span>
+              <span>Plan interest: {{ higherRateComparison.comparator.optionInterestCents === null ? 'Not available' : money(higherRateComparison.comparator.optionInterestCents) }}</span>
+            </div>
+            <p v-if="oneTimeEffectNote(higherRateComparison, 'comparator')" class="row-effect">
+              {{ oneTimeEffectNote(higherRateComparison, 'comparator') }}
+            </p>
+          </div>
+        </div>
+
+        <p v-if="higherRateComparison.mode === 'combined' && higherRateComparison.comparatorGetsFirstMonthlyExtra" class="monthly-followup">
+          {{ optionLoanName(higherRateComparison.comparator.loanId, higherRateComparison.comparator.loanName) }} still receives your next monthly extra payment.
+        </p>
+
+        <button
+          class="check-loan-button"
+          type="button"
+          data-testid="check-comparator-loan"
+          @click="emit('editLoan', higherRateComparison.comparator.loanId, $event)"
+        >
+          <span>Check {{ optionLoanName(higherRateComparison.comparator.loanId, higherRateComparison.comparator.loanName) }}’s {{ money(higherRateComparison.comparator.monthlyPaymentCents) }}/mo</span>
+          <span aria-hidden="true">›</span>
+        </button>
+      </div>
+
+      <div v-else-if="monthlyStrategyComparison" class="pairwise-section" data-testid="monthly-strategy-explanation">
+        <div class="comparison-rows">
+          <div class="comparison-row is-winner recommended">
+            <div class="row-top">
+              <span class="row-loan"><span class="row-dot winner-dot" aria-hidden="true" /><strong>{{ strategyNames[monthlyStrategyComparison.winningStrategy] }}</strong></span>
+              <span class="row-payment strong-payment">{{ monthlyStrategyComparison.winningInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.winningInterestCents) }}</span>
+            </div>
+            <div class="row-bottom">
+              <span>Recommended monthly method</span>
+              <span>{{ monthlyStrategyComparison.winningPayoffDate ? `Debt-free ${formatDate(monthlyStrategyComparison.winningPayoffDate)}` : 'No payoff estimate' }}</span>
+            </div>
+          </div>
+          <div class="comparison-row">
+            <div class="row-top">
+              <span class="row-loan"><span class="row-dot" aria-hidden="true" /><strong>{{ strategyNames[monthlyStrategyComparison.alternativeStrategy] }}</strong></span>
+              <span class="row-payment">{{ monthlyStrategyComparison.alternativeInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.alternativeInterestCents) }}</span>
+            </div>
+            <div class="row-bottom">
+              <span>Alternative monthly method</span>
+              <span>{{ monthlyStrategyComparison.alternativePayoffDate ? `Debt-free ${formatDate(monthlyStrategyComparison.alternativePayoffDate)}` : 'No payoff estimate' }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
 
       <p v-if="monthlyExtraCents > 0" class="monthly-budget" data-testid="monthly-budget">
         {{ money(minimumCents) }} minimums + {{ money(monthlyExtraCents) }} extra = <strong>{{ money(minimumCents + monthlyExtraCents) }} starting monthly budget</strong>
@@ -59,31 +237,212 @@ function label(option: RecommendedOption, selected: ExtraScenarioId) {
       <p v-else-if="recommendation.payoffBy">This plan meets {{ formatDate(recommendation.payoffBy) }} with the lowest projected interest among the compared options that meet that date.</p>
       <p v-else-if="recommendation.alternatives.length === 1">There’s one loan in this view, so your extra payment has only one destination. Payments cover unpaid interest before principal.</p>
       <p v-else-if="recommendation.tied">More than one option ties for the lowest projected interest and the same overall payoff date. The tied options give the same modeled outcome.</p>
-      <p v-else>We compared {{ recommendation.alternatives.length }} options using these amounts and payment dates. This has the lowest projected total interest among options with a complete payoff estimate; an earlier overall payoff breaks an interest tie.</p>
+      <p v-else-if="!higherRateComparison">We compared {{ recommendation.alternatives.length }} options using these amounts and payment dates. This has the lowest projected total interest among options with a complete payoff estimate; an earlier overall payoff breaks an interest tie.</p>
       <p v-if="selected !== 'monthly'">The one-time payment goes to one loan. Excess above that loan’s payoff amount stays unused.</p>
-      <div v-if="recommendation.alternatives.length > 1" class="alternatives-scroll" role="region" aria-label="Compared payment allocations" tabindex="0">
-        <table>
-          <caption>Same entered amounts · {{ selected === 'one-time' ? 'one-time targets' : selected === 'monthly' ? 'two monthly allocation methods' : 'one-time targets and two monthly allocation methods' }}</caption>
-          <thead><tr><th scope="col">Allocation</th><th scope="col">Total interest</th><th scope="col">Debt-free</th></tr></thead>
-          <tbody><tr v-for="option in recommendation.alternatives" :key="`${option.loanId}-${option.strategy}`" :class="{ recommended: option === recommendation.option }"><th scope="row">{{ label(option, selected) }}<span v-if="option === recommendation.option"> · {{ option.payoffDate ? recommendation.tied ? 'Tied best' : 'Recommended' : 'Preview' }}</span></th><td>{{ option.interestCents === null ? 'Not available' : money(option.interestCents) }}</td><td>{{ option.payoffDate ? formatDate(option.payoffDate) : 'No payoff estimate' }}</td></tr></tbody>
-        </table>
+
+      <div v-if="primaryInspectTarget" class="why-target-action">
+        <button
+          class="view-loan-button"
+          type="button"
+          @click="emit('inspectLoan', primaryInspectTarget.id)"
+        >
+          View {{ primaryInspectTarget.name }} <span aria-hidden="true">›</span>
+        </button>
       </div>
+
+      <details v-if="recommendation.alternatives.length > 1 && selected !== 'monthly'" class="all-options-details">
+        <summary>{{ allOptionsLabel }}</summary>
+        <div class="comparison-rows all-options-list" role="region" aria-label="Compared payment allocations">
+          <div
+            v-for="option in recommendation.alternatives"
+            :key="`${option.loanId}-${option.strategy}`"
+            class="comparison-row"
+            :class="{ 'is-winner': option === recommendation.option, recommended: option === recommendation.option }"
+          >
+            <div class="row-top">
+              <span class="row-loan">
+                <span class="row-dot" :class="{ 'winner-dot': option === recommendation.option }" aria-hidden="true" />
+                <strong>{{ label(option, selected) }}</strong>
+              </span>
+              <span class="row-payment">{{ option.interestCents === null ? 'Not available' : money(option.interestCents) }}</span>
+            </div>
+            <div class="row-bottom">
+              <span>{{ option === recommendation.option ? (option.payoffDate ? (recommendation.tied ? 'Tied best' : 'Recommended') : 'Preview') : 'Alternative' }}</span>
+              <span>{{ option.payoffDate ? `Debt-free ${formatDate(option.payoffDate)}` : 'No payoff estimate' }}</span>
+            </div>
+          </div>
+        </div>
+      </details>
     </component>
   </div>
 </template>
 
 <style scoped>
 .recommendation-details { margin-top: var(--space-3); font-size: var(--font-sm); }
-summary { cursor: pointer; color: var(--text-link); min-height: var(--size-touch-target); padding-block: var(--space-3); }
+summary { cursor: pointer; color: var(--text-link); min-height: var(--size-touch-target); padding-block: var(--space-2); display: flex; align-items: center; font-weight: 600; }
 p { margin: var(--space-2) 0; color: var(--text-secondary); line-height: 1.5; }
 .monthly-budget strong, .impact-note strong, .monthly-recommendation strong { color: var(--text); }
 .tradeoff { color: var(--text); }
-.alternatives-scroll { overflow: auto; max-height: 18rem; margin-top: var(--space-3); }
-table { width: 100%; border-collapse: collapse; font-size: var(--font-sm); }
-caption { text-align: left; color: var(--text-secondary); margin-bottom: var(--space-2); }
-th, td { padding: var(--space-3); text-align: left; border-bottom: 1px solid var(--border-strong); vertical-align: top; }
-tbody th { font-weight: 400; }
-td { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.recommended { background: var(--surface-muted); }
-.recommended th { font-weight: 600; }
+
+.pairwise-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.pairwise-lead {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--font-sm);
+  line-height: 1.45;
+}
+
+.comparison-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.comparison-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--surface-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.comparison-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.row-top,
+.row-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px var(--space-3);
+}
+
+.row-loan {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--text);
+  font-size: var(--font-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  border: 1.5px solid var(--border-strong);
+  flex-shrink: 0;
+  transform: translateY(-1px);
+}
+
+.row-dot.winner-dot {
+  border-color: var(--savings);
+  background: var(--savings);
+}
+
+.row-apr {
+  color: var(--text-muted);
+  font-size: var(--font-xs);
+  font-weight: 500;
+}
+
+.row-payment {
+  color: var(--text-secondary);
+  font-size: var(--font-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.row-payment.strong-payment {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.row-bottom {
+  padding-left: 13px;
+  font-size: var(--font-xs);
+  color: var(--text-muted);
+}
+
+.row-bottom strong {
+  color: var(--text);
+}
+
+.row-effect {
+  margin: 2px 0 0;
+  padding-left: 13px;
+  font-size: var(--font-xs);
+  color: var(--text-secondary);
+}
+
+.monthly-followup {
+  margin: 0;
+  font-size: var(--font-xs);
+  color: var(--text-secondary);
+}
+
+.check-loan-button {
+  width: 100%;
+  min-height: var(--size-touch-target);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: var(--font-sm);
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  text-align: left;
+}
+
+.check-loan-button:hover {
+  background: #eaeaea;
+}
+
+.why-target-action {
+  margin-top: var(--space-2);
+}
+
+.view-loan-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--size-touch-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-link);
+  font-size: var(--font-xs);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.all-options-details {
+  margin-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-1);
+}
+
+.all-options-list {
+  margin-top: var(--space-2);
+  max-height: 18rem;
+  overflow: auto;
+}
 </style>

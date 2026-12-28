@@ -235,7 +235,7 @@ describe('guided payment exploration', () => {
     expect(wrapper.findAll('select')).toHaveLength(0)
     expect(wrapper.get('#action-heading').text()).toContain('Graduate loan')
     expect(wrapper.get('.recommendation-details .recommended').text()).toContain('Graduate loan')
-    expect(wrapper.findAll('.recommendation-details tbody tr')).toHaveLength(2)
+    expect(wrapper.findAll('.recommendation-details .all-options-list .comparison-row')).toHaveLength(2)
   })
 
   it('automatically compares monthly methods and shows where the first extra payment goes', async () => {

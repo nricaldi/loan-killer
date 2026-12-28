@@ -1,8 +1,14 @@
+import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import { daysBetween } from '../domain/dates'
 import type { PaymentRecommendation } from '../domain/paymentRecommendations'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
 import type { payoffToday } from '../domain/payoffToday'
 import type { LoanRecord, PortfolioProjection } from '../domain/portfolio'
+import {
+  explainRecommendationChoice,
+  type HigherRateComparisonExplanation,
+  type RecommendationExplanation,
+} from '../domain/recommendationExplanation'
 import { dateDistance, formatDate, money } from '../format'
 
 export interface CanonicalLoanAllocation {
@@ -47,6 +53,12 @@ export type ActionFooterKind =
   | 'full-payoff-details'
   | 'none'
 
+export interface StaleBalanceNotice {
+  text: string
+  actionLabel: string
+  targetLoanId: string
+}
+
 export interface ActionCardModel {
   kind: 'empty' | 'all-hidden' | 'invalid' | 'updating' | 'full-payoff' | 'incomplete' | 'active' | 'idle'
   eyebrow: string
@@ -67,9 +79,11 @@ export interface ActionCardModel {
   fullPayoffAllocations?: ActionRecipientItem[]
   previewFullPayoffCta?: string
   showExitBudgetFullPayoff?: boolean
+  staleNotice?: StaleBalanceNotice
   footer: {
     kind: ActionFooterKind
     label: string
+    subtitle?: string
     sublabel?: string
     warningCount?: number
   }
@@ -92,12 +106,14 @@ export interface ActionPlanInput {
   isUpdating: boolean
   disabledOneTimeCents: number
   disabledMonthlyCents: number
+  freshness?: PortfolioFreshnessSummary | null
 }
 
 export interface ActionPlanOutput {
   hero: ActionCardModel
   allocations: CanonicalLoanAllocation[]
   ordinals: Record<string, number>
+  explanation: RecommendationExplanation | null
   announcement: string
 }
 
@@ -172,6 +188,53 @@ function summarizePrevious(
   return parts.length ? `Previous estimate · ${parts.join(' + ')}` : undefined
 }
 
+function buildStaleNotice(
+  freshness: PortfolioFreshnessSummary | null | undefined,
+  fullPayoffMode = false,
+): StaleBalanceNotice | undefined {
+  if (!freshness || !freshness.firstStaleIncludedLoanId || freshness.staleIncludedLoanIds.length === 0) {
+    return undefined
+  }
+  const count = freshness.staleIncludedLoanIds.length
+  const text = fullPayoffMode
+    ? 'Confirm current balances before paying'
+    : `${count} ${count === 1 ? 'balance needs' : 'balances need'} checking`
+  return {
+    text,
+    actionLabel: 'Review',
+    targetLoanId: freshness.firstStaleIncludedLoanId,
+  }
+}
+
+function formatWhySubtitle(
+  explanation: HigherRateComparisonExplanation,
+  ordinals: Record<string, number>,
+): string {
+  const winnerName = formatLoanName({ id: explanation.winner.loanId, name: explanation.winner.loanName }, ordinals)
+  const comparatorName = formatLoanName({ id: explanation.comparator.loanId, name: explanation.comparator.loanName }, ordinals)
+  const rate = explanation.comparator.annualRatePercent
+  const qualifiedPrefix = explanation.mode === 'combined' ? 'With this monthly strategy, ' : ''
+
+  switch (explanation.cueKind) {
+    case 'exact-tie':
+      return `Ties ${comparatorName} (${rate}%) on interest and payoff date`
+    case 'complete-over-incomplete':
+      return `${qualifiedPrefix}paying ${comparatorName} (${rate}%) has no payoff estimate`
+    case 'meets-goal-date':
+      return `${qualifiedPrefix}paying ${comparatorName} (${rate}%) misses your ${formatDate(explanation.payoffBy!, true)} goal`
+    case 'same-interest-earlier-payoff':
+      return `Same interest — ${winnerName} finishes ${dateDistance(explanation.winner.optionPayoffDate!, explanation.comparator.optionPayoffDate!)} earlier`
+    case 'more-unused-cash':
+      return `${comparatorName} (${rate}%) only owes ${money(explanation.comparator.balanceCents)}, leaving ${money(explanation.comparator.oneTimeEffect!.unusedCents)} unused`
+    case 'unpaid-interest-first':
+      return `${money(explanation.comparator.oneTimeEffect!.appliedCents)} on ${comparatorName} (${rate}%) covers unpaid interest first`
+    case 'faster-baseline-payoff':
+      return `${qualifiedPrefix}${comparatorName} (${rate}%) ends ${formatDate(explanation.comparator.baselinePayoffDate!, true)} at ${money(explanation.comparator.monthlyPaymentCents)}/mo`
+    case 'lower-interest':
+      return `${qualifiedPrefix}paying ${winnerName} costs ${money(Math.abs(explanation.interestDeltaCents ?? 0))} less in projected interest`
+  }
+}
+
 export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
   const {
     allSortedLoans,
@@ -190,6 +253,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     isUpdating,
     disabledOneTimeCents,
     disabledMonthlyCents,
+    freshness,
   } = input
 
   const ordinals = computeDuplicateOrdinals(allSortedLoans)
@@ -213,6 +277,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     hero,
     allocations: [],
     ordinals,
+    explanation: null,
     announcement,
   })
 
@@ -278,7 +343,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     const headline = includedCount === 1
       ? `Pay ${money(fullPayoff.totalCents)} to pay off ${recipients[0]!.loanName} today`
       : `Pay ${money(fullPayoff.totalCents)} across ${scopeText} today`
-    const notes: string[] = []
+    const notes: string[] = ['Estimated payoff · confirm exact payoff with your servicer before paying.']
     if (fullPayoff.requestedOneTimeCents > fullPayoff.totalCents) {
       notes.push(`${money(fullPayoff.requestedOneTimeCents - fullPayoff.totalCents)} of your ${money(fullPayoff.requestedOneTimeCents)} is left over.`)
     }
@@ -294,7 +359,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     return {
       hero: {
         kind: 'full-payoff',
-        eyebrow: hasHidden ? `INCLUDED LOANS PAID OFF TODAY · ${loanCountScope(includedCount, allCount)}` : 'DEBT-FREE TODAY',
+        eyebrow: hasHidden ? `ESTIMATED PAYOFF TODAY · ${loanCountScope(includedCount, allCount)}` : 'ESTIMATED PAYOFF TODAY',
         badge: fullPayoffSource === 'budget' ? { text: 'Budget preview', tone: 'savings' } : undefined,
         headline,
         targetKey: `full-payoff:${recipients.map(r => r.loanId).join(',')}`,
@@ -302,12 +367,14 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         inlineFullPayoffAllocations: showInline ? recipients : undefined,
         fullPayoffAllocations: recipients,
         showExitBudgetFullPayoff: fullPayoffSource === 'budget',
+        staleNotice: buildStaleNotice(freshness, true),
         footer: showInline
           ? { kind: 'none', label: '' }
           : { kind: 'full-payoff-details', label: `View all ${recipients.length} payoff amounts` },
       },
       allocations,
       ordinals,
+      explanation: null,
       announcement: [headline, ...notes].join(' '),
     }
   }
@@ -379,10 +446,12 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
             subline,
             notes: !includesMonthly && unusedOneTimeNote ? [unusedOneTimeNote] : [],
             previewFullPayoffCta: oneTimeFullPayoffCta,
+            staleNotice: buildStaleNotice(freshness, false),
             footer: { kind: 'review-minimums', label: 'Review minimums', warningCount: warningLoanCount },
           },
           allocations,
           ordinals,
+          explanation: null,
           announcement: `${headline}. ${subline}`,
         }
       }
@@ -548,6 +617,15 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       }
       if (hasHidden) announcementParts.push(`${includedCount} of ${allCount} loans included.`)
 
+      const explanation = explainRecommendationChoice(activeRecommendation, selected)
+      const whyFooter = explanation?.kind === 'lower-rate-beats-higher-rate'
+        ? {
+            kind: 'why' as const,
+            label: `Why ${formatLoanName({ id: explanation.winner.loanId, name: explanation.winner.loanName }, ordinals)} over ${formatLoanName({ id: explanation.comparator.loanId, name: explanation.comparator.loanName }, ordinals)}?`,
+            subtitle: formatWhySubtitle(explanation, ordinals),
+          }
+        : { kind: 'why' as const, label: 'Why this plan?' }
+
       return {
         hero: {
           kind: 'active',
@@ -564,10 +642,12 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           tieNote,
           tradeoffNote,
           previewFullPayoffCta,
-          footer: { kind: 'why', label: 'Why this plan?' },
+          staleNotice: buildStaleNotice(freshness, false),
+          footer: whyFooter,
         },
         allocations,
         ordinals,
+        explanation,
         announcement: announcementParts.join(' '),
       }
     }
@@ -594,9 +674,12 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     ? 'Enter an extra payment below to see where it goes.'
     : 'Review minimums in Loans or enter an extra monthly payment below.'
 
+  const staleCount = freshness?.staleIncludedLoanIds.length ?? 0
   const footerSublabel = warningLoanCount > 0
     ? `${warningLoanCount} ${warningLoanCount === 1 ? 'needs' : 'need'} attention`
-    : `${money(baselinePortfolio.monthlyPaymentCents)}/mo`
+    : staleCount > 0
+      ? `${staleCount} ${staleCount === 1 ? 'balance' : 'balances'} to check`
+      : `${money(baselinePortfolio.monthlyPaymentCents)}/mo`
 
   return {
     hero: {
@@ -615,6 +698,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     },
     allocations: [],
     ordinals,
+    explanation: null,
     announcement: '',
   }
 }
