@@ -111,4 +111,18 @@ describe('PayoffDateControl', () => {
     expect(currentWrapper.emitted('goal')).toEqual([['2025-01']])
     currentWrapper.unmount()
   })
+
+  it('renders optically centered SVG chevrons on stepper buttons without leaking text glyphs', () => {
+    const wrapper = mount(PayoffDateControl, {
+      props: { month: '2036-09', anchor: '2025-01-01', maxMonths: 240, busy: false, status: '', disabled: false },
+    })
+
+    const left = wrapper.get('[aria-label="Pay off one month earlier"]')
+    const right = wrapper.get('[aria-label="Pay off one month later"]')
+    expect(left.find('svg.seg-chevron').exists()).toBe(true)
+    expect(right.find('svg.seg-chevron').exists()).toBe(true)
+    expect(left.text()).toBe('')
+    expect(right.text()).toBe('')
+    expect(wrapper.get('#payoff-goal-month').find('svg.date-caret').exists()).toBe(true)
+  })
 })

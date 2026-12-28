@@ -486,7 +486,7 @@ defineExpose({ stop, discardDraft, flushSuppressedBlur })
   background: transparent;
   color: var(--text);
   font-family: inherit;
-  font-size: 1rem;
+  font-size: max(16px, 1rem);
   line-height: 1.2;
   font-weight: 650;
   font-variant-numeric: tabular-nums;

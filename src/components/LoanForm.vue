@@ -277,7 +277,7 @@ async function submit(addAnother = false) {
     savedSnapshot.value = null
     exampleLoaded.value = false
     await nextTick()
-    form.value?.querySelector<HTMLInputElement>('#loan-name')?.focus()
+    form.value?.querySelector<HTMLInputElement>('#loan-name')?.focus({ preventScroll: true })
     return
   }
   savedSnapshot.value = JSON.stringify(values)
@@ -595,7 +595,8 @@ label { display: block; margin-bottom: var(--space-2); font-size: var(--font-sm)
 @media (any-pointer: coarse), (max-width: 45.999rem) {
   .no-minimum-toggle { min-height: var(--size-touch-target); margin-block: -10px; display: inline-flex; align-items: center; }
 }
-input, select { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: var(--font-sm); }
+/* Keep form fields at least 16px so iOS Safari never auto-zooms on focus. */
+input, select { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
 select { padding-right: var(--space-5); }
 input::placeholder { color: var(--text-placeholder); opacity: 1; }
 input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] { border-color: var(--danger); }
@@ -620,7 +621,7 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
 .checkbox-row input[type='checkbox'] { width: 1.125rem; height: 1.125rem; min-height: 0; padding: 0; flex-shrink: 0; }
 .freshness-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); font-size: var(--font-xs); color: var(--text-muted); }
 .confirm-fresh-button { color: var(--text-link); font-weight: 600; }
-.date-field input { padding-inline: var(--space-2); font-size: var(--font-xs); }
+.date-field input { padding-inline: var(--space-2); font-size: max(16px, 1rem); }
 .date-field input[type='date'] { appearance: none; display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; }
 .date-field input::-webkit-date-and-time-value { min-width: 0; text-align: left; }
 .date-field input::-webkit-datetime-edit { min-width: 0; padding: 0; }
@@ -636,9 +637,9 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
 .remove-confirmation p { margin: 0 0 var(--space-3); font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.5; }
 .remove-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .remove-button { border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--surface); color: var(--danger); padding: var(--space-2) var(--space-3); font-size: var(--font-xs); font-weight: 600; min-height: var(--size-touch-target); }
-@media (max-width: 60rem) {
-  /* iOS Safari zooms focused fields when their text is smaller than 16px. */
-  input, select, .date-field input { font-size: var(--font-md); }
+@media (max-width: 60rem), (any-pointer: coarse) {
+  /* Keep mobile inputs and selects at least 16px to prevent iOS Safari focus zoom. */
+  input, select, .date-field input { font-size: max(16px, 1rem); }
 }
 .payment-warning-text { margin-top: var(--space-2); font-size: var(--font-sm); color: var(--danger); line-height: 1.5; }
 .payment-warning-text p { margin: var(--space-1) 0 0; }

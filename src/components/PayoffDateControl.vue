@@ -278,7 +278,9 @@ defineExpose({ reset, cancelMotion })
         :disabled="disabled || (!!displayMonth && displayIndex === 0)"
         @click="stepBy(-1)"
       >
-        ‹
+        <svg class="seg-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M10 3.5 5.5 8 10 12.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
       </button>
 
       <button
@@ -296,7 +298,9 @@ defineExpose({ reset, cancelMotion })
       >
         <span class="date-text-full">{{ displayLabel }}</span>
         <span class="date-text-compact" aria-hidden="true">{{ compactDisplayLabel }}</span>
-        <span class="date-caret" aria-hidden="true">▾</span>
+        <svg class="date-caret" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
       </button>
 
       <button
@@ -306,7 +310,9 @@ defineExpose({ reset, cancelMotion })
         :disabled="disabled || (!!displayMonth && displayIndex >= maxMonths)"
         @click="stepBy(1)"
       >
-        ›
+        <svg class="seg-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
       </button>
     </div>
 
@@ -426,6 +432,7 @@ defineExpose({ reset, cancelMotion })
 }
 
 .date-segment {
+  position: relative;
   flex: 0 0 var(--control-right-width, 172px);
   width: var(--control-right-width, 172px);
   height: 36px;
@@ -434,7 +441,26 @@ defineExpose({ reset, cancelMotion })
   background: var(--surface-muted);
   display: grid;
   grid-template-columns: 36px minmax(0, 1fr) 36px;
-  align-items: stretch;
+  align-items: center;
+}
+
+.date-segment::before,
+.date-segment::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+
+.date-segment::before {
+  left: 36px;
+}
+
+.date-segment::after {
+  right: 36px;
 }
 
 .date-segment.disabled {
@@ -445,6 +471,7 @@ defineExpose({ reset, cancelMotion })
   border: 0;
   padding: 0;
   margin-block: -4px;
+  height: var(--size-touch-target);
   min-height: var(--size-touch-target);
   background: transparent;
   color: var(--text);
@@ -460,21 +487,15 @@ defineExpose({ reset, cancelMotion })
   cursor: not-allowed;
 }
 
-.seg-step {
-  font-size: 1.25rem;
-  line-height: 1;
-}
-
-.seg-step.left {
-  border-right: 1px solid var(--border);
-}
-
-.seg-step.right {
-  border-left: 1px solid var(--border);
+.seg-chevron {
+  width: 14px;
+  height: 14px;
+  display: block;
+  flex-shrink: 0;
 }
 
 .seg-picker {
-  gap: 4px;
+  gap: 3px;
   padding: 0 4px;
   font-family: inherit;
   font-size: 0.90625rem;
@@ -490,7 +511,10 @@ defineExpose({ reset, cancelMotion })
 }
 
 .date-caret {
-  font-size: 0.625rem;
+  width: 10px;
+  height: 10px;
+  display: block;
+  flex-shrink: 0;
   color: var(--text-secondary);
 }
 
@@ -572,7 +596,7 @@ defineExpose({ reset, cancelMotion })
   background: var(--surface);
   color: var(--text);
   font-family: inherit;
-  font-size: 1rem;
+  font-size: max(16px, 1rem);
   font-weight: 600;
 }
 
