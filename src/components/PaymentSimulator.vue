@@ -64,6 +64,7 @@ const {
   hasInvalidWithSavedChart,
   goalBusy,
   goalStatus,
+  hasFullPayoffQuote,
   isUpdating,
   canReset,
   previewData,
@@ -135,6 +136,7 @@ defineExpose({ stopMotion })
       :goal-busy="goalBusy"
       :goal-status="goalStatus"
       :goal-disabled="!loans.length || !!unavailable"
+      :has-full-payoff-quote="hasFullPayoffQuote"
       :errors="errors"
       :has-invalid-draft="hasInvalidWithSavedChart"
       :can-reset="canReset"
@@ -200,6 +202,10 @@ defineExpose({ stopMotion })
   container-name: plan;
   container-type: inline-size;
   min-width: 0;
+}
+
+.payment-workspace > :deep(.payment-plan-card) {
+  margin-top: var(--space-2);
 }
 
 .plan-comparison {

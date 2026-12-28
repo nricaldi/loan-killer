@@ -1,0 +1,401 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref } from 'vue'
+import {
+  centsToSliderFraction,
+  fractionToSliderCents,
+  stepSliderAmount,
+} from '../domain/sliderScale'
+import { money } from '../format'
+
+const THUMB_HALF_PX = 12
+const DRAG_THRESHOLD_PX = 6
+const HORIZONTAL_RATIO = 1.5
+const THUMB_HIT_RADIUS_PX = 22
+const ORIGIN_RETURN_PX = 6
+
+const props = withDefaults(defineProps<{
+  valueCents: number
+  steps: readonly number[]
+  label: string
+  disabled: boolean
+  subdued?: boolean
+  ariaDescribedby?: string
+}>(), {
+  subdued: false,
+  ariaDescribedby: undefined,
+})
+
+const emit = defineEmits<{
+  dragStart: []
+  dragMove: [cents: number]
+  dragEnd: [cents: number, changed: boolean]
+  dragCancel: []
+  step: [cents: number]
+}>()
+
+const sliderRef = ref<HTMLElement | null>(null)
+const trackWrapRef = ref<HTMLElement | null>(null)
+const dragging = ref(false)
+
+const maxCents = computed(() => props.steps[props.steps.length - 1] ?? 0)
+const isDisabled = computed(() => props.disabled || props.steps.length <= 1 || maxCents.value <= 0)
+const fraction = computed(() => centsToSliderFraction(props.valueCents, props.steps))
+const ariaValueNow = computed(() => Math.min(maxCents.value, Math.max(0, Math.round(props.valueCents))))
+const ariaValueText = computed(() => {
+  if (props.valueCents > maxCents.value && maxCents.value > 0) {
+    return `${money(props.valueCents)} (above ${money(maxCents.value)} slider limit)`
+  }
+  return money(Math.max(0, props.valueCents))
+})
+
+type GestureState = 'idle' | 'pending' | 'dragging' | 'rejected'
+
+let gestureState: GestureState = 'idle'
+let activePointerId: number | null = null
+let activePointerType = ''
+let startX = 0
+let startY = 0
+let startCents = 0
+let startIsOffStepOrOverCap = false
+let grabOffsetPx: number | null = null
+let rafId: number | null = null
+let queuedCents: number | null = null
+let lastEmittedCents: number | null = null
+let latestCents = 0
+
+function cancelFrame() {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId)
+    rafId = null
+  }
+}
+
+function releaseCapture() {
+  if (activePointerId !== null && sliderRef.value?.hasPointerCapture?.(activePointerId)) {
+    try {
+      sliderRef.value.releasePointerCapture(activePointerId)
+    } catch {
+      // Ignore if pointer already released.
+    }
+  }
+}
+
+function resetGesture() {
+  cancelFrame()
+  releaseCapture()
+  gestureState = 'idle'
+  activePointerId = null
+  activePointerType = ''
+  grabOffsetPx = null
+  queuedCents = null
+  lastEmittedCents = null
+  dragging.value = false
+}
+
+function trackMetrics() {
+  const rect = trackWrapRef.value?.getBoundingClientRect()
+  if (!rect || rect.width <= THUMB_HALF_PX * 2) return null
+  const left = rect.left + THUMB_HALF_PX
+  const usable = rect.width - THUMB_HALF_PX * 2
+  return { left, usable }
+}
+
+function centsForPointer(clientX: number): number {
+  const metrics = trackMetrics()
+  if (!metrics) return startCents
+
+  // Preserve exact off-step / above-cap origin when thumb returns within tolerance
+  if (startIsOffStepOrOverCap && Math.abs(clientX - startX) <= ORIGIN_RETURN_PX) {
+    return startCents
+  }
+
+  const effectiveX = grabOffsetPx !== null ? clientX - grabOffsetPx : clientX
+  const rawFraction = (effectiveX - metrics.left) / metrics.usable
+
+  if (startCents > maxCents.value && rawFraction >= 1) {
+    return startCents
+  }
+  return fractionToSliderCents(rawFraction, props.steps)
+}
+
+function scheduleMove(nextCents: number) {
+  latestCents = nextCents
+  queuedCents = nextCents
+  if (rafId !== null) return
+  rafId = requestAnimationFrame(() => {
+    rafId = null
+    if (gestureState !== 'dragging' || queuedCents === null) return
+    const value = queuedCents
+    queuedCents = null
+    if (value !== lastEmittedCents) {
+      lastEmittedCents = value
+      emit('dragMove', value)
+    }
+  })
+}
+
+function handlePointerDown(event: PointerEvent) {
+  if (isDisabled.value) return
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+
+  // Secondary pointer (e.g. pinch zoom): abandon active slider drag cleanly
+  if (activePointerId !== null && event.pointerId !== activePointerId) {
+    if (gestureState === 'dragging') {
+      resetGesture()
+      emit('dragCancel')
+    } else {
+      gestureState = 'rejected'
+    }
+    return
+  }
+
+  const metrics = trackMetrics()
+  startX = event.clientX
+  startY = event.clientY
+  startCents = props.valueCents
+  latestCents = startCents
+  startIsOffStepOrOverCap = startCents > maxCents.value || !props.steps.includes(startCents)
+  activePointerId = event.pointerId
+  activePointerType = event.pointerType
+  gestureState = 'pending'
+
+  if (metrics) {
+    const thumbCenterX = metrics.left + fraction.value * metrics.usable
+    grabOffsetPx = Math.abs(event.clientX - thumbCenterX) <= THUMB_HIT_RADIUS_PX
+      ? event.clientX - thumbCenterX
+      : null
+  } else {
+    grabOffsetPx = null
+  }
+}
+
+function handlePointerMove(event: PointerEvent) {
+  if (activePointerId !== event.pointerId) return
+  if (gestureState === 'idle' || gestureState === 'rejected') return
+
+  const dx = event.clientX - startX
+  const dy = event.clientY - startY
+
+  if (gestureState === 'pending') {
+    if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
+    if (Math.abs(dx) < DRAG_THRESHOLD_PX || Math.abs(dx) < HORIZONTAL_RATIO * Math.abs(dy)) {
+      gestureState = 'rejected'
+      return
+    }
+    gestureState = 'dragging'
+    dragging.value = true
+    lastEmittedCents = startCents
+    try {
+      sliderRef.value?.setPointerCapture?.(event.pointerId)
+    } catch {
+      // Ignore synthetic PointerEvent environments.
+    }
+    emit('dragStart')
+  }
+
+  if (gestureState === 'dragging') {
+    const nextCents = centsForPointer(event.clientX)
+    scheduleMove(nextCents)
+  }
+}
+
+function handlePointerUp(event: PointerEvent) {
+  if (activePointerId !== event.pointerId) return
+
+  if (gestureState === 'dragging') {
+    const finalCents = centsForPointer(event.clientX)
+    latestCents = finalCents
+    cancelFrame()
+    if (finalCents !== lastEmittedCents) {
+      lastEmittedCents = finalCents
+      emit('dragMove', finalCents)
+    }
+    const changed = finalCents !== startCents
+    resetGesture()
+    emit('dragEnd', finalCents, changed)
+    return
+  }
+
+  if (gestureState === 'pending' && activePointerType === 'mouse') {
+    const metrics = trackMetrics()
+    const clickedTrack = grabOffsetPx === null && metrics !== null
+    resetGesture()
+    if (clickedTrack && metrics) {
+      const targetCents = fractionToSliderCents((event.clientX - metrics.left) / metrics.usable, props.steps)
+      if (targetCents !== props.valueCents) {
+        emit('step', targetCents)
+      }
+    }
+    return
+  }
+
+  resetGesture()
+}
+
+function handlePointerCancel(event: PointerEvent) {
+  if (activePointerId !== event.pointerId) return
+  const wasDragging = gestureState === 'dragging'
+  resetGesture()
+  if (wasDragging) emit('dragCancel')
+}
+
+function handleLostCapture(event: PointerEvent) {
+  if (activePointerId !== event.pointerId) return
+  if (gestureState !== 'dragging') return
+  const finalCents = latestCents
+  const changed = finalCents !== startCents
+  resetGesture()
+  emit('dragEnd', finalCents, changed)
+}
+
+function handleKeydown(event: KeyboardEvent) {
+  if (isDisabled.value) return
+  let nextCents: number
+  switch (event.key) {
+    case 'ArrowRight':
+    case 'ArrowUp':
+      nextCents = stepSliderAmount(props.valueCents, props.steps, 1, 1)
+      break
+    case 'ArrowLeft':
+    case 'ArrowDown':
+      nextCents = stepSliderAmount(props.valueCents, props.steps, -1, 1)
+      break
+    case 'PageUp':
+      nextCents = stepSliderAmount(props.valueCents, props.steps, 1, 10)
+      break
+    case 'PageDown':
+      nextCents = stepSliderAmount(props.valueCents, props.steps, -1, 10)
+      break
+    case 'Home':
+      nextCents = 0
+      break
+    case 'End':
+      nextCents = maxCents.value
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+  if (nextCents !== props.valueCents) {
+    emit('step', nextCents)
+  }
+}
+
+function stop() {
+  const wasDragging = gestureState === 'dragging'
+  resetGesture()
+  if (wasDragging) emit('dragCancel')
+}
+
+onBeforeUnmount(() => {
+  cancelFrame()
+})
+
+defineExpose({ stop, dragging })
+</script>
+
+<template>
+  <div
+    ref="sliderRef"
+    class="compact-slider"
+    :class="{ disabled: isDisabled, dragging, subdued }"
+    role="slider"
+    :tabindex="isDisabled ? -1 : 0"
+    :aria-label="label"
+    :aria-disabled="isDisabled ? 'true' : undefined"
+    :aria-valuemin="0"
+    :aria-valuemax="maxCents"
+    :aria-valuenow="ariaValueNow"
+    :aria-valuetext="ariaValueText"
+    :aria-describedby="ariaDescribedby"
+    @pointerdown="handlePointerDown"
+    @pointermove="handlePointerMove"
+    @pointerup="handlePointerUp"
+    @pointercancel="handlePointerCancel"
+    @lostpointercapture="handleLostCapture"
+    @keydown="handleKeydown"
+  >
+    <div ref="trackWrapRef" class="slider-track-wrap">
+      <div class="slider-track">
+        <div class="slider-fill" :style="{ width: `${(fraction * 100).toFixed(2)}%` }" />
+      </div>
+      <div
+        class="slider-thumb"
+        :style="{ left: `calc(12px + (100% - 24px) * ${fraction.toFixed(4)})` }"
+      />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.compact-slider {
+  height: var(--size-touch-target);
+  display: flex;
+  align-items: center;
+  touch-action: pan-y pinch-zoom;
+  overscroll-behavior-x: contain;
+  user-select: none;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.compact-slider.disabled {
+  cursor: not-allowed;
+}
+
+.compact-slider.subdued .slider-fill {
+  background: var(--border-strong);
+}
+
+.compact-slider.subdued .slider-thumb {
+  border-color: var(--text-muted);
+}
+
+.slider-track-wrap {
+  position: relative;
+  width: 100%;
+  height: 24px;
+  display: flex;
+  align-items: center;
+}
+
+.slider-track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--border);
+  overflow: hidden;
+}
+
+.slider-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--highlight-background);
+  border-radius: var(--radius-full);
+}
+
+.slider-thumb {
+  position: absolute;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 2.5px solid var(--highlight-background);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: transform 90ms ease;
+}
+
+.compact-slider.dragging .slider-thumb {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slider-thumb {
+    transition: none;
+  }
+}
+</style>

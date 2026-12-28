@@ -129,7 +129,10 @@ export function usePaymentSimulator(
 
   const goalBusy = computed(() => selectIsGoalBusy(state.value))
   const goalStatus = computed(() => selectGoalStatus(state.value))
-  const isUpdating = computed(() => selectIsComparisonUpdating(state.value))
+  const hasFullPayoffQuote = computed(() => fullPayoff.value !== null)
+  const isUpdating = computed(() =>
+    selectIsComparisonUpdating(state.value) || (state.value.isDragging && fullPayoff.value !== null),
+  )
   const canReset = computed(() => selectCanReset(state.value))
 
   const selectedPlan = computed(() => result.value?.scenarios.find(({ id }) => id === selected.value))
@@ -273,6 +276,7 @@ export function usePaymentSimulator(
     hasInvalidWithSavedChart,
     goalBusy,
     goalStatus,
+    hasFullPayoffQuote,
     isUpdating,
     canReset,
     previewData,

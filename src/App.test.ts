@@ -687,7 +687,7 @@ describe('guided payoff flow', () => {
     const date = wrapper.get('[data-testid="payoff-date"]').text()
     await wrapper.get('#extra-monthly-amount').trigger('focus')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
-    for (let step = 0; step < 5; step++) await wrapper.get('[aria-label="Extra each month ruler"]').trigger('keydown', { key: 'ArrowRight' })
+    for (let step = 0; step < 5; step++) await wrapper.get('[aria-label="Each month amount"]').trigger('keydown', { key: 'ArrowRight' })
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
     expect(wrapper.findAll('figure')).toHaveLength(1)
     expect(wrapper.find('.comparison-line').exists()).toBe(true)
