@@ -74,7 +74,7 @@ function label(option: RecommendedOption, selected: ExtraScenarioId) {
 
 function formatBaselineEnd(date: string | null, sameMonthCollision: boolean, status: string) {
   if (!date) {
-    return status === 'insufficient-payment' ? 'Below monthly interest' : 'Over 100 yrs at min'
+    return status === 'insufficient-payment' ? 'Minimum won’t pay off' : 'Over 100 yrs at min'
   }
   return `Ends ${formatDate(date, !sameMonthCollision)} at min`
 }

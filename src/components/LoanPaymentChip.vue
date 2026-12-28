@@ -26,7 +26,7 @@ const formattedName = computed(() => props.ordinal ? `${props.loan.name} #${prop
 
 const statusSummary = computed(() => {
   if (minimumWarning.value) {
-    return resolvedProjection.value.status === 'insufficient-payment' ? 'Below interest' : 'Over 100 yrs'
+    return resolvedProjection.value.status === 'insufficient-payment' ? 'Minimum won’t pay off' : 'Over 100 yrs'
   }
   if (resolvedProjection.value.status === 'paid-off') {
     return `Ends ${formatDate(resolvedProjection.value.payoffDate, true)}`

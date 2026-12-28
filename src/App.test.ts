@@ -279,7 +279,7 @@ describe('loan management', () => {
     await enterLoan({ '#principal': '18000', '#annual-rate': '5.5', '#monthly-payment': '75' })
     const card = findLoanCard()
     expect(card.classes()).toContain('has-warning')
-    expect(card.text()).toContain('Below interest')
+    expect(card.text()).toContain('Minimum won’t pay off')
     expect(wrapper.find('.balance-chart.unpaid').exists()).toBe(true)
     expect(wrapper.findAll('button').filter((button) => button.text() === '+ Add loan')).toHaveLength(1)
     await editLoan()
@@ -298,7 +298,7 @@ describe('loan management', () => {
   it('distinguishes a slow decreasing balance from a payment that does not cover interest', async () => {
     await enterLoan({ '#principal': '100000', '#annual-rate': '0', '#monthly-payment': '1' })
     expect(findLoanCard().text()).toContain('Over 100 yrs')
-    expect(findLoanCard().text()).not.toContain('Below interest')
+    expect(findLoanCard().text()).not.toContain('Minimum won’t pay off')
     expect(wrapper.find('.balance-chart.unpaid').exists()).toBe(true)
   })
 

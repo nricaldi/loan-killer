@@ -42,7 +42,7 @@ describe('read-only tap-to-edit loan card', () => {
     })
     expect(warning.text()).toContain('#2')
     expect(warning.text()).toContain('Excluded')
-    expect(warning.text()).toContain('Below interest')
+    expect(warning.text()).toContain('Minimum won’t pay off')
     expect(warning.attributes('aria-label')).toContain('Edit Loan 2 #2, Excluded from plan')
     warning.unmount()
 

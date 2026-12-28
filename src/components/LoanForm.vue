@@ -133,14 +133,22 @@ function previewDueDay(): number | undefined {
   return initialDueDay.value ?? undefined
 }
 
+function resolveNextPaymentDate(date: string): string {
+  if (!props.initialLoan || dateEdited.value) return values.nextPaymentDate
+  if (useClampedDay.value && clampedOverrideDay.value && clampedOverrideAnchorDate.value) {
+    return currentLoan(
+      { nextPaymentDate: clampedOverrideAnchorDate.value, dueDay: clampedOverrideDay.value },
+      date,
+    ).nextPaymentDate
+  }
+  return currentLoan(props.initialLoan, date).nextPaymentDate
+}
+
 function formValuesForValidation(date = effectiveToday.value): LoanFormValues {
-  const untouched = !!props.initialLoan && !dateEdited.value
   return {
     ...values,
     balanceDate: date,
-    nextPaymentDate: untouched
-      ? currentLoan(props.initialLoan!, date).nextPaymentDate
-      : values.nextPaymentDate,
+    nextPaymentDate: resolveNextPaymentDate(date),
   }
 }
 
@@ -194,14 +202,8 @@ function applyZeroMinimum() {
 
 async function submit(addAnother = false) {
   const submitToday = today()
-  const untouchedDate = !!props.initialLoan && !dateEdited.value
   const scheduleEdited = dateEdited.value || useClampedDay.value
   const overrideDay = useClampedDay.value ? (clampedOverrideDay.value ?? parseDate(values.nextPaymentDate)?.getUTCDate() ?? null) : null
-  const rebasedAtSubmit = props.initialLoan
-    ? (overrideDay && clampedOverrideAnchorDate.value && !dateEdited.value
-        ? currentLoan({ nextPaymentDate: clampedOverrideAnchorDate.value, dueDay: overrideDay }, submitToday)
-        : currentLoan(props.initialLoan, submitToday))
-    : null
   const refreshBalances = !!props.initialLoan && (balancesEdited.value || balancesConfirmed.value)
 
   const targetBalanceDate = !props.initialLoan
@@ -210,11 +212,7 @@ async function submit(addAnother = false) {
       ? submitToday
       : props.initialLoan.balanceDate
 
-  const targetNextPaymentDate = !props.initialLoan
-    ? values.nextPaymentDate
-    : untouchedDate
-      ? rebasedAtSubmit!.nextPaymentDate
-      : values.nextPaymentDate
+  const targetNextPaymentDate = resolveNextPaymentDate(submitToday)
 
   const targetDueDay = !props.initialLoan
     ? parseDate(targetNextPaymentDate)?.getUTCDate()
@@ -257,7 +255,7 @@ async function submit(addAnother = false) {
       loanToSave = {
         ...result.loan,
         balanceDate: submitToday,
-        nextPaymentDate: rebasedAtSubmit!.nextPaymentDate,
+        nextPaymentDate: targetNextPaymentDate,
         dueDay: effectiveDueDay(props.initialLoan),
       }
     } else {
