@@ -7,6 +7,7 @@ import LoanOverview, { type WorkspaceTab } from './components/LoanOverview.vue'
 import LoanStorageNotice from './components/LoanStorageNotice.vue'
 import PaymentSimulator from './components/PaymentSimulator.vue'
 import { useLoanStorage } from './composables/useLoanStorage'
+import { summarizePortfolioFreshness } from './domain/balanceFreshness'
 import { currentLoan } from './domain/currentLoan'
 import { today } from './domain/dates'
 import type { Loan } from './domain/loan'
@@ -82,15 +83,25 @@ watch(hiddenLoanIds, (ids) => {
 })
 
 const editorOpen = ref(false)
+const editorInitialFocus = ref<'name' | 'payment'>('name')
 const addButton = ref<HTMLButtonElement | null>(null)
 let editorTrigger: HTMLElement | null = null
 const lastAction = ref('')
 
 const sortedLoans = computed(() => [...loans.value].sort((left, right) => left.name.localeCompare(right.name, 'en', { numeric: true, sensitivity: 'base' })))
 const selectedLoans = computed(() => sortedLoans.value.filter(loan => !hiddenLoanIds.value.includes(loan.id)))
+const freshness = computed(() =>
+  summarizePortfolioFreshness(
+    savedLoans.value,
+    selectedLoans.value.map(loan => loan.id),
+    currentDate.value,
+  ),
+)
 const portfolio = computed(() => projectPortfolio(sortedLoans.value))
 const preview = shallowRef<{ portfolio: PortfolioProjection; label: string } | null>(null)
 const editingLoan = computed(() => savedLoans.value.find((loan) => loan.id === editingId.value) ?? null)
+const editingFreshness = computed(() => editingId.value ? (freshness.value.byLoanId[editingId.value] ?? null) : null)
+const editingHidden = computed(() => editingId.value ? hiddenLoanIds.value.includes(editingId.value) : false)
 const visiblePortfolio = computed(() => projectPortfolio(selectedLoans.value))
 const ordinals = computed(() => computeDuplicateOrdinals(sortedLoans.value))
 
@@ -136,11 +147,24 @@ function updateActionAnnouncement(text: string, suppressed: boolean) {
 }
 
 async function closeEditor() {
+  const closedLoanId = editingId.value
   editorOpen.value = false
   editingId.value = null
+  editorInitialFocus.value = 'name'
   await nextTick()
-  if (editorTrigger?.isConnected) editorTrigger.focus()
-  else addButton.value?.focus()
+  if (editorTrigger?.isConnected) {
+    editorTrigger.focus()
+    return
+  }
+  if (closedLoanId) {
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-loan-heading]'))
+    const card = cards.find((el) => el.dataset.loanHeading === closedLoanId)
+    if (card?.isConnected) {
+      card.focus()
+      return
+    }
+  }
+  addButton.value?.focus()
 }
 
 function recordPortfolioChange(message: string) {
@@ -162,12 +186,14 @@ async function saveLoan(loan: Loan, fromExample: boolean, addAnother = false) {
 function addLoan(event: MouseEvent) {
   editorTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   editingId.value = null
+  editorInitialFocus.value = 'name'
   editorOpen.value = true
 }
 
-function editLoan(id: string, event: MouseEvent) {
+function editLoan(id: string, event: MouseEvent, initialFocus: 'name' | 'payment' = 'name') {
   editorTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
   editingId.value = id
+  editorInitialFocus.value = initialFocus
   editorOpen.value = true
 }
 
@@ -195,14 +221,6 @@ function toggleLoan(id: string) {
   recordPortfolioChange(loan ? `${hiding ? 'Hid' : 'Included'} ${loan.name}.` : '')
 }
 
-function updateMinimum(id: string, cents: number) {
-  if (!Number.isSafeInteger(cents) || cents < 0 || cents > 1_000_000_000) return
-  const loan = savedLoans.value.find((loan) => loan.id === id)
-  if (!loan || loan.monthlyPaymentCents === cents) return
-  setLoans(savedLoans.value.map((item) => item.id === id ? { ...item, monthlyPaymentCents: cents, fromExample: false } : item))
-  recordPortfolioChange(`Updated the monthly minimum for ${loan.name} to ${money(cents)}.`)
-}
-
 function updatePreview(portfolio: PortfolioProjection | null, label: string) {
   preview.value = portfolio ? { portfolio, label } : null
 }
@@ -217,14 +235,20 @@ async function recoverStorage(replace: boolean) {
   }
 }
 
-function removeLoan(id: string) {
+async function removeLoan(id: string) {
   const removed = savedLoans.value.find((loan) => loan.id === id)
+  const wasEditing = editingId.value === id
   setLoans(savedLoans.value.filter((loan) => loan.id !== id))
-  if (editingId.value === id) editingId.value = null
+  if (wasEditing) {
+    editorOpen.value = false
+    editingId.value = null
+    editorInitialFocus.value = 'name'
+  }
   hiddenLoanIds.value = hiddenLoanIds.value.filter(item => item !== id)
   recordPortfolioChange(`Removed ${removed?.name ?? 'loan'} from the plan.`)
   if (savedLoans.value.length === 0) activeTab.value = 'plan'
-  void nextTick(() => addButton.value?.focus())
+  await nextTick()
+  addButton.value?.focus()
 }
 
 function flashHighlight(loanId: string) {
@@ -239,9 +263,9 @@ async function inspectLoan(loanId: string) {
 }
 
 async function reviewMinimums() {
-  const firstWarning = includedWarningLoans.value[0]?.loan.id ?? null
-  if (firstWarning) flashHighlight(firstWarning)
-  await overviewRef.value?.navigateToMinimums(firstWarning)
+  const firstAttention = includedWarningLoans.value[0]?.loan.id ?? freshness.value.firstStaleIncludedLoanId ?? null
+  if (firstAttention) flashHighlight(firstAttention)
+  await overviewRef.value?.navigateToMinimums(firstAttention)
 }
 </script>
 
@@ -260,12 +284,17 @@ async function reviewMinimums() {
       <button v-if="portfolio" ref="addButton" class="add-button header-add" type="button" @click="addLoan">+ Add loan</button>
     </header>
 
-    <LoanModal v-if="editorOpen" :editing="!!editingLoan" @close="closeEditor">
+    <LoanModal v-if="editorOpen" :editing="!!editingLoan" :initial-focus="editorInitialFocus" @close="closeEditor">
       <LoanForm
         :initial-loan="editingLoan"
         :from-example="editingLoan?.fromExample"
+        :current-date="currentDate"
+        :freshness="editingFreshness"
+        :is-hidden="editingHidden"
         @submit="saveLoan"
         @cancel="closeEditor"
+        @toggle-hidden="editingId && toggleLoan(editingId)"
+        @remove="editingId && removeLoan(editingId)"
       />
     </LoanModal>
 
@@ -289,10 +318,12 @@ async function reviewMinimums() {
                 ref="simulatorRef"
                 :loans="selectedLoans"
                 :all-loans="sortedLoans"
+                :freshness="freshness"
                 @preview="updatePreview"
                 @allocations="allocations = $event"
                 @announcement="updateActionAnnouncement"
                 @inspect-loan="inspectLoan"
+                @edit-loan="(id, event) => editLoan(id, event, 'payment')"
                 @review-minimums="reviewMinimums"
                 @include-all="showAllLoans"
               />
@@ -307,13 +338,11 @@ async function reviewMinimums() {
                   :allocations="allocations"
                   :ordinals="ordinals"
                   :highlighted-loan-id="highlightedLoanId"
+                  :freshness="freshness"
                   @edit="editLoan"
-                  @toggle="toggleLoan"
                   @show-all="showAllLoans"
-                  @payment="updateMinimum"
-                  @remove="removeLoan"
                 />
-                <p id="loan-payment-help" class="sr-only">Use each eye button to hide or include a loan in the estimate. Minimum edits save automatically. Extra payments are hypothetical.</p>
+                <p id="loan-payment-help" class="sr-only">Select any loan to edit its balance, monthly minimum, plan inclusion, or removal. Extra payments in Plan are hypothetical.</p>
               </div>
             </template>
           </LoanOverview>

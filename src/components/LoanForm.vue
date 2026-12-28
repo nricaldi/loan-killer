@@ -1,22 +1,37 @@
 <script setup lang="ts">
-import { currentLoan } from '../domain/currentLoan'
-import { vZeroOnFocus } from '../directives/zeroOnFocus'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { addMonths, today } from '../domain/dates'
+import { vZeroOnFocus } from '../directives/zeroOnFocus'
+import type { LoanFreshness } from '../domain/balanceFreshness'
+import { currentLoan } from '../domain/currentLoan'
+import { addMonths, effectiveDueDay, parseDate, today } from '../domain/dates'
 import { projectLoan, type Loan } from '../domain/loan'
-import { suggestMonthlyPayment } from '../domain/paymentSuggestion'
-import { money } from '../format'
+import {
+  createExampleLoan,
+  estimateLoanPaymentGuidance,
+  validateLoanForm,
+  type FormErrors,
+  type LoanFormValues,
+} from '../domain/loanForm'
 import { paymentWarning } from '../domain/paymentWarning'
-import { createExampleLoan, validateLoanForm, type FormErrors, type LoanFormValues } from '../domain/loanForm'
+import { formatDate, money } from '../format'
 
 const props = defineProps<{
   initialLoan?: Loan | null
   fromExample?: boolean
+  currentDate?: string
+  freshness?: LoanFreshness | null
+  isHidden?: boolean
 }>()
-const emit = defineEmits<{ submit: [loan: Loan, fromExample: boolean, addAnother: boolean]; cancel: [] }>()
+const emit = defineEmits<{
+  submit: [loan: Loan, fromExample: boolean, addAnother: boolean]
+  cancel: []
+  toggleHidden: []
+  remove: []
+}>()
 
-function emptyValues(): LoanFormValues {
-  const date = today()
+const effectiveToday = computed(() => props.currentDate ?? today())
+
+function emptyValues(date = effectiveToday.value): LoanFormValues {
   return {
     name: '',
     type: 'unsubsidized',
@@ -29,7 +44,13 @@ function emptyValues(): LoanFormValues {
   }
 }
 
-const initialNextPaymentDate = props.initialLoan ? currentLoan(props.initialLoan, today()).nextPaymentDate : null
+const initialRebasedNextDate = computed(() =>
+  props.initialLoan ? currentLoan(props.initialLoan, effectiveToday.value).nextPaymentDate : null,
+)
+const initialDueDay = computed(() =>
+  props.initialLoan ? effectiveDueDay(props.initialLoan) : null,
+)
+
 const initialValues: LoanFormValues = props.initialLoan ? {
   name: props.initialLoan.name,
   type: props.initialLoan.type,
@@ -37,36 +58,99 @@ const initialValues: LoanFormValues = props.initialLoan ? {
   accruedInterest: (props.initialLoan.accruedInterestCents / 100).toFixed(2),
   annualRate: String(props.initialLoan.annualRatePercent),
   monthlyPayment: (props.initialLoan.monthlyPaymentCents / 100).toFixed(2),
-  balanceDate: today(),
-  nextPaymentDate: initialNextPaymentDate!,
+  balanceDate: effectiveToday.value,
+  nextPaymentDate: initialRebasedNextDate.value!,
 } : emptyValues()
+
 const values = reactive<LoanFormValues>(initialValues)
 const errors = ref<FormErrors>({})
 const timingOpen = ref(false)
+const noMinimumOpen = ref(false)
+const dateEdited = ref(false)
+const useClampedDay = ref(false)
+const balancesConfirmed = ref(false)
+const confirmingRemoval = ref(false)
 const form = ref<HTMLFormElement | null>(null)
-const savedValues = ref<string | null>(props.initialLoan ? JSON.stringify(values) : null)
+const savedSnapshot = ref<string | null>(props.initialLoan ? JSON.stringify(values) : null)
 const exampleLoaded = ref(props.fromExample ?? false)
-const hasChanges = computed(() => savedValues.value !== null && savedValues.value !== JSON.stringify(values))
 
-const isUntouchedExistingDate = () => !!props.initialLoan && values.nextPaymentDate === initialNextPaymentDate
+// Keep untouched nextPaymentDate fresh if the editor stays open across midnight.
+watch(initialRebasedNextDate, (nextDate) => {
+  if (!props.initialLoan || !nextDate || dateEdited.value) return
+  values.nextPaymentDate = nextDate
+  values.balanceDate = effectiveToday.value
+})
 
-function formValuesForValidation(date = today()): LoanFormValues {
+const hasChanges = computed(() =>
+  savedSnapshot.value !== null
+  && (savedSnapshot.value !== JSON.stringify(values) || balancesConfirmed.value || useClampedDay.value),
+)
+
+const displayedDay = computed(() => parseDate(values.nextPaymentDate)?.getUTCDate() ?? null)
+const isClampedDueDay = computed(() =>
+  !!props.initialLoan
+  && !dateEdited.value
+  && initialDueDay.value !== null
+  && displayedDay.value !== null
+  && initialDueDay.value > displayedDay.value,
+)
+
+function ordinalDay(day: number): string {
+  const mod100 = day % 100
+  if (mod100 >= 11 && mod100 <= 13) return `${day}th`
+  const mod10 = day % 10
+  if (mod10 === 1) return `${day}st`
+  if (mod10 === 2) return `${day}nd`
+  if (mod10 === 3) return `${day}rd`
+  return `${day}th`
+}
+
+function previewDueDay(): number | undefined {
+  if (!props.initialLoan) return undefined
+  if (dateEdited.value || useClampedDay.value) return parseDate(values.nextPaymentDate)?.getUTCDate()
+  return initialDueDay.value ?? undefined
+}
+
+function formValuesForValidation(date = effectiveToday.value): LoanFormValues {
+  const untouched = !!props.initialLoan && !dateEdited.value
   return {
     ...values,
     balanceDate: date,
-    nextPaymentDate: isUntouchedExistingDate()
+    nextPaymentDate: untouched
       ? currentLoan(props.initialLoan!, date).nextPaymentDate
       : values.nextPaymentDate,
   }
 }
 
-const validatedLoan = computed(() => validateLoanForm(formValuesForValidation()).loan)
+const validatedLoan = computed(() => {
+  const nextValues = formValuesForValidation()
+  return validateLoanForm(nextValues, {
+    minNextPaymentDate: dateEdited.value ? effectiveToday.value : undefined,
+    dueDay: previewDueDay(),
+  }).loan
+})
+
+const guidance = computed(() =>
+  estimateLoanPaymentGuidance(formValuesForValidation(), previewDueDay()),
+)
 const minimumWarning = computed(() => validatedLoan.value ? paymentWarning(projectLoan(validatedLoan.value)) : null)
-const suggestion = computed(() => minimumWarning.value && validatedLoan.value ? suggestMonthlyPayment(validatedLoan.value) : null)
+
+const balancesEdited = computed(() => {
+  if (!props.initialLoan) return false
+  return values.principal !== (props.initialLoan.principalCents / 100).toFixed(2)
+    || values.accruedInterest !== (props.initialLoan.accruedInterestCents / 100).toFixed(2)
+})
+
+watch(balancesEdited, (edited) => {
+  if (edited) balancesConfirmed.value = false
+})
 
 watch(values, () => {
   if (!Object.keys(errors.value).length) return
-  const { errors: nextErrors } = validateLoanForm(formValuesForValidation())
+  const { errors: nextErrors } = validateLoanForm(formValuesForValidation(), {
+    minNextPaymentDate: dateEdited.value ? effectiveToday.value : undefined,
+    dueDay: previewDueDay(),
+  })
   const remaining: FormErrors = {}
   for (const key of Object.keys(errors.value) as (keyof LoanFormValues)[]) {
     if (nextErrors[key]) remaining[key] = nextErrors[key]
@@ -74,14 +158,50 @@ watch(values, () => {
   errors.value = remaining
 })
 
-function useSuggestion() {
-  if (suggestion.value) values.monthlyPayment = (suggestion.value.amountCents / 100).toFixed(2)
+function onNextPaymentInput() {
+  dateEdited.value = true
+  useClampedDay.value = false
+}
+
+function applyZeroMinimum() {
+  values.monthlyPayment = '0.00'
 }
 
 async function submit(addAnother = false) {
-  const date = today()
-  const untouched = isUntouchedExistingDate()
-  const result = validateLoanForm(formValuesForValidation(date))
+  const submitToday = today()
+  const untouchedDate = !!props.initialLoan && !dateEdited.value
+  const scheduleEdited = dateEdited.value || useClampedDay.value
+  const rebasedAtSubmit = props.initialLoan ? currentLoan(props.initialLoan, submitToday) : null
+  const refreshBalances = !!props.initialLoan && (balancesEdited.value || balancesConfirmed.value)
+
+  const targetBalanceDate = !props.initialLoan
+    ? submitToday
+    : refreshBalances
+      ? submitToday
+      : props.initialLoan.balanceDate
+
+  const targetNextPaymentDate = !props.initialLoan
+    ? values.nextPaymentDate
+    : untouchedDate
+      ? rebasedAtSubmit!.nextPaymentDate
+      : values.nextPaymentDate
+
+  const targetDueDay = !props.initialLoan
+    ? parseDate(targetNextPaymentDate)?.getUTCDate()
+    : scheduleEdited
+      ? parseDate(targetNextPaymentDate)?.getUTCDate()
+      : effectiveDueDay(props.initialLoan)
+
+  const validationValues: LoanFormValues = {
+    ...values,
+    balanceDate: targetBalanceDate,
+    nextPaymentDate: targetNextPaymentDate,
+  }
+
+  const result = validateLoanForm(validationValues, {
+    minNextPaymentDate: dateEdited.value ? submitToday : undefined,
+    dueDay: targetDueDay,
+  })
   errors.value = result.errors
   if (!result.loan) {
     if (result.errors.nextPaymentDate || result.errors.balanceDate) timingOpen.value = true
@@ -89,27 +209,66 @@ async function submit(addAnother = false) {
     form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
     return
   }
-  const loanToSave: Loan = untouched
-    ? { ...result.loan, balanceDate: props.initialLoan!.balanceDate, nextPaymentDate: props.initialLoan!.nextPaymentDate }
-    : result.loan
+
+  let loanToSave: Loan = result.loan
+  if (props.initialLoan) {
+    if (!refreshBalances && !scheduleEdited) {
+      // Case 3: Only name/type/rate/minimum changed — preserve original balanceDate, nextPaymentDate & dueDay.
+      loanToSave = {
+        ...result.loan,
+        balanceDate: props.initialLoan.balanceDate,
+        nextPaymentDate: props.initialLoan.nextPaymentDate,
+        dueDay: effectiveDueDay(props.initialLoan),
+      }
+    } else if (refreshBalances && !scheduleEdited) {
+      // Cases 1 & 2: Balances edited or explicitly confirmed — stamp today & keep nominal dueDay.
+      loanToSave = {
+        ...result.loan,
+        balanceDate: submitToday,
+        nextPaymentDate: rebasedAtSubmit!.nextPaymentDate,
+        dueDay: effectiveDueDay(props.initialLoan),
+      }
+    } else {
+      // Cases 4 & 5: Explicit schedule edit or clamped-day override.
+      loanToSave = {
+        ...result.loan,
+        balanceDate: targetBalanceDate,
+        nextPaymentDate: targetNextPaymentDate,
+        dueDay: parseDate(targetNextPaymentDate)!.getUTCDate(),
+      }
+    }
+  }
+
   const isExample = props.initialLoan ? false : exampleLoaded.value
   if (addAnother && !props.initialLoan) {
     emit('submit', loanToSave, isExample, true)
-    Object.assign(values, emptyValues())
+    Object.assign(values, emptyValues(submitToday))
     errors.value = {}
     timingOpen.value = false
-    savedValues.value = null
+    noMinimumOpen.value = false
+    dateEdited.value = false
+    useClampedDay.value = false
+    balancesConfirmed.value = false
+    savedSnapshot.value = null
     exampleLoaded.value = false
     await nextTick()
     form.value?.querySelector<HTMLInputElement>('#loan-name')?.focus()
     return
   }
-  savedValues.value = JSON.stringify(values)
+  savedSnapshot.value = JSON.stringify(values)
+  balancesConfirmed.value = false
+  useClampedDay.value = false
   emit('submit', loanToSave, isExample, false)
 }
 
 function useExample() {
   emit('submit', createExampleLoan(today()), true, false)
+}
+
+async function openRemovalConfirmation() {
+  confirmingRemoval.value = true
+  await nextTick()
+  form.value?.querySelector<HTMLButtonElement>('.remove-confirmation .text-button')?.focus()
 }
 </script>
 
@@ -214,7 +373,19 @@ function useExample() {
           <p v-if="errors.annualRate" id="rate-error" class="field-error">{{ errors.annualRate }}</p>
         </div>
         <div class="field">
-          <label for="monthly-payment">Monthly minimum</label>
+          <div class="field-label-row">
+            <label for="monthly-payment">Monthly minimum</label>
+            <button
+              class="no-minimum-toggle"
+              type="button"
+              :aria-expanded="noMinimumOpen"
+              data-testid="no-minimum-toggle"
+              @click="noMinimumOpen = !noMinimumOpen"
+            >
+              No minimum?
+            </button>
+          </div>
+          <p v-if="initialLoan" class="editing-context">{{ values.name || initialLoan.name }}</p>
           <div class="input-affix">
             <span aria-hidden="true">$</span>
             <input
@@ -228,15 +399,64 @@ function useExample() {
               required
               :class="{ 'payment-warning': minimumWarning }"
               :aria-invalid="!!errors.monthlyPayment"
-              :aria-describedby="errors.monthlyPayment ? 'payment-error' : minimumWarning ? 'payment-warning' : undefined"
+              :aria-describedby="errors.monthlyPayment ? 'payment-error' : minimumWarning ? 'payment-warning' : 'minimum-help'"
             />
           </div>
+          <p id="minimum-help" class="field-hint">Use your servicer’s required amount. Put voluntary extra in Plan.</p>
           <p v-if="errors.monthlyPayment" id="payment-error" class="field-error">{{ errors.monthlyPayment }}</p>
+
+          <div v-if="noMinimumOpen" class="no-minimum-drawer" data-testid="no-minimum-drawer">
+            <button
+              class="zero-minimum-button"
+              type="button"
+              data-testid="use-zero-minimum"
+              @click="applyZeroMinimum"
+            >
+              <strong>$0/mo</strong>
+              <span>No payment currently required (paused or IDR)</span>
+            </button>
+            <p v-if="guidance?.suggestion" class="guidance-note" data-testid="pace-guidance">
+              <template v-if="guidance.suggestion.tenYear">
+                About <strong>{{ money(guidance.suggestion.amountCents) }}/mo</strong> pays this loan off in 10 years — try extra payments in Plan.
+              </template>
+              <template v-else>
+                Try <strong>{{ money(guidance.suggestion.amountCents) }}/mo</strong> in Plan to reach a complete payoff estimate.
+              </template>
+            </p>
+            <p v-if="guidance" class="guidance-note">
+              <template v-if="guidance.zeroInterest">
+                No new interest accrues at 0% APR or $0 principal, so a $0 payment keeps the balance unchanged.
+              </template>
+              <template v-else>
+                First period interest is about {{ money(guidance.firstPeriodInterestCents) }}. A temporary pause can end later.
+              </template>
+            </p>
+            <p v-else class="guidance-note">
+              Enter your balance and interest rate above to see a 10-year payoff estimate.
+            </p>
+          </div>
+
           <div v-if="minimumWarning && !errors.monthlyPayment" id="payment-warning" class="payment-warning-text" role="status">
             <strong>{{ minimumWarning.title }}</strong>
-            <p class="payment-warning-detail">{{ minimumWarning.detail }}</p>
-            <button v-if="suggestion" class="suggest-payment" type="button" @click="useSuggestion">{{ suggestion.tenYear ? '10-year plan:' : 'Try' }} {{ money(suggestion.amountCents) }}/month</button>
-            <p v-else>Check the balance and payment dates.</p>
+            <p class="payment-warning-detail">
+              <template v-if="guidance?.zeroInterest">
+                At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate keeps the balance unchanged.
+              </template>
+              <template v-else-if="guidance">
+                At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate shows the balance growing (~{{ money(guidance.firstPeriodInterestCents) }} first period interest).
+              </template>
+              <template v-else>
+                {{ minimumWarning.detail }}
+              </template>
+            </p>
+            <p v-if="guidance?.suggestion" class="payment-warning-detail">
+              <template v-if="guidance.suggestion.tenYear">
+                About {{ money(guidance.suggestion.amountCents) }}/mo reaches a 10-year payoff — model extra payments in Plan.
+              </template>
+              <template v-else>
+                Try {{ money(guidance.suggestion.amountCents) }}/mo in Plan to reach a complete payoff estimate.
+              </template>
+            </p>
           </div>
         </div>
       </div>
@@ -250,16 +470,38 @@ function useExample() {
             v-model="values.nextPaymentDate"
             name="nextPaymentDate"
             type="date"
-            :min="values.balanceDate || '1900-01-01'"
+            :min="effectiveToday"
             max="2100-12-31"
             required
             :aria-invalid="!!errors.nextPaymentDate"
             :aria-describedby="errors.nextPaymentDate ? 'next-date-error' : 'balance-date-help'"
+            @input="onNextPaymentInput"
           />
-          <p id="balance-date-help" class="field-hint">Forecasts start today automatically. Enter your current balances.</p>
+          <p id="balance-date-help" class="field-hint">Forecasts start today using saved balances. If today’s payment already posted, enter your next unpaid due date.</p>
+          <div v-if="isClampedDueDay && initialDueDay && displayedDay" class="clamped-day-box" data-testid="clamped-due-day">
+            <p class="field-hint">Usually due on the <strong>{{ ordinalDay(initialDueDay) }}</strong> (adjusted to {{ formatDate(values.nextPaymentDate) }} in shorter months).</p>
+            <label class="checkbox-row">
+              <input v-model="useClampedDay" type="checkbox" data-testid="use-clamped-day-checkbox" />
+              <span>Use the {{ ordinalDay(displayedDay) }} going forward</span>
+            </label>
+          </div>
           <p v-if="errors.nextPaymentDate" id="next-date-error" class="field-error">{{ errors.nextPaymentDate }}</p>
         </div>
       </details>
+
+      <div v-if="initialLoan && freshness?.needsReview && !balancesEdited" class="freshness-row" data-testid="form-freshness-row">
+        <span>
+          Balances from {{ formatDate(initialLoan.balanceDate) }}<template v-if="freshness.shortAgeLabel"> ({{ freshness.shortAgeLabel }})</template>
+        </span>
+        <button
+          class="text-button confirm-fresh-button"
+          type="button"
+          data-testid="confirm-balances-current"
+          @click="balancesConfirmed = !balancesConfirmed"
+        >
+          {{ balancesConfirmed ? 'Marked current (save to apply)' : 'Balances still current' }}
+        </button>
+      </div>
 
       <p v-if="Object.keys(errors).length" class="form-message field-error" role="alert">Check the highlighted fields to calculate your estimate.</p>
       <p v-else-if="hasChanges" class="form-message" role="status">You have changes. Update to refresh your estimate.</p>
@@ -268,21 +510,54 @@ function useExample() {
         <button v-if="!initialLoan" class="secondary-button" type="button" @click="submit(true)">Save &amp; add another</button>
         <button class="text-button" type="button" @click="emit('cancel')">Cancel</button>
       </div>
+
+      <div v-if="initialLoan" class="loan-management">
+        <button
+          class="manage-button"
+          type="button"
+          data-testid="toggle-loan-hidden"
+          @click="emit('toggleHidden')"
+        >
+          {{ isHidden ? 'Include in plan' : 'Exclude from plan' }}
+        </button>
+        <button
+          v-if="!confirmingRemoval"
+          class="manage-button danger"
+          type="button"
+          data-testid="request-remove-loan"
+          @click="openRemovalConfirmation"
+        >
+          Remove loan
+        </button>
+      </div>
+
+      <div v-if="initialLoan && confirmingRemoval" class="remove-confirmation" role="group" :aria-label="`Confirm removal of ${initialLoan.name}`">
+        <p>Remove this loan from your plan? This won’t affect your actual loan.</p>
+        <div class="remove-actions">
+          <button class="text-button" type="button" @click="confirmingRemoval = false">Keep loan</button>
+          <button class="remove-button" type="button" data-testid="confirm-remove-loan" @click="emit('remove')">Remove loan</button>
+        </div>
+      </div>
     </form>
   </section>
 </template>
 
 <style scoped>
 .loan-panel { padding: var(--space-4); border: 0; box-shadow: none; }
-.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-right: var(--space-9); }
 .panel-heading small { margin-left: var(--space-2); font-size: var(--font-xs); font-weight: 400; color: var(--text-muted); }
-.panel-heading { padding-right: var(--space-9); }
-.example-button { color: var(--text-link); background: var(--surface-muted); width: 100%; padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: var(--font-sm); font-weight: 600; text-align: left; display: flex; justify-content: space-between; gap: var(--space-2); }
-.example-button:hover { background: var(--surface-muted); }
+.example-button { color: var(--text-link); background: var(--surface-muted); width: 100%; padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: var(--font-sm); font-weight: 600; text-align: left; display: flex; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-3); }
 form { margin-top: var(--space-4); }
 .field { min-width: 0; margin-bottom: var(--space-4); }
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3); }
+.field-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
+.field-label-row label { margin-bottom: 0; }
 label { display: block; margin-bottom: var(--space-2); font-size: var(--font-sm); font-weight: 650; }
+.editing-context { margin: -4px 0 var(--space-2); font-size: var(--font-xs); color: var(--text-muted); font-weight: 600; }
+.no-minimum-toggle { padding: 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); font-weight: 650; text-decoration: underline; text-underline-offset: 0.2em; min-height: 2rem; }
+@media (any-pointer: coarse), (max-width: 45.999rem) {
+  .no-minimum-toggle { min-height: var(--size-touch-target); margin-block: -10px; display: inline-flex; align-items: center; }
+}
 input, select { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: var(--font-sm); }
 select { padding-right: var(--space-5); }
 input::placeholder { color: var(--text-placeholder); opacity: 1; }
@@ -292,22 +567,24 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
 .input-affix input { padding-left: 1.7rem; }
 .suffix input { padding-left: var(--space-3); padding-right: 1.8rem; }
 .suffix > span { left: auto; right: var(--space-3); }
-.field-hint { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--font-sm); line-height: 1.6; }
+.field-hint { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--font-xs); line-height: 1.5; }
 .field-error { color: var(--danger); font-size: var(--font-sm); line-height: 1.6; margin: var(--space-2) 0 0; }
+.no-minimum-drawer { margin-top: var(--space-2); padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+.zero-minimum-button { width: 100%; min-height: var(--size-touch-target); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); text-align: left; display: flex; flex-direction: column; gap: 2px; font-size: var(--font-xs); }
+.zero-minimum-button strong { font-size: var(--font-sm); }
+.zero-minimum-button span { color: var(--text-secondary); }
+.guidance-note { margin: 0; font-size: var(--font-xs); color: var(--text-secondary); line-height: 1.45; }
+.guidance-note strong { color: var(--text); }
 .timing-details { margin-bottom: var(--space-4); }
 .timing-details summary { cursor: pointer; display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-touch-target); font-size: var(--font-sm); font-weight: 600; color: var(--text-secondary); }
 .timing-details[open] summary { margin-bottom: var(--space-2); }
+.clamped-day-box { margin-top: var(--space-2); display: flex; flex-direction: column; gap: var(--space-2); }
+.checkbox-row { display: flex; align-items: center; gap: var(--space-2); min-height: var(--size-touch-target); font-size: var(--font-xs); font-weight: 600; color: var(--text); margin: 0; }
+.checkbox-row input[type='checkbox'] { width: 1.125rem; height: 1.125rem; min-height: 0; padding: 0; flex-shrink: 0; }
+.freshness-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); font-size: var(--font-xs); color: var(--text-muted); }
+.confirm-fresh-button { color: var(--text-link); font-weight: 600; }
 .date-field input { padding-inline: var(--space-2); font-size: var(--font-xs); }
-/* Keep Safari's native date control inside its cell, including padding. */
-.date-field input[type='date'] {
-  appearance: none;
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-}
+.date-field input[type='date'] { appearance: none; display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; }
 .date-field input::-webkit-date-and-time-value { min-width: 0; text-align: left; }
 .date-field input::-webkit-datetime-edit { min-width: 0; padding: 0; }
 .form-message { margin: 0 0 var(--space-3); font-size: var(--font-xs); line-height: 1.6; }
@@ -315,6 +592,13 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
 .primary-button { flex: 1 1 10rem; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .secondary-button { border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0.75rem var(--space-3); background: var(--surface); color: var(--text); font-size: var(--font-sm); font-weight: 600; min-height: var(--size-touch-target); }
 .secondary-button:hover { background: var(--surface-muted); }
+.loan-management { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.manage-button { min-height: var(--size-touch-target); padding: var(--space-1) 0; border: 0; background: transparent; color: var(--text-secondary); font-size: var(--font-sm); font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; }
+.manage-button.danger { color: var(--danger); }
+.remove-confirmation { background: var(--surface-muted); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); margin-top: var(--space-3); }
+.remove-confirmation p { margin: 0 0 var(--space-3); font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.5; }
+.remove-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.remove-button { border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--surface); color: var(--danger); padding: var(--space-2) var(--space-3); font-size: var(--font-xs); font-weight: 600; min-height: var(--size-touch-target); }
 @media (max-width: 60rem) {
   /* iOS Safari zooms focused fields when their text is smaller than 16px. */
   input, select, .date-field input { font-size: var(--font-md); }
@@ -322,7 +606,5 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
 .payment-warning-text { margin-top: var(--space-2); font-size: var(--font-sm); color: var(--danger); line-height: 1.5; }
 .payment-warning-text p { margin: var(--space-1) 0 0; }
 .payment-warning-detail { color: var(--text-secondary); font-size: var(--font-xs); }
-.example-button { margin-top: var(--space-3); }
 @media (max-width: 35rem) { .field-row { grid-template-columns: 1fr; } }
-.suggest-payment { display: block; min-height: var(--size-touch-target); border: 0; padding: var(--space-1) 0; background: transparent; color: var(--text-link); font-size: var(--font-sm); text-decoration: underline; text-underline-offset: 0.2em; }
 </style>

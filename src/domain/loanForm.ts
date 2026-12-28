@@ -1,5 +1,6 @@
-import { addMonths, daysBetween, parseDate, today } from './dates'
+import { addMonths, daysBetween, daysInMonth, effectiveDueDay, parseDate, today } from './dates'
 import type { Loan, LoanType } from './loan'
+import { suggestMonthlyPayment, type PaymentSuggestion } from './paymentSuggestion'
 
 export interface LoanFormValues {
   name: string
@@ -14,6 +15,18 @@ export interface LoanFormValues {
 
 export type FormErrors = Partial<Record<keyof LoanFormValues, string>>
 
+export interface ValidateLoanFormOptions {
+  minNextPaymentDate?: string
+  dueDay?: number
+}
+
+export interface LoanPaymentGuidance {
+  firstPeriodInterestCents: number
+  monthlyInterestCents: number
+  zeroInterest: boolean
+  suggestion: PaymentSuggestion | null
+}
+
 export function parseMoney(value: string): number | null {
   const normalized = value.trim().replace(/^\$\s*/, '')
   if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(normalized)) return null
@@ -23,6 +36,7 @@ export function parseMoney(value: string): number | null {
 }
 
 export function createExampleLoan(date = today()): Loan {
+  const nextPaymentDate = addMonths(date, 1)
   return {
     name: 'My federal student loan',
     type: 'unsubsidized',
@@ -31,11 +45,70 @@ export function createExampleLoan(date = today()): Loan {
     annualRatePercent: 5.5,
     monthlyPaymentCents: 20_000,
     balanceDate: date,
-    nextPaymentDate: addMonths(date, 1),
+    nextPaymentDate,
+    dueDay: effectiveDueDay({ nextPaymentDate }),
   }
 }
 
-export function validateLoanForm(values: LoanFormValues): { errors: FormErrors; loan: Loan | null } {
+export function estimateLoanPaymentGuidance(
+  values: Pick<LoanFormValues, 'principal' | 'accruedInterest' | 'annualRate' | 'balanceDate' | 'nextPaymentDate'>,
+  dueDay?: number,
+): LoanPaymentGuidance | null {
+  const principalCents = parseMoney(values.principal)
+  const accruedInterestCents = parseMoney(values.accruedInterest)
+  const rateText = values.annualRate.trim().replace(/\s*%$/, '')
+  const annualRatePercent = Number(rateText)
+  const balanceDate = parseDate(values.balanceDate)
+  const nextPaymentDate = parseDate(values.nextPaymentDate)
+  if (
+    principalCents === null
+    || accruedInterestCents === null
+    || principalCents + accruedInterestCents === 0
+    || !/^\d+(?:\.\d{1,4})?$/.test(rateText)
+    || !Number.isFinite(annualRatePercent)
+    || annualRatePercent < 0
+    || annualRatePercent > 100
+    || !balanceDate
+    || !nextPaymentDate
+    || balanceDate.getUTCFullYear() < 1900 || balanceDate.getUTCFullYear() > 2100
+    || nextPaymentDate.getUTCFullYear() < 1900 || nextPaymentDate.getUTCFullYear() > 2100
+    || daysBetween(values.balanceDate, values.nextPaymentDate) < 0
+  ) {
+    return null
+  }
+  const resolvedDueDay = dueDay !== undefined
+    && Number.isSafeInteger(dueDay)
+    && dueDay >= 1
+    && dueDay <= 31
+    && nextPaymentDate.getUTCDate() === Math.min(dueDay, daysInMonth(nextPaymentDate.getUTCFullYear(), nextPaymentDate.getUTCMonth()))
+    ? dueDay
+    : nextPaymentDate.getUTCDate()
+
+  const periodDays = daysBetween(values.balanceDate, values.nextPaymentDate)
+  const sampleDays = periodDays > 0 ? periodDays : 30
+  const firstPeriodInterestCents = Math.round(principalCents * annualRatePercent / 100 * sampleDays / 365)
+  const monthlyInterestCents = Math.round(principalCents * annualRatePercent / 1200)
+  const zeroInterest = principalCents === 0 || annualRatePercent === 0
+  const suggestion = suggestMonthlyPayment({
+    name: 'Loan',
+    type: 'unsubsidized',
+    principalCents,
+    accruedInterestCents,
+    annualRatePercent,
+    monthlyPaymentCents: 0,
+    balanceDate: values.balanceDate,
+    nextPaymentDate: values.nextPaymentDate,
+    dueDay: resolvedDueDay,
+  })
+  return {
+    firstPeriodInterestCents,
+    monthlyInterestCents,
+    zeroInterest,
+    suggestion,
+  }
+}
+
+export function validateLoanForm(values: LoanFormValues, options: ValidateLoanFormOptions = {}): { errors: FormErrors; loan: Loan | null } {
   const errors: FormErrors = {}
   const principalCents = parseMoney(values.principal)
   const accruedInterestCents = parseMoney(values.accruedInterest)
@@ -62,9 +135,20 @@ export function validateLoanForm(values: LoanFormValues): { errors: FormErrors; 
   if (!errors.balanceDate && !errors.nextPaymentDate && daysBetween(values.balanceDate, values.nextPaymentDate) < 0) {
     errors.nextPaymentDate = 'Use a date on or after the balance date.'
   }
+  if (!errors.nextPaymentDate && options.minNextPaymentDate && daysBetween(options.minNextPaymentDate, values.nextPaymentDate) < 0) {
+    errors.nextPaymentDate = 'Use today or a future payment date.'
+  }
   if (Object.keys(errors).length || principalCents === null || accruedInterestCents === null || monthlyPaymentCents === null) {
     return { errors, loan: null }
   }
+  const parsedNext = parseDate(values.nextPaymentDate)!
+  const resolvedDueDay = options.dueDay !== undefined
+    && Number.isSafeInteger(options.dueDay)
+    && options.dueDay >= 1
+    && options.dueDay <= 31
+    && parsedNext.getUTCDate() === Math.min(options.dueDay, daysInMonth(parsedNext.getUTCFullYear(), parsedNext.getUTCMonth()))
+    ? options.dueDay
+    : parsedNext.getUTCDate()
   return {
     errors,
     loan: {
@@ -76,6 +160,7 @@ export function validateLoanForm(values: LoanFormValues): { errors: FormErrors; 
       monthlyPaymentCents,
       balanceDate: values.balanceDate,
       nextPaymentDate: values.nextPaymentDate,
+      dueDay: resolvedDueDay,
     },
   }
 }

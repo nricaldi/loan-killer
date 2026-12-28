@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { parseMoney } from '../domain/loanForm'
 
-defineProps<{ editing: boolean }>()
+const props = withDefaults(defineProps<{
+  editing: boolean
+  initialFocus?: 'name' | 'payment'
+}>(), { initialFocus: 'name' })
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 let previousOverflow = ''
@@ -24,7 +28,13 @@ onMounted(() => {
   previousOverflow = document.body.style.overflow
   document.body.style.overflow = 'hidden'
   dialog.value?.showModal()
-  dialog.value?.querySelector<HTMLInputElement>('#loan-name')?.focus()
+  const selector = props.initialFocus === 'payment' ? '#monthly-payment' : '#loan-name'
+  const field = dialog.value?.querySelector<HTMLInputElement>(selector)
+    ?? dialog.value?.querySelector<HTMLInputElement>('#loan-name')
+  field?.focus()
+  if (props.initialFocus === 'payment' && field && (parseMoney(field.value) ?? 0) > 0) {
+    field.select()
+  }
 })
 
 onBeforeUnmount(() => {
