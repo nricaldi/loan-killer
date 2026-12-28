@@ -8,6 +8,7 @@ import { projectLoan, type Loan } from '../domain/loan'
 import {
   createExampleLoan,
   estimateLoanPaymentGuidance,
+  parseMoney,
   validateLoanForm,
   type FormErrors,
   type LoanFormValues,
@@ -133,12 +134,15 @@ const validatedLoan = computed(() => {
 const guidance = computed(() =>
   estimateLoanPaymentGuidance(formValuesForValidation(), previewDueDay()),
 )
-const minimumWarning = computed(() => validatedLoan.value ? paymentWarning(projectLoan(validatedLoan.value)) : null)
+const validatedProjection = computed(() => validatedLoan.value ? projectLoan(validatedLoan.value) : null)
+const minimumWarning = computed(() => validatedProjection.value ? paymentWarning(validatedProjection.value) : null)
 
 const balancesEdited = computed(() => {
   if (!props.initialLoan) return false
-  return values.principal !== (props.initialLoan.principalCents / 100).toFixed(2)
-    || values.accruedInterest !== (props.initialLoan.accruedInterestCents / 100).toFixed(2)
+  const principalCents = parseMoney(values.principal)
+  const accruedInterestCents = parseMoney(values.accruedInterest)
+  return (principalCents !== null && principalCents !== props.initialLoan.principalCents)
+    || (accruedInterestCents !== null && accruedInterestCents !== props.initialLoan.accruedInterestCents)
 })
 
 watch(balancesEdited, (edited) => {
@@ -159,8 +163,8 @@ watch(values, () => {
 })
 
 function onNextPaymentInput() {
-  dateEdited.value = true
-  useClampedDay.value = false
+  dateEdited.value = !props.initialLoan || values.nextPaymentDate !== initialRebasedNextDate.value
+  if (dateEdited.value) useClampedDay.value = false
 }
 
 function applyZeroMinimum() {
@@ -439,10 +443,13 @@ async function openRemovalConfirmation() {
           <div v-if="minimumWarning && !errors.monthlyPayment" id="payment-warning" class="payment-warning-text" role="status">
             <strong>{{ minimumWarning.title }}</strong>
             <p class="payment-warning-detail">
-              <template v-if="guidance?.zeroInterest">
+              <template v-if="validatedProjection?.status === 'projection-limit'">
+                {{ minimumWarning.detail }}
+              </template>
+              <template v-else-if="guidance?.zeroInterest && validatedLoan!.monthlyPaymentCents === 0">
                 At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate keeps the balance unchanged.
               </template>
-              <template v-else-if="guidance">
+              <template v-else-if="guidance && !guidance.zeroInterest">
                 At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate shows the balance growing (~{{ money(guidance.firstPeriodInterestCents) }} first period interest).
               </template>
               <template v-else>

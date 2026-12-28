@@ -115,4 +115,39 @@ describe('LoanForm', () => {
     expect(wrapper.emitted('submit')).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('keeps 31st anchor when Feb 28 is reselected, ignores balance reformatting, and keeps projection-limit copy accurate', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2025, 1, 15, 12, 0))
+    const freshness = evaluateLoanFreshness({ id: 'y', ...staleLoan }, '2025-02-15')
+
+    // Reformatting 4000.00 -> 4000 and reselecting displayed Feb 28 must NOT clear staleness or lose dueDay 31.
+    const wrapper = mount(LoanForm, {
+      props: { initialLoan: staleLoan, currentDate: '2025-02-15', freshness },
+    })
+    await wrapper.get('#principal').setValue('4000')
+    const dateInput = wrapper.get('#next-payment-date')
+    await dateInput.setValue('2025-03-05')
+    await dateInput.trigger('input')
+    await dateInput.setValue('2025-02-28')
+    await dateInput.trigger('input')
+    await wrapper.get('form').trigger('submit')
+    const saved = wrapper.emitted('submit')![0]![0] as Loan
+    expect(saved.balanceDate).toBe('2025-01-01')
+    expect(saved.nextPaymentDate).toBe('2025-01-31')
+    expect(saved.dueDay).toBe(31)
+    wrapper.unmount()
+
+    // 0% APR declining slowly past 100 years (projection-limit) must NOT say "unchanged" or "growing".
+    const slow = mount(LoanForm, {
+      props: {
+        initialLoan: { ...staleLoan, principalCents: 1_000_000, annualRatePercent: 0, monthlyPaymentCents: 100 },
+        currentDate: '2025-02-15',
+      },
+    })
+    expect(slow.get('#payment-warning').text()).toContain('1,200 monthly payments')
+    expect(slow.get('#payment-warning').text()).not.toContain('unchanged')
+    expect(slow.get('#payment-warning').text()).not.toContain('growing')
+    slow.unmount()
+  })
 })

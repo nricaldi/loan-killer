@@ -76,6 +76,7 @@ defineExpose({ prepareToHide })
           :highlighted="highlightedLoanId === loan.id"
           :is-target="Boolean(loanAllocation(loan.id))"
           :allocation="loanAllocation(loan.id)"
+          :freshness="freshness?.byLoanId[loan.id] ?? null"
           @edit="emit('edit', loan.id, $event)"
         />
       </li>

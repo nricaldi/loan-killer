@@ -156,11 +156,19 @@ async function closeEditor() {
     editorTrigger.focus()
     return
   }
-  if (closedLoanId) {
+  const loansVisible = (overviewRef.value?.isDesktop ?? false) || activeTab.value === 'loans'
+  if (closedLoanId && loansVisible) {
     const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-loan-heading]'))
     const card = cards.find((el) => el.dataset.loanHeading === closedLoanId)
     if (card?.isConnected) {
       card.focus()
+      return
+    }
+  }
+  if (closedLoanId && !loansVisible) {
+    const planHeading = document.getElementById('action-heading')
+    if (planHeading?.isConnected) {
+      planHeading.focus({ preventScroll: true })
       return
     }
   }

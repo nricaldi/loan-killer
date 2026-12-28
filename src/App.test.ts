@@ -810,6 +810,10 @@ describe('guided payoff flow', () => {
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('150')
     expect(wrapper.get('#action-heading').text()).toBe('Send $150.00 to Loan Y today')
     expect(wrapper.get('.footer-summary-title').text()).toBe('Why this plan?')
+    // Since trigger disappeared on mobile Plan tab, focus returns to #action-heading instead of hidden Loans panel.
+    expect(document.activeElement).toBe(wrapper.get('#action-heading').element)
+    // Per-loan freshness cue identifies stale cards on Loans tab.
+    expect(wrapper.findAll('[data-testid="loan-freshness-tag"]')).toHaveLength(2)
 
     // View loan inside Why jumps to Loans tab and focuses the target loan card button
     await wrapper.get('.view-loan-button').trigger('click')

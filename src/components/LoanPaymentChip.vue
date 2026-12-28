@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { LoanFreshness } from '../domain/balanceFreshness'
 import { projectLoan, type Projection } from '../domain/loan'
 import { paymentWarning } from '../domain/paymentWarning'
 import type { LoanRecord } from '../domain/portfolio'
@@ -14,6 +15,7 @@ const props = defineProps<{
   highlighted?: boolean
   isTarget?: boolean
   allocation?: CanonicalLoanAllocation
+  freshness?: LoanFreshness | null
 }>()
 const emit = defineEmits<{ edit: [event: MouseEvent] }>()
 
@@ -32,6 +34,11 @@ const statusSummary = computed(() => {
   return ''
 })
 
+const freshnessBadge = computed(() => {
+  if (!props.freshness?.needsReview) return null
+  return props.freshness.shortAgeLabel ?? 'Check balance'
+})
+
 const accessibleLabel = computed(() => {
   const parts = [
     `Edit ${formattedName.value}`,
@@ -39,6 +46,7 @@ const accessibleLabel = computed(() => {
     `${money(balanceCents.value)} balance`,
     `${props.loan.annualRatePercent}% APR`,
     `${money(props.loan.monthlyPaymentCents)} per month minimum`,
+    freshnessBadge.value ? `Balance needs checking (${freshnessBadge.value})` : null,
     statusSummary.value || null,
   ].filter(Boolean)
   return parts.join(', ')
@@ -68,6 +76,10 @@ const accessibleLabel = computed(() => {
         <span>{{ loan.annualRatePercent }}%</span>
         <span aria-hidden="true">·</span>
         <span class="chip-min">{{ money(loan.monthlyPaymentCents) }}/mo min</span>
+        <template v-if="freshnessBadge">
+          <span aria-hidden="true">·</span>
+          <span class="freshness-tag" data-testid="loan-freshness-tag">{{ freshnessBadge }}</span>
+        </template>
       </span>
 
       <span class="chip-status">
@@ -193,6 +205,10 @@ const accessibleLabel = computed(() => {
 .chip-min {
   color: var(--text);
   font-weight: 600;
+}
+
+.freshness-tag {
+  color: var(--text-muted);
 }
 
 .chip-status {
