@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   centsToSliderFraction,
   fractionToSliderCents,
@@ -9,7 +9,7 @@ import { money } from '../format'
 
 const THUMB_HALF_PX = 12
 const DRAG_THRESHOLD_PX = 6
-const HORIZONTAL_RATIO = 1.5
+const HORIZONTAL_RATIO = 1.25
 const THUMB_HIT_RADIUS_PX = 22
 const ORIGIN_RETURN_PX = 6
 
@@ -61,7 +61,7 @@ let grabOffsetPx: number | null = null
 let rafId: number | null = null
 let queuedCents: number | null = null
 let lastEmittedCents: number | null = null
-let latestCents = 0
+let windowListenersAttached = false
 
 function cancelFrame() {
   if (rafId !== null) {
@@ -70,19 +70,25 @@ function cancelFrame() {
   }
 }
 
-function releaseCapture() {
-  if (activePointerId !== null && sliderRef.value?.hasPointerCapture?.(activePointerId)) {
-    try {
-      sliderRef.value.releasePointerCapture(activePointerId)
-    } catch {
-      // Ignore if pointer already released.
-    }
-  }
+function attachWindowPointerListeners() {
+  if (windowListenersAttached) return
+  windowListenersAttached = true
+  window.addEventListener('pointermove', handleWindowPointerMove)
+  window.addEventListener('pointerup', handleWindowPointerUp)
+  window.addEventListener('pointercancel', handleWindowPointerCancel)
+}
+
+function detachWindowPointerListeners() {
+  if (!windowListenersAttached) return
+  windowListenersAttached = false
+  window.removeEventListener('pointermove', handleWindowPointerMove)
+  window.removeEventListener('pointerup', handleWindowPointerUp)
+  window.removeEventListener('pointercancel', handleWindowPointerCancel)
 }
 
 function resetGesture() {
   cancelFrame()
-  releaseCapture()
+  detachWindowPointerListeners()
   gestureState = 'idle'
   activePointerId = null
   activePointerType = ''
@@ -119,7 +125,6 @@ function centsForPointer(clientX: number): number {
 }
 
 function scheduleMove(nextCents: number) {
-  latestCents = nextCents
   queuedCents = nextCents
   if (rafId !== null) return
   rafId = requestAnimationFrame(() => {
@@ -132,6 +137,26 @@ function scheduleMove(nextCents: number) {
       emit('dragMove', value)
     }
   })
+}
+
+function lockDragging() {
+  gestureState = 'dragging'
+  dragging.value = true
+  lastEmittedCents = startCents
+  emit('dragStart')
+}
+
+function evaluateIntent(clientX: number, clientY: number): GestureState {
+  if (gestureState !== 'pending') return gestureState
+  const dx = clientX - startX
+  const dy = clientY - startY
+  if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return 'pending'
+  if (Math.abs(dx) < HORIZONTAL_RATIO * Math.abs(dy)) {
+    gestureState = 'rejected'
+    return 'rejected'
+  }
+  lockDragging()
+  return 'dragging'
 }
 
 function handlePointerDown(event: PointerEvent) {
@@ -153,7 +178,6 @@ function handlePointerDown(event: PointerEvent) {
   startX = event.clientX
   startY = event.clientY
   startCents = props.valueCents
-  latestCents = startCents
   startIsOffStepOrOverCap = startCents > maxCents.value || !props.steps.includes(startCents)
   activePointerId = event.pointerId
   activePointerType = event.pointerType
@@ -167,44 +191,26 @@ function handlePointerDown(event: PointerEvent) {
   } else {
     grabOffsetPx = null
   }
+
+  attachWindowPointerListeners()
 }
 
-function handlePointerMove(event: PointerEvent) {
+function handleWindowPointerMove(event: PointerEvent) {
   if (activePointerId !== event.pointerId) return
   if (gestureState === 'idle' || gestureState === 'rejected') return
 
-  const dx = event.clientX - startX
-  const dy = event.clientY - startY
+  const state = evaluateIntent(event.clientX, event.clientY)
+  if (state !== 'dragging') return
 
-  if (gestureState === 'pending') {
-    if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
-    if (Math.abs(dx) < DRAG_THRESHOLD_PX || Math.abs(dx) < HORIZONTAL_RATIO * Math.abs(dy)) {
-      gestureState = 'rejected'
-      return
-    }
-    gestureState = 'dragging'
-    dragging.value = true
-    lastEmittedCents = startCents
-    try {
-      sliderRef.value?.setPointerCapture?.(event.pointerId)
-    } catch {
-      // Ignore synthetic PointerEvent environments.
-    }
-    emit('dragStart')
-  }
-
-  if (gestureState === 'dragging') {
-    const nextCents = centsForPointer(event.clientX)
-    scheduleMove(nextCents)
-  }
+  if (event.cancelable) event.preventDefault()
+  scheduleMove(centsForPointer(event.clientX))
 }
 
-function handlePointerUp(event: PointerEvent) {
+function handleWindowPointerUp(event: PointerEvent) {
   if (activePointerId !== event.pointerId) return
 
   if (gestureState === 'dragging') {
     const finalCents = centsForPointer(event.clientX)
-    latestCents = finalCents
     cancelFrame()
     if (finalCents !== lastEmittedCents) {
       lastEmittedCents = finalCents
@@ -232,20 +238,38 @@ function handlePointerUp(event: PointerEvent) {
   resetGesture()
 }
 
-function handlePointerCancel(event: PointerEvent) {
+function handleWindowPointerCancel(event: PointerEvent) {
   if (activePointerId !== event.pointerId) return
   const wasDragging = gestureState === 'dragging'
   resetGesture()
   if (wasDragging) emit('dragCancel')
 }
 
-function handleLostCapture(event: PointerEvent) {
-  if (activePointerId !== event.pointerId) return
-  if (gestureState !== 'dragging') return
-  const finalCents = latestCents
-  const changed = finalCents !== startCents
-  resetGesture()
-  emit('dragEnd', finalCents, changed)
+// Non-passive touchmove listener stops iOS Safari's pan-y scroll recognizer
+// from stealing a horizontal drag. WebKit only honors preventDefault() on the
+// first touchmove, so once movement leans horizontal (|dx| >= |dy|) we prevent
+// scrolling immediately while still waiting for the 6px lock threshold to edit.
+function handleTouchMove(event: TouchEvent) {
+  if (gestureState === 'idle' || gestureState === 'rejected') return
+  if (event.touches.length !== 1) {
+    if (gestureState === 'dragging') {
+      resetGesture()
+      emit('dragCancel')
+    } else {
+      gestureState = 'rejected'
+    }
+    return
+  }
+  const touch = event.touches[0]!
+  const dx = Math.abs(touch.clientX - startX)
+  const dy = Math.abs(touch.clientY - startY)
+  if (gestureState === 'pending' && dx >= dy && (dx > 0 || dy > 0) && event.cancelable) {
+    event.preventDefault()
+  }
+  const state = evaluateIntent(touch.clientX, touch.clientY)
+  if (state === 'dragging' && event.cancelable) {
+    event.preventDefault()
+  }
 }
 
 function handleKeydown(event: KeyboardEvent) {
@@ -287,8 +311,21 @@ function stop() {
   if (wasDragging) emit('dragCancel')
 }
 
+function handleVisibilityOrBlur() {
+  if (gestureState === 'dragging') stop()
+}
+
+onMounted(() => {
+  sliderRef.value?.addEventListener('touchmove', handleTouchMove, { passive: false })
+  window.addEventListener('blur', handleVisibilityOrBlur)
+  document.addEventListener('visibilitychange', handleVisibilityOrBlur)
+})
+
 onBeforeUnmount(() => {
-  cancelFrame()
+  sliderRef.value?.removeEventListener('touchmove', handleTouchMove)
+  window.removeEventListener('blur', handleVisibilityOrBlur)
+  document.removeEventListener('visibilitychange', handleVisibilityOrBlur)
+  resetGesture()
 })
 
 defineExpose({ stop, dragging })
@@ -309,10 +346,6 @@ defineExpose({ stop, dragging })
     :aria-valuetext="ariaValueText"
     :aria-describedby="ariaDescribedby"
     @pointerdown="handlePointerDown"
-    @pointermove="handlePointerMove"
-    @pointerup="handlePointerUp"
-    @pointercancel="handlePointerCancel"
-    @lostpointercapture="handleLostCapture"
     @keydown="handleKeydown"
   >
     <div ref="trackWrapRef" class="slider-track-wrap">
@@ -335,6 +368,8 @@ defineExpose({ stop, dragging })
   touch-action: pan-y pinch-zoom;
   overscroll-behavior-x: contain;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   cursor: pointer;
   border-radius: var(--radius-sm);
 }

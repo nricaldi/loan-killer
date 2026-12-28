@@ -30,6 +30,12 @@ function pointerEvent(type: string, init: Partial<PointerEventInit> = {}) {
   return event
 }
 
+function touchMoveEvent(touches: { clientX: number; clientY: number }[]) {
+  const event = new Event('touchmove', { bubbles: true, cancelable: true }) as TouchEvent
+  Object.defineProperty(event, 'touches', { value: touches })
+  return event
+}
+
 describe('CompactSlider', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -82,79 +88,125 @@ describe('CompactSlider', () => {
     expect(wrapper.emitted('step')?.[0]).toEqual([10_000_000])
   })
 
-  it('rejects vertical and diagonal scroll gestures for the entire pointer session', () => {
+  it('rejects vertical and steep diagonal scroll gestures for the entire pointer session without calling preventDefault', () => {
     const steps = buildSliderSteps(100_000)
     const wrapper = mount(CompactSlider, {
       props: { valueCents: 0, steps, label: 'Each month amount', disabled: false },
+      attachTo: document.body,
     })
     mockTrackRect(wrapper.element as HTMLElement)
     const el = wrapper.element as HTMLElement
 
     el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 12 }))
-    // Vertical gesture exceeds 6px -> rejected
-    el.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 53, clientY: 24 }))
+    const verticalTouch = touchMoveEvent([{ clientX: 53, clientY: 24 }])
+    el.dispatchEvent(verticalTouch)
+    expect(verticalTouch.defaultPrevented).toBe(false)
+
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 53, clientY: 24 }))
     // Subsequent horizontal movement in the SAME gesture must NOT reacquire the slider
-    el.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 24 }))
-    el.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 24 }))
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 24 }))
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 24 }))
 
     expect(wrapper.emitted('dragStart')).toBeUndefined()
     expect(wrapper.emitted('dragMove')).toBeUndefined()
     expect(wrapper.emitted('step')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('locks natural slightly-angled horizontal thumb swipes, prevents scroll on touchmove, and keeps dragging continuously', () => {
+    const steps = buildSliderSteps(100_000)
+    const wrapper = mount(CompactSlider, {
+      props: { valueCents: 0, steps, label: 'Each month amount', disabled: false },
+      attachTo: document.body,
+    })
+    mockTrackRect(wrapper.element as HTMLElement, 0, 324)
+    const el = wrapper.element as HTMLElement
+
+    el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 12, clientY: 12 }))
+    // Slight angle: dx = 5.6, dy = 2.5 -> hypot = 6.13 >= 6 and |dx| >= 1.25 * |dy| -> MUST lock
+    const lockTouch = touchMoveEvent([{ clientX: 17.6, clientY: 14.5 }])
+    el.dispatchEvent(lockTouch)
+    expect(lockTouch.defaultPrevented).toBe(true)
+    expect(wrapper.emitted('dragStart')).toHaveLength(1)
+
+    // Continue sliding across multiple ticks even as thumb arcs vertically outside the 44px bar
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 90, clientY: 40 }))
+    vi.advanceTimersByTime(16)
+    const firstTick = wrapper.emitted('dragMove')?.at(-1)?.[0] as number
+    expect(firstTick).toBeGreaterThan(0)
+
+    const midTouch = touchMoveEvent([{ clientX: 200, clientY: 60 }])
+    el.dispatchEvent(midTouch)
+    expect(midTouch.defaultPrevented).toBe(true)
+
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 60 }))
+    vi.advanceTimersByTime(16)
+    const secondTick = wrapper.emitted('dragMove')?.at(-1)?.[0] as number
+    expect(secondTick).toBeGreaterThan(firstTick)
+
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 260, clientY: 60 }))
+    expect(wrapper.emitted('dragEnd')?.at(-1)?.[0] as number).toBeGreaterThan(secondTick)
+    expect(wrapper.emitted('dragEnd')?.at(-1)?.[1]).toBe(true)
+    wrapper.unmount()
   })
 
   it('does not jump on touch tap without drag, but jumps immediately on mouse track click', () => {
     const steps = buildSliderSteps(100_000)
     const wrapper = mount(CompactSlider, {
       props: { valueCents: 0, steps, label: 'Each month amount', disabled: false },
+      attachTo: document.body,
     })
     mockTrackRect(wrapper.element as HTMLElement, 0, 324)
     const el = wrapper.element as HTMLElement
 
     // Touch tap far down the track -> no jump
     el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 12 }))
-    el.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 12 }))
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 12 }))
     expect(wrapper.emitted('step')).toBeUndefined()
 
     // Mouse click on track -> jumps immediately
     el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 2, pointerType: 'mouse', clientX: 162, clientY: 12 }))
-    el.dispatchEvent(pointerEvent('pointerup', { pointerId: 2, pointerType: 'mouse', clientX: 162, clientY: 12 }))
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 2, pointerType: 'mouse', clientX: 162, clientY: 12 }))
     expect(wrapper.emitted('step')?.length).toBe(1)
     expect(wrapper.emitted('step')![0]![0]).toBeGreaterThan(0)
+    wrapper.unmount()
   })
 
-  it('locks horizontal drag, coalesces moves to animation frames, and restores exact off-step origin on return', () => {
+  it('restores exact off-step origin on return during drag', () => {
     const steps = buildSliderSteps(10_000_000)
     const wrapper = mount(CompactSlider, {
       props: { valueCents: 3_629_646, steps, label: 'Once amount', disabled: false },
+      attachTo: document.body,
     })
     mockTrackRect(wrapper.element as HTMLElement, 0, 324)
     const el = wrapper.element as HTMLElement
-    // Start directly on thumb position (approximate X near 76% of 300px usable + 12px)
     const startX = 240
     el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: startX, clientY: 12 }))
-    el.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: startX - 40, clientY: 12 }))
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: startX - 40, clientY: 12 }))
     vi.advanceTimersByTime(16)
     expect(wrapper.emitted('dragStart')).toHaveLength(1)
     expect(wrapper.emitted('dragMove')?.at(-1)?.[0]).toBeLessThan(3_629_646)
 
-    // Return to exact starting X and release -> restores exact off-step starting cents
-    el.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: startX, clientY: 12 }))
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: startX, clientY: 12 }))
     expect(wrapper.emitted('dragEnd')?.at(-1)).toEqual([3_629_646, false])
+    wrapper.unmount()
   })
 
   it('abandons active drag cleanly on secondary pointer (pinch)', () => {
     const steps = buildSliderSteps(100_000)
     const wrapper = mount(CompactSlider, {
       props: { valueCents: 0, steps, label: 'Once amount', disabled: false },
+      attachTo: document.body,
     })
     mockTrackRect(wrapper.element as HTMLElement, 0, 324)
     const el = wrapper.element as HTMLElement
 
     el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 20, clientY: 12 }))
-    el.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 80, clientY: 12 }))
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 80, clientY: 12 }))
     expect(wrapper.emitted('dragStart')).toHaveLength(1)
 
     el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 2, pointerType: 'touch', clientX: 140, clientY: 12 }))
     expect(wrapper.emitted('dragCancel')).toHaveLength(1)
+    wrapper.unmount()
   })
 })

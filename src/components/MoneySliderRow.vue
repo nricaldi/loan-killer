@@ -183,7 +183,9 @@ function cancelLocalPreview() {
 }
 
 function handleDragStart() {
-  inputRef.value?.blur()
+  if (document.activeElement === inputRef.value) {
+    inputRef.value?.blur()
+  }
   focusedDraft.value = null
   lastEmittedPrefix = null
   suppressedBlurDraft = null
