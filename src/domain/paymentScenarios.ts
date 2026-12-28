@@ -48,10 +48,11 @@ export function createPaymentScenarioComparer(
 ) {
   const snapshot = loans.map((loan) => ({ ...loan }))
   const { calendar, ...captured } = { ...shared }
-  const project = createRecurringPaymentProjector(snapshot, captured.extraMonthlyCents, captured.rollFreedMinimums, calendar)
+  const rollFreedMinimums = captured.rollFreedMinimums ?? true
+  const project = createRecurringPaymentProjector(snapshot, captured.extraMonthlyCents, rollFreedMinimums, calendar)
   const monthlyCache = new Map<RepaymentStrategy, PortfolioProjection>()
   return (input: { loanId: string; oneTimeCents: number; strategy?: RepaymentStrategy }): PaymentScenarios => {
-    const request = { ...input, ...captured }
+    const request = { ...input, ...captured, rollFreedMinimums }
     return compareWithProjector(snapshot, request, project, monthlyCache)
   }
 }

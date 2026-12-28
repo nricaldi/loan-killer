@@ -98,11 +98,25 @@ describe('repayment strategies', () => {
     expect(smallest.remainingInterestCents).toBeLessThan(highest.remainingInterestCents)
   })
 
-  it('keeps zero-extra scenarios identical without enabling strategy-dependent rollover', () => {
-    const result = comparePaymentScenarios([large, small], { ...request, extraMonthlyCents: 0, oneTimeCents: 10_000, strategy: 'smallest-balance' })
-    for (const strategy of result.strategies) {
-      expect(strategy.monthly.portfolio).toEqual(result.oneTime.baseline)
-      expect(strategy.combined.portfolio).toEqual(result.oneTime.scenario)
+  it('keeps zero-extra scenarios identical when rollover is off, and cascades freed minimums when rollover is on', () => {
+    const offResult = comparePaymentScenarios([large, small], {
+      ...request, extraMonthlyCents: 0, oneTimeCents: 10_000, strategy: 'smallest-balance', rollFreedMinimums: false,
+    })
+    for (const strategy of offResult.strategies) {
+      expect(strategy.monthly.portfolio).toEqual(offResult.oneTime.baseline)
+      expect(strategy.combined.portfolio).toEqual(offResult.oneTime.scenario)
+    }
+
+    const onResult = comparePaymentScenarios([large, small], {
+      ...request, extraMonthlyCents: 0, oneTimeCents: 0, strategy: 'highest-rate', rollFreedMinimums: true,
+    })
+    const rolling = onResult.strategies[0]?.monthly.portfolio.projection
+    const base = onResult.oneTime.baseline.projection
+    expect(rolling?.status).toBe('paid-off')
+    expect(base.status).toBe('paid-off')
+    if (rolling?.status === 'paid-off' && base.status === 'paid-off') {
+      expect(rolling.payoffDate < base.payoffDate).toBe(true)
+      expect(rolling.remainingInterestCents).toBeLessThan(base.remainingInterestCents)
     }
   })
 

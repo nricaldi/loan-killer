@@ -131,16 +131,35 @@ export function validatePortfolio(records: readonly LoanRecord[]): void {
   }
 }
 
-export function projectPortfolio(records: readonly LoanRecord[], extraPayment?: TargetedOneTimePayment): PortfolioProjection | null {
+export function projectPortfolio(
+  records: readonly LoanRecord[],
+  extraPayment?: TargetedOneTimePayment | readonly TargetedOneTimePayment[],
+): PortfolioProjection | null {
   if (!records.length) return null
   validatePortfolio(records)
-  if (extraPayment && !records.some((loan) => loan.id === extraPayment.loanId)) {
-    throw new Error('Choose an existing loan for the extra payment.')
+  const extraList = extraPayment ? (Array.isArray(extraPayment) ? extraPayment : [extraPayment]) : []
+  const byLoanId = new Map<string, TargetedOneTimePayment>()
+  let aggregateCents = 0
+  for (const payment of extraList) {
+    if (!records.some((loan) => loan.id === payment.loanId)) {
+      throw new Error('Choose an existing loan for the extra payment.')
+    }
+    if (byLoanId.has(payment.loanId)) {
+      throw new Error('Every extra payment target must be unique.')
+    }
+    if (!Number.isSafeInteger(payment.amountCents) || payment.amountCents < 0 || payment.amountCents > 1_000_000_000) {
+      throw new Error('The extra payment must be in whole cents between $0 and $10,000,000.')
+    }
+    aggregateCents += payment.amountCents
+    if (aggregateCents > 1_000_000_000) {
+      throw new Error('The extra payment must be in whole cents between $0 and $10,000,000.')
+    }
+    byLoanId.set(payment.loanId, payment)
   }
 
   const loans = records.map((loan) => ({
     loan,
-    projection: projectLoan(loan, loan.id === extraPayment?.loanId ? extraPayment : undefined),
+    projection: projectLoan(loan, byLoanId.get(loan.id)),
   }))
   return summarizePortfolio(loans)
 }

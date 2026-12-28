@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { projectPortfolio, type LoanRecord } from './portfolio'
 import { projectLoan } from './loan'
 import { comparePaymentScenarios } from './paymentScenarios'
-import { createRecurringPaymentCalendar, createRecurringPaymentProjector, projectRecurringPayments, recurringStartDate } from './recurringPayments'
+import {
+  createPreparedCalendar,
+  createRecurringPaymentCalendar,
+  createRecurringPaymentProjector,
+  materializeRecurringProjection,
+  projectRecurringPayments,
+  projectRecurringSummary,
+  recurringStartDate,
+} from './recurringPayments'
 
 const loan: LoanRecord = {
   id: 'loan-a',
@@ -117,10 +125,14 @@ describe('extra monthly budget', () => {
     expect(result?.projection).toMatchObject({ totalPaymentsCents: 105_000 })
   })
 
-  it('preserves the baseline and chunk 3 behavior exactly when monthly extra is zero', () => {
-    expect(projectRecurringPayments([loan, other], 0)).toEqual(projectPortfolio([loan, other]))
+  it('preserves strict baseline at $0 extra when rollover is off, and cascades freed minimums when rollover is on', () => {
+    expect(projectRecurringPayments([loan, other], 0, undefined, 'highest-rate', false)).toEqual(projectPortfolio([loan, other]))
     const extra = { loanId: loan.id, date: loan.balanceDate, amountCents: 100_000 }
-    expect(projectRecurringPayments([loan, other], 0, extra)).toEqual(projectPortfolio([loan, other], extra))
+    expect(projectRecurringPayments([loan, other], 0, extra, 'highest-rate', false)).toEqual(projectPortfolio([loan, other], extra))
+
+    // With rollover ON and $0 extra monthly, Loan B's freed minimum rolls into Loan A.
+    const pureRollover = projectRecurringPayments([loan, other], 0, undefined, 'highest-rate', true)
+    expect(pureRollover?.projection).toMatchObject({ status: 'paid-off', payoffDate: '2025-09-01', totalPaymentsCents: 150_000 })
   })
 
   it('keeps the original monthly day through short months', () => {
@@ -213,12 +225,14 @@ describe('four-scenario comparison', () => {
     expect(result.scenarios[3]?.savings?.days).toBeGreaterThan(0)
   })
 
-  it('treats all-zero inputs as the unchanged minimum baseline, not rollover-only', () => {
-    const result = comparePaymentScenarios([loan, other], { ...request, oneTimeCents: 0, extraMonthlyCents: 0 })
-    for (const scenario of result.scenarios) {
-      expect(scenario.portfolio).toEqual(result.oneTime.baseline)
+  it('treats all-zero inputs as the unchanged minimum baseline when rollover is off, and cascades when rollover is on', () => {
+    const offResult = comparePaymentScenarios([loan, other], { ...request, oneTimeCents: 0, extraMonthlyCents: 0, rollFreedMinimums: false })
+    for (const scenario of offResult.scenarios) {
+      expect(scenario.portfolio).toEqual(offResult.oneTime.baseline)
       expect(scenario.savings).toEqual({ interestCents: 0, days: 0 })
     }
+    const onResult = comparePaymentScenarios([loan, other], { ...request, oneTimeCents: 0, extraMonthlyCents: 0, rollFreedMinimums: true })
+    expect(onResult.scenarios.find((s) => s.id === 'monthly')?.portfolio.projection).toMatchObject({ status: 'paid-off', payoffDate: '2025-09-01' })
   })
 
   it('does not use the one-time target to choose where the monthly budget goes', () => {
@@ -293,5 +307,213 @@ describe('explicit no-rollover payment plans', () => {
     const extraDates = (p: typeof forward) => [...new Set(p.loans.flatMap((l) => l.projection.schedule).filter((e) => e.kind === 'monthly-extra').map((e) => e.date))].slice(0, 3)
     expect(extraDates(forward)).toEqual(['2025-02-28', '2025-03-28', '2025-04-28'])
     expect(extraDates(reversed)).toEqual(extraDates(forward))
+  })
+})
+
+describe('rollover provenance, target-loan policy, and single-kernel parity', () => {
+  it('records partial final-month rollover provenance and rollover-first attribution without negative unused amounts', () => {
+    const finishing: LoanRecord = {
+      ...loan,
+      id: 'finishing',
+      name: 'Loan A',
+      principalCents: 3_500,
+      monthlyPaymentCents: 12_000,
+      annualRatePercent: 0,
+      nextPaymentDate: '2025-02-01',
+    }
+    const remaining: LoanRecord = {
+      ...loan,
+      id: 'remaining',
+      name: 'Loan B',
+      principalCents: 30_000,
+      monthlyPaymentCents: 10_000,
+      annualRatePercent: 0,
+      nextPaymentDate: '2025-02-01',
+    }
+
+    const materialized = materializeRecurringProjection([finishing, remaining], {
+      extraMonthlyCents: 0,
+      policy: { kind: 'highest-rate' },
+      rollFreedMinimums: true,
+    })!
+    expect(materialized.recurringExtraEvents[0]).toMatchObject({
+      date: '2025-02-01',
+      enteredMonthlyBudgetCents: 0,
+      rolloverBudgetCents: 8_500,
+      appliedRolloverCents: 8_500,
+      appliedMonthlyExtraCents: 0,
+      unusedRolloverCents: 0,
+      unusedMonthlyExtraCents: 0,
+    })
+    expect(materialized.recurringExtraEvents[0]?.rolloverSources).toEqual([
+      {
+        loanId: 'finishing',
+        loanName: 'Loan A',
+        freedCents: 8_500,
+        fullMinimumCents: 12_000,
+        scheduledPaidCents: 3_500,
+        isPartialFinalMonth: true,
+      },
+    ])
+    expect(materialized.recurringExtraEvents[1]).toMatchObject({
+      date: '2025-03-01',
+      rolloverBudgetCents: 12_000,
+      appliedRolloverCents: 1_500,
+      unusedRolloverCents: 10_500,
+    })
+  })
+
+  it('attributes rollover first when $50 entered extra + $120 redirected minimum only needs $30', () => {
+    const paidToday: LoanRecord = {
+      ...loan,
+      id: 'paid-today',
+      name: 'Loan A',
+      principalCents: 1_000,
+      monthlyPaymentCents: 12_000,
+      annualRatePercent: 0,
+      nextPaymentDate: '2025-02-01',
+    }
+    const tinyRemaining: LoanRecord = {
+      ...loan,
+      id: 'tiny',
+      name: 'Loan B',
+      principalCents: 13_000,
+      monthlyPaymentCents: 10_000,
+      annualRatePercent: 0,
+      nextPaymentDate: '2025-02-01',
+    }
+    const materialized = materializeRecurringProjection([paidToday, tinyRemaining], {
+      extraMonthlyCents: 5_000,
+      extraPayments: [{ loanId: 'paid-today', date: '2025-01-01', amountCents: 1_000 }],
+      policy: { kind: 'highest-rate' },
+      rollFreedMinimums: true,
+    })!
+    // On 2025-02-01: Loan A frees $120, Loan B pays $100 scheduled leaving $30.
+    // Total available = $170 ($120 rollover + $50 entered); applied = $30 -> $30 from rollover, $0 from entered!
+    expect(materialized.recurringExtraEvents[0]).toMatchObject({
+      date: '2025-02-01',
+      enteredMonthlyBudgetCents: 5_000,
+      rolloverBudgetCents: 12_000,
+      totalAvailableCents: 17_000,
+      appliedCents: 3_000,
+      appliedRolloverCents: 3_000,
+      appliedMonthlyExtraCents: 0,
+      unusedRolloverCents: 9_000,
+      unusedMonthlyExtraCents: 5_000,
+    })
+  })
+
+  it('tracks same-day scheduled payments accurately when lump sum clears vs partially reduces balance', () => {
+    const a: LoanRecord = { ...loan, id: 'a', principalCents: 20_000, monthlyPaymentCents: 10_000, nextPaymentDate: '2025-02-01' }
+    const b: LoanRecord = { ...loan, id: 'b', principalCents: 100_000, monthlyPaymentCents: 10_000, nextPaymentDate: '2025-02-01' }
+    const res = materializeRecurringProjection([a, b], {
+      extraMonthlyCents: 0,
+      extraPayments: [
+        { loanId: 'a', date: '2025-02-01', amountCents: 20_000 },
+        { loanId: 'b', date: '2025-02-01', amountCents: 20_000 },
+      ],
+      policy: { kind: 'highest-rate' },
+      rollFreedMinimums: false,
+    })!
+    expect(res.sameDayScheduledPayments).toEqual([
+      {
+        loanId: 'a',
+        loanName: 'Loan A',
+        monthlyPaymentCents: 10_000,
+        scheduledPaidCents: 0,
+        balanceAfterScheduledCents: 0,
+        clearedByOneTime: true,
+      },
+      {
+        loanId: 'b',
+        loanName: 'Loan A',
+        monthlyPaymentCents: 10_000,
+        scheduledPaidCents: 10_000,
+        balanceAfterScheduledCents: 70_000,
+        clearedByOneTime: false,
+      },
+    ])
+  })
+
+  it('pins target-loan first for recurring extras and falls back to highest rate after target pays off', () => {
+    const lowPin: LoanRecord = { ...loan, id: 'low-pin', name: 'Pinned Low', principalCents: 15_000, annualRatePercent: 3, monthlyPaymentCents: 5_000 }
+    const high: LoanRecord = { ...loan, id: 'high', name: 'High APR', principalCents: 100_000, annualRatePercent: 8, monthlyPaymentDate: undefined, monthlyPaymentCents: 10_000 } as LoanRecord
+    const mid: LoanRecord = { ...loan, id: 'mid', name: 'Mid APR', principalCents: 100_000, annualRatePercent: 5, monthlyPaymentCents: 10_000 }
+
+    const res = materializeRecurringProjection([lowPin, high, mid], {
+      extraMonthlyCents: 10_000,
+      policy: { kind: 'target-loan', loanId: 'low-pin' },
+      rollFreedMinimums: true,
+    })!
+    // Month 1 (2025-02-01): low-pin owes ~$150.38, pays $50 min -> $100.38 left -> receives $100 extra.
+    expect(res.recurringExtraEvents[0]?.allocations[0]?.loanId).toBe('low-pin')
+    // Month 2 (2025-03-01): low-pin clears with its $50 min -> freed minimum + $100 extra goes to 'high' (8% > 5%)!
+    expect(res.recurringExtraEvents[1]?.allocations[0]?.loanId).toBe('high')
+  })
+
+  it('maintains bit-for-bit parity between fast summary kernel and materialized schedules', () => {
+    const records: LoanRecord[] = [
+      { ...loan, id: 'l1', principalCents: 600_000, accruedInterestCents: 4_500, annualRatePercent: 6.8, monthlyPaymentCents: 13_000, nextPaymentDate: '2025-02-03' },
+      { ...loan, id: 'l2', principalCents: 600_000, accruedInterestCents: 1_200, annualRatePercent: 5.5, monthlyPaymentCents: 12_000, nextPaymentDate: '2025-02-14' },
+      { ...loan, id: 'l3', principalCents: 420_000, accruedInterestCents: 0, annualRatePercent: 4.2, monthlyPaymentCents: 15_500, nextPaymentDate: '2025-02-28' },
+    ]
+    const cal = createPreparedCalendar(records)
+    const policies = [
+      { kind: 'highest-rate' as const },
+      { kind: 'smallest-balance' as const },
+      { kind: 'target-loan' as const, loanId: 'l3' },
+    ]
+    for (const rollFreedMinimums of [false, true]) {
+      for (const extraMonthlyCents of [0, 1, 15_000]) {
+        for (const policy of policies) {
+          const opts = {
+            extraMonthlyCents,
+            extraPayments: [{ loanId: 'l1', date: '2025-01-15', amountCents: 250_000 }],
+            policy,
+            rollFreedMinimums,
+            calendar: cal,
+          }
+          const summary = projectRecurringSummary(records, opts)!
+          const materialized = materializeRecurringProjection(records, opts)!
+          expect(summary.status).toBe(materialized.portfolio.projection.status)
+          expect(summary.allocationHash).toBe(materialized.allocationHash)
+          if (materialized.portfolio.projection.status === 'paid-off') {
+            expect(summary.payoffDate).toBe(materialized.portfolio.projection.payoffDate)
+            expect(summary.remainingInterestCents).toBe(materialized.portfolio.projection.remainingInterestCents)
+            expect(summary.totalPaymentsCents).toBe(materialized.portfolio.projection.totalPaymentsCents)
+          }
+        }
+      }
+    }
+  })
+
+  it('evaluates 20 staggered-date loans rapidly via PreparedCalendar summary kernel', () => {
+    const loans20: LoanRecord[] = Array.from({ length: 20 }, (_, i) => ({
+      id: `loan-${String(i + 1).padStart(2, '0')}`,
+      fromExample: false,
+      name: `Loan ${i + 1}`,
+      type: 'unsubsidized',
+      principalCents: 250_000 + i * 35_000,
+      accruedInterestCents: i * 500,
+      annualRatePercent: 3.5 + (i % 7) * 0.65,
+      monthlyPaymentCents: 6_500 + (i % 5) * 1_200,
+      balanceDate: '2025-01-01',
+      nextPaymentDate: `2025-02-${String((i % 28) + 1).padStart(2, '0')}`,
+    }))
+    const start = performance.now()
+    const cal = createPreparedCalendar(loans20)
+    for (const target of loans20) {
+      const summary = projectRecurringSummary(loans20, {
+        extraMonthlyCents: 25_000,
+        extraPayments: [{ loanId: target.id, date: '2025-01-01', amountCents: 100_000 }],
+        policy: { kind: 'highest-rate' },
+        rollFreedMinimums: true,
+        calendar: cal,
+      })
+      expect(summary?.status).toBe('paid-off')
+    }
+    const elapsedMs = performance.now() - start
+    // Pre-sorted summary kernel should evaluate 20 candidates in well under 1 second.
+    expect(elapsedMs).toBeLessThan(1500)
   })
 })

@@ -1,5 +1,6 @@
-import { addMonths, effectiveDueDay } from './dates'
-import { balanceAtDate, calculatePayment, validateLoan, type LoanBalance, type Payment, type Projection } from './loan'
+import { addMonths, dayNumber, effectiveDueDay } from './dates'
+import { validateLoan, type Payment, type Projection } from './loan'
+import { oneTimePaymentAvailability } from './oneTimePayment'
 import {
   projectPortfolio,
   summarizePortfolio,
@@ -8,9 +9,13 @@ import {
   type PortfolioProjection,
   type TargetedOneTimePayment,
 } from './portfolio'
-import { oneTimePaymentAvailability } from './oneTimePayment'
 
 export type RepaymentStrategy = 'highest-rate' | 'smallest-balance'
+
+export type RecurringPolicy =
+  | { readonly kind: 'highest-rate' }
+  | { readonly kind: 'smallest-balance' }
+  | { readonly kind: 'target-loan'; readonly loanId: string }
 
 export const strategyNames: Record<RepaymentStrategy, string> = {
   'highest-rate': 'Highest rate first',
@@ -23,15 +28,99 @@ export function validateRepaymentStrategy(strategy: string): asserts strategy is
   }
 }
 
-interface DueDate {
-  loans: number[]
-  extraMonthly: boolean
+export function toRecurringPolicy(policy: RepaymentStrategy | RecurringPolicy): RecurringPolicy {
+  if (typeof policy === 'string') {
+    validateRepaymentStrategy(policy)
+    return { kind: policy }
+  }
+  if (policy.kind === 'highest-rate' || policy.kind === 'smallest-balance') return policy
+  if (policy.kind === 'target-loan' && typeof policy.loanId === 'string' && policy.loanId.length > 0) return policy
+  throw new Error('Choose a valid repayment strategy.')
 }
 
-interface LoanLedger {
-  loan: LoanRecord
-  balance: LoanBalance
-  schedule: Payment[]
+export function recurringPolicyKey(policy: RecurringPolicy): string {
+  return policy.kind === 'target-loan' ? `target-loan:${policy.loanId}` : policy.kind
+}
+
+export interface CalendarSlot {
+  readonly date: string
+  readonly dayNum: number
+  readonly loans: readonly number[]
+  readonly extraMonthly: boolean
+}
+
+export interface PreparedCalendar {
+  readonly slots: readonly CalendarSlot[]
+  readonly loanBalanceDays: readonly number[]
+  readonly startDate: string | null
+}
+
+export interface RolloverSource {
+  readonly loanId: string
+  readonly loanName: string
+  readonly freedCents: number
+  readonly fullMinimumCents: number
+  readonly scheduledPaidCents: number
+  readonly isPartialFinalMonth: boolean
+}
+
+export interface ExtraAllocationItem {
+  readonly loanId: string
+  readonly loanName: string
+  readonly amountCents: number
+  readonly paidOff: boolean
+}
+
+export interface RecurringExtraEvent {
+  readonly date: string
+  readonly enteredMonthlyBudgetCents: number
+  readonly rolloverSources: readonly RolloverSource[]
+  readonly rolloverBudgetCents: number
+  readonly totalAvailableCents: number
+  readonly appliedCents: number
+  readonly appliedRolloverCents: number
+  readonly appliedMonthlyExtraCents: number
+  readonly unusedRolloverCents: number
+  readonly unusedMonthlyExtraCents: number
+  readonly allocations: readonly ExtraAllocationItem[]
+}
+
+export interface SameDayScheduledPayment {
+  readonly loanId: string
+  readonly loanName: string
+  readonly monthlyPaymentCents: number
+  readonly scheduledPaidCents: number
+  readonly balanceAfterScheduledCents: number
+  readonly clearedByOneTime: boolean
+}
+
+export interface ProjectionSummary {
+  readonly status: 'paid-off' | 'projection-limit' | 'insufficient-payment'
+  readonly payoffDate: string | null
+  readonly remainingInterestCents: number | null
+  readonly totalPaymentsCents: number | null
+  readonly allocationHash: string
+}
+
+export interface MaterializedRecurringProjection {
+  readonly portfolio: PortfolioProjection
+  readonly recurringExtraEvents: readonly RecurringExtraEvent[]
+  readonly sameDayScheduledPayments: readonly SameDayScheduledPayment[]
+  readonly allocationHash: string
+}
+
+interface MutableLedger {
+  readonly index: number
+  readonly loan: LoanRecord
+  date: string
+  dayNum: number
+  principalCents: number
+  accruedInterestCents: number
+  futureInterestCents: number
+  totalPaymentsCents: number
+  paymentCount: number
+  lastPaymentDate: string | null
+  schedule: Payment[] | null
 }
 
 function recurringStartAnchor(loans: readonly LoanRecord[]): { date: string; dueDay: number } | null {
@@ -49,12 +138,14 @@ export function recurringStartDate(loans: readonly LoanRecord[]): string | null 
   return recurringStartAnchor(loans)?.date ?? null
 }
 
-function monthlyEvents(loans: readonly LoanRecord[]): Map<string, DueDate> {
-  const events = new Map<string, DueDate>()
+function buildPreparedCalendar(loans: readonly LoanRecord[]): PreparedCalendar {
   const start = recurringStartAnchor(loans)
-  if (!start) return events
+  if (!start) {
+    return { slots: [], loanBalanceDays: [], startDate: null }
+  }
+  const events = new Map<string, { loans: number[]; extraMonthly: boolean }>()
   const loanDueDays = loans.map((loan) => effectiveDueDay(loan))
-  function eventOn(date: string): DueDate {
+  function eventOn(date: string) {
     let event = events.get(date)
     if (!event) {
       event = { loans: [], extraMonthly: false }
@@ -66,124 +157,489 @@ function monthlyEvents(loans: readonly LoanRecord[]): Map<string, DueDate> {
     eventOn(addMonths(start.date, month, start.dueDay)).extraMonthly = true
     loans.forEach((loan, index) => eventOn(addMonths(loan.nextPaymentDate, month, loanDueDays[index])).loans.push(index))
   }
-  return events
+  const slots: CalendarSlot[] = [...events]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([date, event]) => ({
+      date,
+      dayNum: dayNumber(date),
+      loans: event.loans,
+      extraMonthly: event.extraMonthly,
+    }))
+  const loanBalanceDays = loans.map((loan) => dayNumber(loan.balanceDate))
+  return { slots, loanBalanceDays, startDate: start.date }
 }
 
-// A goal search can share this immutable calendar across its payment candidates.
-// Every projection clones the event map and creates fresh ledgers.
-export function createRecurringPaymentCalendar(loans: readonly LoanRecord[]) {
-  const snapshot = loans.map(loan => ({ ...loan }))
-  let calendar: Map<string, DueDate> | undefined
-  return () => calendar ??= monthlyEvents(snapshot)
+// A goal search or recommendation run shares this immutable pre-sorted calendar
+// across all candidate evaluations with zero per-candidate cloning or sorting.
+export function createRecurringPaymentCalendar(loans: readonly LoanRecord[]): () => PreparedCalendar {
+  const snapshot = loans.map((loan) => ({ ...loan }))
+  let calendar: PreparedCalendar | undefined
+  return () => (calendar ??= buildPreparedCalendar(snapshot))
 }
 
-export function createRecurringPaymentProjector(loans: readonly LoanRecord[], extraMonthlyCents: number, rollFreedMinimums = true, calendar?: ReturnType<typeof createRecurringPaymentCalendar>) {
+export function createPreparedCalendar(loans: readonly LoanRecord[]): PreparedCalendar {
+  return buildPreparedCalendar(loans)
+}
+
+function normalizeExtraPayments(
+  loans: readonly LoanRecord[],
+  extraPayment?: TargetedOneTimePayment | readonly TargetedOneTimePayment[],
+): readonly TargetedOneTimePayment[] {
+  if (!extraPayment) return []
+  const list = Array.isArray(extraPayment) ? extraPayment : [extraPayment]
+  if (!list.length) return []
+  const date = list[0]!.date
+  const unavailable = oneTimePaymentAvailability(loans, date)
+  if (unavailable) throw new Error(unavailable)
+  const seen = new Set<string>()
+  let total = 0
+  for (const item of list) {
+    if (item.date !== date) throw new Error('One-time payments must share the same payment date.')
+    if (!loans.some((loan) => loan.id === item.loanId)) throw new Error('Choose an existing loan for the extra payment.')
+    if (seen.has(item.loanId)) throw new Error('Every extra payment target must be unique.')
+    seen.add(item.loanId)
+    if (!Number.isSafeInteger(item.amountCents) || item.amountCents < 0 || item.amountCents > 1_000_000_000) {
+      throw new Error('The extra payment must be in whole cents between $0 and $10,000,000.')
+    }
+    total += item.amountCents
+    if (total > 1_000_000_000) {
+      throw new Error('The extra payment must be in whole cents between $0 and $10,000,000.')
+    }
+  }
+  return list
+}
+
+function mixHash(h: number, value: number): number {
+  return Math.imul(h ^ (value >>> 0), 16777619) >>> 0
+}
+
+function mixStr(h: number, str: string): number {
+  let out = h
+  for (let i = 0; i < str.length; i++) {
+    out = Math.imul(out ^ str.charCodeAt(i), 16777619) >>> 0
+  }
+  return out
+}
+
+export interface CalendarProjectionOptions {
+  readonly extraMonthlyCents: number
+  readonly extraPayments?: TargetedOneTimePayment | readonly TargetedOneTimePayment[]
+  readonly policy?: RepaymentStrategy | RecurringPolicy
+  readonly rollFreedMinimums?: boolean
+  readonly calendar?: PreparedCalendar | (() => PreparedCalendar)
+  readonly stopAfterDate?: string
+}
+
+// Single shared payment-calculation kernel used by both fast summary/goal ranking
+// and full materialized projections so rounding can never drift between paths.
+function executeKernel(
+  loans: readonly LoanRecord[],
+  options: CalendarProjectionOptions,
+  collectSchedule: boolean,
+): { summary: ProjectionSummary; materialized: MaterializedRecurringProjection | null } | null {
+  const policy = toRecurringPolicy(options.policy ?? 'highest-rate')
+  const extraMonthlyCents = options.extraMonthlyCents
+  const rollFreedMinimums = options.rollFreedMinimums ?? true
+  if (!Number.isSafeInteger(extraMonthlyCents) || extraMonthlyCents < 0 || extraMonthlyCents > 1_000_000_000) {
+    throw new Error('The extra monthly amount must be in whole cents between $0 and $10,000,000.')
+  }
+  if (!loans.length) return null
+  validatePortfolio(loans)
+  loans.forEach(validateLoan)
+  if (policy.kind === 'target-loan' && !loans.some((loan) => loan.id === policy.loanId)) {
+    throw new Error('Choose an existing loan for the repayment strategy.')
+  }
+  const extraList = normalizeExtraPayments(loans, options.extraPayments)
+  const activeExtraList = extraList.filter((item) => item.amountCents > 0)
+  const effectiveRoll = rollFreedMinimums && loans.length > 1
+
+  // When both extra monthly and effective rollover are off, match strict independent
+  // loan projections (preserving 'insufficient-payment' detection cleanly).
+  if (extraMonthlyCents === 0 && !effectiveRoll && !options.stopAfterDate) {
+    const portfolio = projectPortfolio(loans, activeExtraList.length ? activeExtraList : undefined)
+    if (!portfolio) return null
+    let h1 = 2166136261
+    let h2 = 374761393
+    for (const item of [...activeExtraList].sort((a, b) => a.loanId.localeCompare(b.loanId))) {
+      h1 = mixHash(mixStr(h1, item.loanId), item.amountCents)
+      h2 = mixHash(mixStr(h2, item.date), item.amountCents)
+    }
+    const allocationHash = `${h1.toString(16)}-${h2.toString(16)}`
+    const proj = portfolio.projection
+    const sameDayScheduledPayments: SameDayScheduledPayment[] = []
+    if (collectSchedule && activeExtraList.length) {
+      const extraDate = activeExtraList[0]!.date
+      for (const { loan, projection } of portfolio.loans) {
+        if (loan.nextPaymentDate !== extraDate) continue
+        const extraRow = projection.schedule.find((p) => p.date === extraDate && p.kind === 'extra')
+        const schedRow = projection.schedule.find((p) => p.date === extraDate && p.kind === 'scheduled')
+        const clearedByOneTime = Boolean(extraRow && extraRow.balanceCents === 0)
+        sameDayScheduledPayments.push({
+          loanId: loan.id,
+          loanName: loan.name,
+          monthlyPaymentCents: loan.monthlyPaymentCents,
+          scheduledPaidCents: schedRow?.paymentCents ?? 0,
+          balanceAfterScheduledCents: schedRow?.balanceCents ?? extraRow?.balanceCents ?? (loan.principalCents + loan.accruedInterestCents),
+          clearedByOneTime,
+        })
+      }
+    }
+    const summary: ProjectionSummary = {
+      status: proj.status,
+      payoffDate: proj.status === 'paid-off' ? proj.payoffDate : null,
+      remainingInterestCents: proj.status === 'paid-off' ? proj.remainingInterestCents : null,
+      totalPaymentsCents: proj.status === 'paid-off' ? proj.totalPaymentsCents : null,
+      allocationHash,
+    }
+    return {
+      summary,
+      materialized: collectSchedule
+        ? { portfolio, recurringExtraEvents: [], sameDayScheduledPayments, allocationHash }
+        : null,
+    }
+  }
+
+  const prepared = options.calendar
+    ? (typeof options.calendar === 'function' ? options.calendar() : options.calendar)
+    : buildPreparedCalendar(loans)
+
+  const ledgers: MutableLedger[] = loans.map((loan, index) => ({
+    index,
+    loan,
+    date: loan.balanceDate,
+    dayNum: prepared.loanBalanceDays[index] ?? dayNumber(loan.balanceDate),
+    principalCents: loan.principalCents,
+    accruedInterestCents: loan.accruedInterestCents,
+    futureInterestCents: 0,
+    totalPaymentsCents: 0,
+    paymentCount: 0,
+    lastPaymentDate: null,
+    schedule: collectSchedule ? [] : null,
+  }))
+
+  let remainingActive = ledgers.length
+  let h1 = 2166136261
+  let h2 = 374761393
+
+  function balanceOnDay(ledger: MutableLedger, slotDayNum: number): number {
+    return ledger.principalCents + ledger.accruedInterestCents
+      + Math.round(ledger.principalCents * ledger.loan.annualRatePercent / 100 * (slotDayNum - ledger.dayNum) / 365)
+  }
+
+  function pay(ledger: MutableLedger, date: string, slotDayNum: number, amountCents: number, kind: Payment['kind']): number {
+    if (amountCents <= 0 || ledger.principalCents + ledger.accruedInterestCents === 0) return 0
+    const newInterestCents = Math.round(
+      ledger.principalCents * ledger.loan.annualRatePercent / 100 * (slotDayNum - ledger.dayNum) / 365,
+    )
+    const accruedInterestCents = ledger.accruedInterestCents + newInterestCents
+    const totalOwed = ledger.principalCents + accruedInterestCents
+    const paymentCents = Math.min(amountCents, totalOwed)
+    const interestPaidCents = Math.min(paymentCents, accruedInterestCents)
+    const principalPaidCents = paymentCents - interestPaidCents
+    const nextPrincipal = ledger.principalCents - principalPaidCents
+    const nextAccrued = accruedInterestCents - interestPaidCents
+    const balanceCents = nextPrincipal + nextAccrued
+
+    ledger.date = date
+    ledger.dayNum = slotDayNum
+    ledger.principalCents = nextPrincipal
+    ledger.accruedInterestCents = nextAccrued
+    ledger.futureInterestCents += newInterestCents
+    ledger.totalPaymentsCents += paymentCents
+    ledger.paymentCount++
+    ledger.lastPaymentDate = date
+
+    if (balanceCents === 0) remainingActive--
+
+    if (kind !== 'scheduled') {
+      h1 = mixHash(mixHash(mixHash(h1, slotDayNum), ledger.index + 1), paymentCents)
+      h2 = mixHash(mixHash(mixHash(h2, kind === 'extra' ? 1 : 2), ledger.index + 17), paymentCents)
+    }
+
+    if (ledger.schedule) {
+      ledger.schedule.push({
+        kind,
+        date,
+        paymentCents,
+        newInterestCents,
+        interestPaidCents,
+        principalPaidCents,
+        principalCents: nextPrincipal,
+        accruedInterestCents: nextAccrued,
+        balanceCents,
+      })
+    }
+    return paymentCents
+  }
+
+  const loanIndexById = new Map<string, number>()
+  loans.forEach((loan, idx) => loanIndexById.set(loan.id, idx))
+  const pinnedIndex = policy.kind === 'target-loan' ? (loanIndexById.get(policy.loanId) ?? -1) : -1
+
+  const extraDate = activeExtraList[0]?.date ?? null
+  const extraDayNum = extraDate ? dayNumber(extraDate) : null
+  const firstSlotDate = prepared.slots[0]?.date ?? null
+  const extraMatchesFirstSlot = extraDate !== null && extraDate === firstSlotDate
+  const clearedByOneTimeIndices = new Set<number>()
+
+  const applyOneTime = () => {
+    if (!activeExtraList.length || extraDate === null || extraDayNum === null) return
+    for (const item of activeExtraList) {
+      const idx = loanIndexById.get(item.loanId)
+      if (idx === undefined) throw new Error('Missing extra payment target.')
+      const ledger = ledgers[idx]!
+      pay(ledger, extraDate, extraDayNum, item.amountCents, 'extra')
+      if (ledger.principalCents + ledger.accruedInterestCents === 0) {
+        clearedByOneTimeIndices.add(idx)
+      }
+    }
+  }
+
+  const recurringExtraEvents: RecurringExtraEvent[] = []
+  const sameDayScheduledPayments: SameDayScheduledPayment[] = []
+
+  // Apply one-time payments strictly prior to the first scheduled slot when earlier.
+  if (extraDate && !extraMatchesFirstSlot) {
+    applyOneTime()
+  }
+
+  // Reusable scratch buffer for priority sorting active loans on each slot.
+  const activePriority: { ledger: MutableLedger; balanceCents: number }[] = []
+  const stopAfterDate = options.stopAfterDate
+
+  if (remainingActive > 0) {
+    for (let slotIndex = 0; slotIndex < prepared.slots.length; slotIndex++) {
+      const slot = prepared.slots[slotIndex]!
+      if (stopAfterDate && slot.date > stopAfterDate) break
+
+      if (slotIndex === 0 && extraMatchesFirstSlot) {
+        applyOneTime()
+        if (remainingActive === 0) {
+          if (collectSchedule) {
+            for (const index of slot.loans) {
+              const ledger = ledgers[index]!
+              sameDayScheduledPayments.push({
+                loanId: ledger.loan.id,
+                loanName: ledger.loan.name,
+                monthlyPaymentCents: ledger.loan.monthlyPaymentCents,
+                scheduledPaidCents: 0,
+                balanceAfterScheduledCents: 0,
+                clearedByOneTime: clearedByOneTimeIndices.has(index),
+              })
+            }
+          }
+          break
+        }
+      }
+
+      const enteredBudget = slot.extraMonthly ? extraMonthlyCents : 0
+      let rolloverBudget = 0
+      const rolloverSources: RolloverSource[] | null = collectSchedule ? [] : null
+
+      // Reserve every minimum due today before allocating any extra or freed minimum.
+      for (const index of slot.loans) {
+        const ledger = ledgers[index]!
+        const minCents = ledger.loan.monthlyPaymentCents
+        const used = pay(ledger, slot.date, slot.dayNum, minCents, 'scheduled')
+        if (collectSchedule && slotIndex === 0 && extraMatchesFirstSlot) {
+          sameDayScheduledPayments.push({
+            loanId: ledger.loan.id,
+            loanName: ledger.loan.name,
+            monthlyPaymentCents: minCents,
+            scheduledPaidCents: used,
+            balanceAfterScheduledCents: ledger.principalCents + ledger.accruedInterestCents,
+            clearedByOneTime: clearedByOneTimeIndices.has(index),
+          })
+        }
+        if (effectiveRoll && minCents > used) {
+          const freed = minCents - used
+          rolloverBudget += freed
+          rolloverSources?.push({
+            loanId: ledger.loan.id,
+            loanName: ledger.loan.name,
+            freedCents: freed,
+            fullMinimumCents: minCents,
+            scheduledPaidCents: used,
+            isPartialFinalMonth: used > 0,
+          })
+        }
+      }
+
+      const totalAvailableCents = enteredBudget + rolloverBudget
+      let extraBudget = totalAvailableCents
+      const allocations: ExtraAllocationItem[] | null = collectSchedule ? [] : null
+
+      if (extraBudget > 0 && remainingActive > 0) {
+        activePriority.length = 0
+        for (const ledger of ledgers) {
+          if (ledger.dayNum <= slot.dayNum && ledger.principalCents + ledger.accruedInterestCents > 0) {
+            activePriority.push({
+              ledger,
+              balanceCents: policy.kind === 'smallest-balance' ? balanceOnDay(ledger, slot.dayNum) : 0,
+            })
+          }
+        }
+        activePriority.sort((left, right) => {
+          if (policy.kind === 'target-loan') {
+            if (left.ledger.index === pinnedIndex && right.ledger.index !== pinnedIndex) return -1
+            if (right.ledger.index === pinnedIndex && left.ledger.index !== pinnedIndex) return 1
+            return right.ledger.loan.annualRatePercent - left.ledger.loan.annualRatePercent
+              || left.ledger.loan.id.localeCompare(right.ledger.loan.id)
+          }
+          if (policy.kind === 'smallest-balance') {
+            return left.balanceCents - right.balanceCents
+              || left.ledger.loan.id.localeCompare(right.ledger.loan.id)
+          }
+          return right.ledger.loan.annualRatePercent - left.ledger.loan.annualRatePercent
+            || left.ledger.loan.id.localeCompare(right.ledger.loan.id)
+        })
+
+        for (const { ledger } of activePriority) {
+          if (extraBudget <= 0) break
+          const paid = pay(ledger, slot.date, slot.dayNum, extraBudget, 'monthly-extra')
+          if (paid > 0) {
+            extraBudget -= paid
+            allocations?.push({
+              loanId: ledger.loan.id,
+              loanName: ledger.loan.name,
+              amountCents: paid,
+              paidOff: ledger.principalCents + ledger.accruedInterestCents === 0,
+            })
+          }
+        }
+      }
+
+      if (collectSchedule && totalAvailableCents > 0) {
+        const appliedCents = totalAvailableCents - extraBudget
+        // Explicit rollover-first attribution: redirected minimums fund payments before entered extra.
+        const appliedRolloverCents = Math.min(rolloverBudget, appliedCents)
+        const appliedMonthlyExtraCents = appliedCents - appliedRolloverCents
+        recurringExtraEvents.push({
+          date: slot.date,
+          enteredMonthlyBudgetCents: enteredBudget,
+          rolloverSources: rolloverSources!,
+          rolloverBudgetCents: rolloverBudget,
+          totalAvailableCents,
+          appliedCents,
+          appliedRolloverCents,
+          appliedMonthlyExtraCents,
+          unusedRolloverCents: rolloverBudget - appliedRolloverCents,
+          unusedMonthlyExtraCents: enteredBudget - appliedMonthlyExtraCents,
+          allocations: allocations!,
+        })
+      }
+
+      if (remainingActive === 0) break
+    }
+  }
+
+  const allocationHash = `${h1.toString(16)}-${h2.toString(16)}`
+  const allPaidOff = remainingActive === 0 && ledgers.every((ledger) => ledger.lastPaymentDate !== null)
+
+  let payoffDate: string | null = null
+  let remainingInterestCents: number | null = null
+  let totalPaymentsCents: number | null = null
+  if (allPaidOff) {
+    let maxDate = ''
+    let sumInterest = 0
+    let sumPayments = 0
+    for (const ledger of ledgers) {
+      if (ledger.lastPaymentDate! > maxDate) maxDate = ledger.lastPaymentDate!
+      sumInterest += ledger.loan.accruedInterestCents + ledger.futureInterestCents
+      sumPayments += ledger.totalPaymentsCents
+    }
+    payoffDate = maxDate
+    remainingInterestCents = sumInterest
+    totalPaymentsCents = sumPayments
+  }
+
+  const summary: ProjectionSummary = {
+    status: allPaidOff ? 'paid-off' : 'projection-limit',
+    payoffDate,
+    remainingInterestCents,
+    totalPaymentsCents,
+    allocationHash,
+  }
+
+  if (!collectSchedule) {
+    return { summary, materialized: null }
+  }
+
+  const portfolio = summarizePortfolio(ledgers.map((ledger) => {
+    const schedule = ledger.schedule!
+    const lastPayment = schedule.at(-1)
+    let projection: Projection = { status: 'projection-limit', schedule }
+    if (ledger.principalCents + ledger.accruedInterestCents === 0 && lastPayment) {
+      projection = {
+        status: 'paid-off',
+        schedule,
+        payoffDate: lastPayment.date,
+        paymentCount: ledger.paymentCount,
+        futureInterestCents: ledger.futureInterestCents,
+        remainingInterestCents: ledger.loan.accruedInterestCents + ledger.futureInterestCents,
+        totalPaymentsCents: ledger.totalPaymentsCents,
+      }
+    }
+    return { loan: ledger.loan, projection }
+  }))!
+
+  return {
+    summary,
+    materialized: {
+      portfolio,
+      recurringExtraEvents,
+      sameDayScheduledPayments,
+      allocationHash,
+    },
+  }
+}
+
+export function projectRecurringSummary(
+  loans: readonly LoanRecord[],
+  options: CalendarProjectionOptions,
+): ProjectionSummary | null {
+  return executeKernel(loans, options, false)?.summary ?? null
+}
+
+export function materializeRecurringProjection(
+  loans: readonly LoanRecord[],
+  options: CalendarProjectionOptions,
+): MaterializedRecurringProjection | null {
+  return executeKernel(loans, options, true)?.materialized ?? null
+}
+
+export function createRecurringPaymentProjector(
+  loans: readonly LoanRecord[],
+  extraMonthlyCents: number,
+  rollFreedMinimums = true,
+  calendar?: () => PreparedCalendar,
+) {
   const snapshot = loans.map((loan) => ({ ...loan }))
   const getCalendar = calendar ?? createRecurringPaymentCalendar(snapshot)
-  return (extraPayment?: TargetedOneTimePayment, strategy: RepaymentStrategy = 'highest-rate') =>
-    projectWithCalendar(snapshot, extraMonthlyCents, extraPayment, strategy, getCalendar, rollFreedMinimums)
+  return (
+    extraPayment?: TargetedOneTimePayment | readonly TargetedOneTimePayment[],
+    strategy: RepaymentStrategy | RecurringPolicy = 'highest-rate',
+  ): PortfolioProjection | null =>
+    materializeRecurringProjection(snapshot, {
+      extraMonthlyCents,
+      extraPayments: extraPayment,
+      policy: strategy,
+      rollFreedMinimums,
+      calendar: getCalendar,
+    })?.portfolio ?? null
 }
 
 export function projectRecurringPayments(
   loans: readonly LoanRecord[],
   extraMonthlyCents: number,
-  extraPayment?: TargetedOneTimePayment,
-  strategy: RepaymentStrategy = 'highest-rate',
+  extraPayment?: TargetedOneTimePayment | readonly TargetedOneTimePayment[],
+  strategy: RepaymentStrategy | RecurringPolicy = 'highest-rate',
   rollFreedMinimums = true,
 ): PortfolioProjection | null {
-  return projectWithCalendar(loans, extraMonthlyCents, extraPayment, strategy, undefined, rollFreedMinimums)
-}
-
-function projectWithCalendar(
-  loans: readonly LoanRecord[],
-  extraMonthlyCents: number,
-  extraPayment?: TargetedOneTimePayment,
-  strategy: RepaymentStrategy = 'highest-rate',
-  calendar?: () => Map<string, DueDate>,
-  rollFreedMinimums = true,
-): PortfolioProjection | null {
-  validateRepaymentStrategy(strategy)
-  if (!Number.isSafeInteger(extraMonthlyCents) || extraMonthlyCents < 0 || extraMonthlyCents > 1_000_000_000) {
-    throw new Error('The extra monthly amount must be in whole cents between $0 and $10,000,000.')
-  }
-  if (!loans.length) return null
-  if (extraMonthlyCents === 0) return projectPortfolio(loans, extraPayment)
-  validatePortfolio(loans)
-  loans.forEach(validateLoan)
-  if (extraPayment) {
-    const unavailable = oneTimePaymentAvailability(loans, extraPayment.date)
-    if (unavailable) throw new Error(unavailable)
-    if (!loans.some((loan) => loan.id === extraPayment.loanId)) throw new Error('Choose an existing loan for the extra payment.')
-    if (!Number.isSafeInteger(extraPayment.amountCents) || extraPayment.amountCents < 0 || extraPayment.amountCents > 1_000_000_000) {
-      throw new Error('The extra payment must be in whole cents between $0 and $10,000,000.')
-    }
-  }
-
-  const events = calendar ? new Map(calendar()) : monthlyEvents(loans)
-  if (extraPayment && extraPayment.amountCents > 0 && !events.has(extraPayment.date)) {
-    events.set(extraPayment.date, { loans: [], extraMonthly: false })
-  }
-
-  const ledgers: LoanLedger[] = loans.map((loan) => ({
-    loan,
-    balance: { date: loan.balanceDate, principalCents: loan.principalCents, accruedInterestCents: loan.accruedInterestCents },
-    schedule: [],
-  }))
-  function pay(ledger: LoanLedger, date: string, amount: number, kind: Payment['kind']): number {
-    if (amount <= 0 || ledger.balance.principalCents + ledger.balance.accruedInterestCents === 0) return 0
-    const payment = calculatePayment(ledger.loan, ledger.balance, date, amount, kind)
-    ledger.schedule.push(payment)
-    ledger.balance = payment
-    return payment.paymentCents
-  }
-
-  for (const [date, event] of [...events].sort(([left], [right]) => left.localeCompare(right))) {
-    if (extraPayment && date === extraPayment.date && extraPayment.amountCents > 0) {
-      const target = ledgers.find(({ loan }) => loan.id === extraPayment.loanId)
-      if (!target) throw new Error('Missing extra payment target.')
-      pay(target, date, extraPayment.amountCents, 'extra')
-    }
-
-    let extraBudget = event.extraMonthly ? extraMonthlyCents : 0
-    // Reserve every minimum due today before allocating any extra or freed minimum.
-    for (const index of event.loans) {
-      const ledger = ledgers[index]
-      if (!ledger) throw new Error('Missing loan ledger.')
-      const used = pay(ledger, date, ledger.loan.monthlyPaymentCents, 'scheduled')
-      if (rollFreedMinimums) extraBudget += ledger.loan.monthlyPaymentCents - used
-    }
-    // Snowball priorities use today's balances after minimums, not the initial loan sizes.
-    const priority = ledgers
-      .filter(({ balance }) => balance.date <= date && balance.principalCents + balance.accruedInterestCents > 0)
-      .map((ledger) => ({ ledger, balanceCents: balanceAtDate(ledger.loan, ledger.balance, date) }))
-      .sort((left, right) => (strategy === 'highest-rate'
-        ? right.ledger.loan.annualRatePercent - left.ledger.loan.annualRatePercent
-        : left.balanceCents - right.balanceCents)
-        || left.ledger.loan.id.localeCompare(right.ledger.loan.id))
-    for (const { ledger } of priority) {
-      if (extraBudget <= 0) break
-      if (balanceAtDate(ledger.loan, ledger.balance, date) > 0) {
-        extraBudget -= pay(ledger, date, extraBudget, 'monthly-extra')
-      }
-    }
-    if (ledgers.every(({ balance }) => balance.principalCents + balance.accruedInterestCents === 0)) break
-  }
-
-  return summarizePortfolio(ledgers.map(({ loan, balance, schedule }) => {
-    const lastPayment = schedule.at(-1)
-    let projection: Projection = { status: 'projection-limit', schedule }
-    if (balance.principalCents + balance.accruedInterestCents === 0 && lastPayment) {
-      const futureInterestCents = schedule.reduce((sum, payment) => sum + payment.newInterestCents, 0)
-      projection = {
-        status: 'paid-off',
-        schedule,
-        payoffDate: lastPayment.date,
-        paymentCount: schedule.length,
-        futureInterestCents,
-        remainingInterestCents: loan.accruedInterestCents + futureInterestCents,
-        totalPaymentsCents: schedule.reduce((sum, payment) => sum + payment.paymentCents, 0),
-      }
-    }
-    return { loan, projection }
-  }))
+  return materializeRecurringProjection(loans, {
+    extraMonthlyCents,
+    extraPayments: extraPayment,
+    policy: strategy,
+    rollFreedMinimums,
+  })?.portfolio ?? null
 }
