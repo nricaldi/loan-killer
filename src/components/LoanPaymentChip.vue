@@ -8,7 +8,13 @@ import { projectLoan } from '../domain/loan'
 import { suggestMonthlyPayment } from '../domain/paymentSuggestion'
 import { paymentWarning } from '../domain/paymentWarning'
 
-const props = defineProps<{ loan: LoanRecord; hidden?: boolean }>()
+const props = defineProps<{
+  loan: LoanRecord
+  hidden?: boolean
+  ordinal?: number
+  highlighted?: boolean
+  isTarget?: boolean
+}>()
 const emit = defineEmits<{ payment: [cents: number] }>()
 const id = useId()
 const input = ref<HTMLInputElement | null>(null)
@@ -58,10 +64,14 @@ function cancelDraft() {
 </script>
 
 <template>
-  <div class="loan-chip" :class="{ hidden, 'has-large-payment': amount.length >= 8 }" :data-chip-id="loan.id">
-    <div class="chip-name" :title="loan.name">
-      <div class="chip-title">
-        <span class="loan-name">{{ loan.name }}</span>
+  <div
+    class="loan-chip"
+    :class="{ hidden, 'is-target': isTarget, highlighted, 'has-large-payment': amount.length >= 8 }"
+    :data-chip-id="loan.id"
+  >
+    <div class="chip-name" :title="ordinal ? `${loan.name} #${ordinal}` : loan.name">
+      <div class="chip-title" :data-loan-heading="loan.id" tabindex="-1">
+        <span class="loan-name">{{ loan.name }}<span v-if="ordinal" class="loan-ordinal"> #{{ ordinal }}</span></span>
         <span v-if="hidden" class="hidden-badge">Hidden</span>
       </div>
       <span class="chip-facts"><span class="chip-balance"><strong>{{ money(loan.principalCents + loan.accruedInterestCents) }}</strong></span><span class="chip-rate">{{ loan.annualRatePercent }}%</span></span>
@@ -84,12 +94,33 @@ function cancelDraft() {
 </template>
 
 <style scoped>
-.loan-chip { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-2); align-items: center; min-width: 0; padding: 14px; background: var(--surface); border: 0; border-radius: var(--radius-md); }
+.loan-chip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  min-width: 0;
+  padding: 14px;
+  background: var(--surface);
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-md);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.loan-chip.is-target {
+  border-color: var(--highlight-background);
+}
+
+.loan-chip.highlighted {
+  box-shadow: 0 0 0 3px var(--focus);
+}
+
 .loan-chip.hidden { opacity: 0.85; }
 .loan-chip.hidden:focus-within, .loan-chip.hidden:hover { opacity: 1; }
 .chip-name { grid-column: 1; grid-row: 1; min-width: 0; min-height: var(--size-touch-target); padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; }
-.chip-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.chip-title { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); border-radius: 4px; }
 .loan-name { display: block; white-space: normal; overflow-wrap: anywhere; font-size: var(--font-sm); font-weight: 600; color: var(--text-link); }
+.loan-ordinal { color: var(--text-muted); font-weight: 500; }
 .hidden-badge { display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid var(--border-strong); border-radius: var(--radius-full); background: var(--surface-muted); color: var(--text-secondary); font-size: 0.6875rem; font-weight: 600; line-height: 1.2; }
 .chip-facts { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--space-2); margin-top: var(--space-1); }
 .chip-balance strong { font-size: var(--font-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -102,7 +133,7 @@ input { width: 100%; min-height: var(--size-touch-target); padding: var(--space-
 .payment-input .per-month { left: auto; right: var(--space-1); font-size: 0.65rem; }
 input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger); }
 .loan-chip :slotted(.loan-actions) { grid-column: 2; grid-row: 1; }
-.loan-chip :slotted(.allocation-tags) { grid-column: 2; grid-row: 2; }
+.loan-chip :slotted(.allocation-tags) { grid-column: 2; grid-row: 2; justify-content: flex-end; }
 .loan-chip :slotted(.remove-confirmation), .minimum-warning, .field-error { grid-column: 1 / -1; }
 .minimum-warning { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--space-2); color: var(--danger); font-size: var(--font-xs); }
 .minimum-warning-detail { flex: 1 0 100%; margin: var(--space-1) 0 0; color: var(--text-secondary); line-height: 1.5; }
@@ -112,12 +143,13 @@ input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger);
 }
 .field-error { margin: 0; color: var(--danger); font-size: var(--font-xs); line-height: 1.5; }
 .chip-payment.large-payment { grid-column: 1 / -1; grid-row: 2; width: min(16rem, 100%); }
-.has-large-payment :slotted(.allocation-tags) { grid-column: 1 / -1; grid-row: 3; max-width: 100%; }
-@media (max-width: 37.5rem) {
+.has-large-payment :slotted(.allocation-tags) { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; }
+
+@container loans (max-width: 37.5rem) {
   .chip-payment.large-payment { grid-row: 3; }
   .chip-name { grid-column: 1 / -1; }
   .loan-chip :slotted(.loan-actions) { grid-row: 2; }
-  .loan-chip :slotted(.allocation-tags) { grid-column: 1 / -1; grid-row: 3; max-width: 100%; }
+  .loan-chip :slotted(.allocation-tags) { grid-column: 1 / -1; grid-row: 3; justify-content: flex-start; }
   .has-large-payment :slotted(.allocation-tags) { grid-row: 4; }
 }
 </style>

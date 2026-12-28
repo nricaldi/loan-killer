@@ -9,6 +9,7 @@ import BalanceChart from './BalanceChart.vue'
 const props = defineProps<{
   portfolio: PortfolioProjection
   comparison?: { portfolio: PortfolioProjection; label: string } | null
+  staleReason?: string
 }>()
 const paidOffProjection = computed(() => props.portfolio.projection.status === 'paid-off' ? props.portfolio.projection : null)
 const comparisonPaid = computed(() => props.comparison?.portfolio.projection.status === 'paid-off' ? props.comparison.portfolio.projection : null)
@@ -60,6 +61,7 @@ const chartComparison = computed(() => props.comparison ? {
       <h2 id="outlook-heading" tabindex="-1">Your payoff outlook</h2>
     </div>
     <p class="sr-only">With <strong data-testid="monthly-minimum">{{ money(portfolio.monthlyPaymentCents) }}</strong> in monthly minimums</p>
+    <p v-if="staleReason && comparison" class="stale-chart-note">{{ staleReason }}</p>
     <div class="visual-outlook">
       <section class="repayment-visual" aria-labelledby="repayment-heading">
         <div class="metric-heading">
@@ -82,7 +84,6 @@ const chartComparison = computed(() => props.comparison ? {
       </section>
     </div>
 
-    <slot />
     <div class="panel chart-panel">
       <BalanceChart :balance-date="portfolio.balanceDate" :initial-balance-cents="balanceCents" :projection="baseline.projection" :end-point="baseline.endPoint" label="Minimum payments" :comparison="chartComparison" :payoff-date="currentPaid?.payoffDate" :baseline-payoff-date="paidOffProjection?.payoffDate" />
       <p v-if="horizon" class="horizon-note">Showing the first {{ horizonLabel }}. A line ending above zero still has a balance.</p>
@@ -91,7 +92,8 @@ const chartComparison = computed(() => props.comparison ? {
 </template>
 
 <style scoped>
-.journey-visual { min-width: 0; }
+.journey-visual { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; margin-top: var(--space-4); }
+.stale-chart-note { margin: 0; font-size: var(--font-xs); color: var(--text-secondary); }
 .chart-panel { border: 0; min-width: 0; padding: var(--space-4); }
 .chart-panel :deep(.balance-chart) { margin: 0; }
 .visual-outlook { min-width: 0; }

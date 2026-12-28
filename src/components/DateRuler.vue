@@ -117,7 +117,11 @@ watch(() => props.busy, async (busy, wasBusy) => {
 })
 watch(() => props.status, status => { if (status && !props.busy && phase.value !== 'moving') reconcile() })
 watch([() => props.anchor, () => props.maxMonths, () => props.disabled], () => { void reset() })
-defineExpose({ reset })
+function cancelMotion() {
+  if (phase.value !== 'moving' && !ruler.value?.moving) return
+  void reset()
+}
+defineExpose({ reset, cancelMotion })
 </script>
 
 <template>
