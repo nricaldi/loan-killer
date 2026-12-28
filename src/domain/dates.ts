@@ -22,13 +22,27 @@ export function daysBetween(start: string, end: string): number {
   return (endDate.getTime() - startDate.getTime()) / DAY_IN_MS
 }
 
-export function addMonths(value: string, months: number): string {
+export function daysInMonth(year: number, monthIndex0: number): number {
+  return new Date(Date.UTC(year, monthIndex0 + 1, 0)).getUTCDate()
+}
+
+export function effectiveDueDay(loan: { nextPaymentDate: string; dueDay?: number }): number {
+  if (loan.dueDay !== undefined) return loan.dueDay
+  const date = parseDate(loan.nextPaymentDate)
+  if (!date) throw new Error('Use a valid date in YYYY-MM-DD format.')
+  return date.getUTCDate()
+}
+
+export function addMonths(value: string, months: number, anchorDay?: number): string {
   const date = parseDate(value)
   if (!date) throw new Error('Use a valid date in YYYY-MM-DD format.')
+  if (anchorDay !== undefined && (!Number.isSafeInteger(anchorDay) || anchorDay < 1 || anchorDay > 31)) {
+    throw new Error('Use a due day between 1 and 31.')
+  }
   const target = new Date(date)
   target.setUTCDate(1)
   target.setUTCMonth(target.getUTCMonth() + months)
-  const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate()
-  target.setUTCDate(Math.min(date.getUTCDate(), lastDay))
+  const lastDay = daysInMonth(target.getUTCFullYear(), target.getUTCMonth())
+  target.setUTCDate(Math.min(anchorDay ?? date.getUTCDate(), lastDay))
   return target.toISOString().slice(0, 10)
 }

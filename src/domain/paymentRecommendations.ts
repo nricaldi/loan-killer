@@ -2,12 +2,20 @@ import { createPaymentScenarioComparer, selectPaymentStrategy, type ExtraScenari
 import type { LoanRecord } from './portfolio'
 import type { createRecurringPaymentCalendar, RepaymentStrategy } from './recurringPayments'
 
+export interface OneTimeEffectSummary {
+  appliedCents: number
+  principalPaidCents: number
+  interestPaidCents: number
+  unusedCents: number
+}
+
 export interface RecommendedOption {
   loanId: string
   loanName: string
   strategy: RepaymentStrategy
   interestCents: number | null
   payoffDate: string | null
+  oneTimeEffect?: OneTimeEffectSummary
 }
 export interface PaymentRecommendation {
   result: PaymentScenarios
@@ -54,6 +62,16 @@ export function recommendPayments(
       strategy: result.request.strategy,
       interestCents: projection.status === 'paid-off' ? projection.remainingInterestCents : null,
       payoffDate: projection.status === 'paid-off' ? projection.payoffDate : null,
+      ...(id === 'one-time' || id === 'combined'
+        ? {
+            oneTimeEffect: {
+              appliedCents: result.oneTime.appliedCents,
+              principalPaidCents: result.oneTime.principalPaidCents,
+              interestPaidCents: result.oneTime.interestPaidCents,
+              unusedCents: result.oneTime.unusedCents,
+            },
+          }
+        : {}),
     }
     const bucket = buckets.get(id)
     if (!bucket) buckets.set(id, { best: { option, result }, alternatives: [option] })

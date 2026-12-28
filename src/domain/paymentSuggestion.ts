@@ -1,4 +1,4 @@
-import { addMonths } from './dates'
+import { addMonths, effectiveDueDay } from './dates'
 import { projectLoan, type Loan } from './loan'
 
 export interface PaymentSuggestion {
@@ -12,7 +12,7 @@ const MAX_PAYMENT = 1_000_000_000
 // This is a modeled payoff goal, not a claim about the servicer's required
 // minimum. Search the actual cent-rounded schedule, then round up to a dollar.
 export function suggestMonthlyPayment(loan: Loan): PaymentSuggestion | null {
-  const key = JSON.stringify([loan.principalCents, loan.accruedInterestCents, loan.annualRatePercent, loan.balanceDate, loan.nextPaymentDate])
+  const key = JSON.stringify([loan.principalCents, loan.accruedInterestCents, loan.annualRatePercent, loan.balanceDate, loan.nextPaymentDate, effectiveDueDay(loan)])
   if (cache.has(key)) return cache.get(key)!
   const horizon = addMonths(loan.balanceDate, 120)
   const project = (amountCents: number) => projectLoan({ ...loan, monthlyPaymentCents: amountCents })

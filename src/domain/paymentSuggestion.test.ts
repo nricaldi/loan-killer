@@ -38,4 +38,12 @@ describe('actionable payment suggestion', () => {
     expect(suggestMonthlyPayment({ ...loan, monthlyPaymentCents: 2500 })).toEqual(suggestMonthlyPayment(loan))
     expect(loan).toEqual(before)
   })
+  it('differentiates cached suggestions when only nominal dueDay differs', () => {
+    const clamped28 = { ...loan, balanceDate: '2025-02-15', nextPaymentDate: '2025-02-28', dueDay: 28 }
+    const clamped31 = { ...loan, balanceDate: '2025-02-15', nextPaymentDate: '2025-02-28', dueDay: 31 }
+    const s28 = suggestMonthlyPayment(clamped28)!
+    const s31 = suggestMonthlyPayment(clamped31)!
+    expect(s28.payoffDate.slice(8)).toBe('28')
+    expect(s31.payoffDate.slice(8)).not.toBe('28')
+  })
 })

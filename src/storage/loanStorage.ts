@@ -1,8 +1,10 @@
+import { parseDate } from '../domain/dates'
 import { validateLoan } from '../domain/loan'
 import { validatePortfolio, type LoanRecord } from '../domain/portfolio'
 
 export const LOAN_STORAGE_KEY = 'loan-killer.loans'
-const STORAGE_VERSION = 1
+const LEGACY_STORAGE_VERSION = 1
+const STORAGE_VERSION = 2
 
 export type LoanStorageIssue = 'load-error' | 'save-error' | 'conflict'
 export type StorageAccess = () => Pick<Storage, 'getItem' | 'setItem'>
@@ -19,7 +21,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readLoan(value: unknown): LoanRecord {
+function readLoan(value: unknown, requireDueDay: boolean): LoanRecord {
   if (!isObject(value)
     || typeof value.id !== 'string' || !value.id.trim() || value.id.length > 128
     || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 80
@@ -33,6 +35,18 @@ function readLoan(value: unknown): LoanRecord {
     || typeof value.nextPaymentDate !== 'string') {
     throw new Error('Invalid saved loan.')
   }
+  const parsedNextPayment = parseDate(value.nextPaymentDate)
+  if (!parsedNextPayment) throw new Error('Invalid saved payment date.')
+  let dueDay: number
+  if (requireDueDay) {
+    if (typeof value.dueDay !== 'number') throw new Error('Invalid saved due day.')
+    dueDay = value.dueDay
+  } else if (value.dueDay !== undefined) {
+    if (typeof value.dueDay !== 'number') throw new Error('Invalid saved due day.')
+    dueDay = value.dueDay
+  } else {
+    dueDay = parsedNextPayment.getUTCDate()
+  }
   const loan: LoanRecord = {
     id: value.id,
     name: value.name,
@@ -44,27 +58,30 @@ function readLoan(value: unknown): LoanRecord {
     monthlyPaymentCents: value.monthlyPaymentCents,
     balanceDate: value.balanceDate,
     nextPaymentDate: value.nextPaymentDate,
+    dueDay,
   }
   validateLoan(loan)
   if (Number(loan.annualRatePercent.toFixed(4)) !== loan.annualRatePercent) throw new Error('Invalid saved interest rate precision.')
   return loan
 }
 
-function readLoanList(value: unknown): LoanRecord[] {
+function readLoanList(value: unknown, requireDueDay: boolean): LoanRecord[] {
   if (!Array.isArray(value)) throw new Error('Invalid saved loan list.')
-  const loans = value.map(readLoan)
+  const loans = value.map((item) => readLoan(item, requireDueDay))
   validatePortfolio(loans)
   return loans
 }
 
 export function decodeLoans(raw: string): LoanRecord[] {
   const data: unknown = JSON.parse(raw)
-  if (!isObject(data) || data.version !== STORAGE_VERSION) throw new Error('Unsupported saved loan format.')
-  return readLoanList(data.loans)
+  if (!isObject(data)) throw new Error('Unsupported saved loan format.')
+  if (data.version === LEGACY_STORAGE_VERSION) return readLoanList(data.loans, false)
+  if (data.version === STORAGE_VERSION) return readLoanList(data.loans, true)
+  throw new Error('Unsupported saved loan format.')
 }
 
 export function encodeLoans(loans: readonly LoanRecord[]): string {
-  return JSON.stringify({ version: STORAGE_VERSION, loans: readLoanList(loans) })
+  return JSON.stringify({ version: STORAGE_VERSION, loans: readLoanList(loans, false) })
 }
 
 const browserStorage: StorageAccess = () => window.localStorage

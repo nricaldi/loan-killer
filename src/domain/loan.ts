@@ -1,4 +1,4 @@
-import { addMonths, daysBetween, parseDate } from './dates'
+import { addMonths, daysBetween, daysInMonth, effectiveDueDay, parseDate } from './dates'
 
 export type LoanType = 'subsidized' | 'unsubsidized'
 
@@ -11,6 +11,7 @@ export interface Loan {
   monthlyPaymentCents: number
   balanceDate: string
   nextPaymentDate: string
+  dueDay?: number
 }
 
 export interface Payment {
@@ -68,6 +69,15 @@ export function validateLoan(loan: Loan): void {
   }
   if (daysBetween(loan.balanceDate, loan.nextPaymentDate) < 0) {
     throw new Error('The next payment cannot be before the balance date.')
+  }
+  if (loan.dueDay !== undefined) {
+    if (!Number.isSafeInteger(loan.dueDay) || loan.dueDay < 1 || loan.dueDay > 31) {
+      throw new Error('The due day must be a whole day between 1 and 31.')
+    }
+    const clampedDay = Math.min(loan.dueDay, daysInMonth(paymentDate.getUTCFullYear(), paymentDate.getUTCMonth()))
+    if (paymentDate.getUTCDate() !== clampedDay) {
+      throw new Error('The due day must match the next payment date.')
+    }
   }
 }
 
@@ -147,9 +157,10 @@ export function projectLoan(loan: Loan, extraPayment?: OneTimePayment): Projecti
     if (applyPayment(extraPayment.date, extraPayment.amountCents, 'extra')) return paidOff(extraPayment.date)
   }
 
+  const dueDay = effectiveDueDay(loan)
   for (let index = 0; index < MAX_PAYMENTS; index++) {
-    // Anchor every due date to the original day, so Jan 31 → Feb 28 → Mar 31.
-    const date = addMonths(loan.nextPaymentDate, index)
+    // Anchor every due date to the original nominal day, so Jan 31 → Feb 28 → Mar 31.
+    const date = addMonths(loan.nextPaymentDate, index, dueDay)
     if (applyPayment(date, loan.monthlyPaymentCents, 'scheduled')) return paidOff(date)
   }
 

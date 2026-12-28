@@ -1,29 +1,34 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { usePaymentSimulator } from '../composables/usePaymentSimulator'
+import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import type { LoanRecord, PortfolioProjection } from '../domain/portfolio'
 import type { CanonicalLoanAllocation } from '../presenters/actionPlan'
 import LoanTrajectory from './LoanTrajectory.vue'
 import PaymentActionCard from './PaymentActionCard.vue'
 import PaymentControls from './PaymentControls.vue'
+import PaymentInstructionsCard from './PaymentInstructionsCard.vue'
 import PaymentRecommendationDetails from './PaymentRecommendationDetails.vue'
 import ScenarioComparison from './ScenarioComparison.vue'
 
 const props = withDefaults(defineProps<{
   loans: readonly LoanRecord[]
   allLoans?: readonly LoanRecord[]
-}>(), { allLoans: undefined })
+  freshness?: PortfolioFreshnessSummary | null
+}>(), { allLoans: undefined, freshness: null })
 
 const emit = defineEmits<{
   preview: [portfolio: PortfolioProjection | null, label: string]
   allocations: [items: CanonicalLoanAllocation[]]
   announcement: [text: string, suppressed: boolean]
   inspectLoan: [loanId: string]
+  editLoan: [loanId: string, event: MouseEvent]
   reviewMinimums: []
   includeAll: []
 }>()
 
 const controlsRef = ref<InstanceType<typeof PaymentControls> | null>(null)
+const instructionsRef = ref<InstanceType<typeof PaymentInstructionsCard> | null>(null)
 
 async function focusFirstError() {
   await nextTick()
@@ -41,7 +46,10 @@ async function focusFirstError() {
 const simulator = usePaymentSimulator(
   () => props.loans,
   () => props.allLoans ?? props.loans,
-  { onFocusFirstError: () => { void focusFirstError() } },
+  {
+    onFocusFirstError: () => { void focusFirstError() },
+    freshness: () => props.freshness,
+  },
 )
 
 const {
@@ -75,8 +83,8 @@ watch(() => actionPlan.value.allocations, (value) => {
   emit('allocations', value)
 }, { immediate: true })
 
-watch(() => [actionPlan.value.announcement, actionPlan.value.hero.kind] as const, ([text, kind]) => {
-  emit('announcement', text, kind === 'invalid' || kind === 'updating')
+watch(() => [actionPlan.value.announcement, actionPlan.value.hero.kind, Boolean(actionPlan.value.hero.updating)] as const, ([text, kind, updating]) => {
+  emit('announcement', text, kind === 'invalid' || updating)
 }, { immediate: true })
 
 onBeforeUnmount(() => {
@@ -91,6 +99,10 @@ function focusRecommendation() {
   const heading = document.getElementById('action-heading')
   ;(card ?? heading)?.scrollIntoView({ behavior: 'auto', block: 'start' })
   heading?.focus({ preventScroll: true })
+}
+
+function viewPaymentPlan(openWhy: boolean) {
+  instructionsRef.value?.focusPlan({ openWhy })
 }
 
 function stopMotion() {
@@ -108,20 +120,8 @@ defineExpose({ stopMotion })
       @inspect-loan="emit('inspectLoan', $event)"
       @review-minimums="emit('reviewMinimums')"
       @include-all="emit('includeAll')"
-      @preview-full-payoff="simulator.previewFullPayoffFromBudget"
-      @exit-full-payoff="simulator.exitBudgetFullPayoff"
-      @back-to-combined="simulator.selectScenario('combined')"
-    >
-      <template #why>
-        <PaymentRecommendationDetails
-          v-if="activeRecommendation"
-          :recommendation="activeRecommendation"
-          :selected="selected"
-          :ordinals="actionPlan.ordinals"
-          embedded
-        />
-      </template>
-    </PaymentActionCard>
+      @view-plan="viewPaymentPlan"
+    />
 
     <PaymentControls
       ref="controlsRef"
@@ -148,9 +148,28 @@ defineExpose({ stopMotion })
       @submit="simulator.submit"
     />
 
-    <a v-if="loans.length" class="recommendation-jump" href="#action-heading" @click.prevent="focusRecommendation">
-      View recommendation ↑
-    </a>
+    <PaymentInstructionsCard
+      v-if="actionPlan.instructions"
+      ref="instructionsRef"
+      :model="actionPlan.instructions"
+      @inspect-loan="emit('inspectLoan', $event)"
+      @preview-full-payoff="simulator.previewFullPayoffFromBudget"
+      @exit-full-payoff="simulator.exitBudgetFullPayoff"
+      @back-to-combined="simulator.selectScenario('combined')"
+    >
+      <template #why>
+        <PaymentRecommendationDetails
+          v-if="activeRecommendation"
+          :recommendation="activeRecommendation"
+          :selected="selected"
+          :ordinals="actionPlan.ordinals"
+          :explanation="actionPlan.explanation"
+          embedded
+          @inspect-loan="emit('inspectLoan', $event)"
+          @edit-loan="(id, event) => emit('editLoan', id, event)"
+        />
+      </template>
+    </PaymentInstructionsCard>
 
     <LoanTrajectory
       v-if="baselinePortfolio"
@@ -181,22 +200,6 @@ defineExpose({ stopMotion })
   container-name: plan;
   container-type: inline-size;
   min-width: 0;
-}
-
-.recommendation-jump {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--size-touch-target);
-  color: var(--text-link);
-  font-size: var(--font-xs);
-  font-weight: 600;
-  text-underline-offset: 0.2em;
-}
-
-@media (min-width: 64rem) {
-  .recommendation-jump {
-    display: none;
-  }
 }
 
 .plan-comparison {

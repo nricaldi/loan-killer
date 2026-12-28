@@ -6,7 +6,7 @@ import { useLoanStorage } from './useLoanStorage'
 const loan: LoanRecord = {
   id: 'loan-a', name: 'Direct loan', type: 'unsubsidized', fromExample: false,
   principalCents: 100_000, accruedInterestCents: 2_500, annualRatePercent: 5.5,
-  monthlyPaymentCents: 30_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01',
+  monthlyPaymentCents: 30_000, balanceDate: '2025-01-01', nextPaymentDate: '2025-02-01', dueDay: 1,
 }
 
 function memoryStorage(initial: string | null = null) {
