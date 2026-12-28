@@ -263,9 +263,8 @@ function handleWindowPointerCancel(event: PointerEvent) {
   if (wasDragging) emit('dragCancel')
 }
 
-// Non-passive touchmove listener stops iOS Safari's pan-y scroll recognizer
-// from stealing a horizontal drag. Uses the exact same horizontal slope rule
-// as evaluateIntent so no gesture can block scrolling and still be rejected.
+// Non-passive touchmove listener prevents iOS Safari's pan-y scroll recognizer
+// from stealing a locked horizontal drag without suppressing scroll while pending.
 function handleTouchMove(event: TouchEvent) {
   if (gestureState === 'idle' || gestureState === 'rejected') return
   if (event.touches.length !== 1) {
@@ -278,14 +277,8 @@ function handleTouchMove(event: TouchEvent) {
     return
   }
   const touch = event.touches[0]!
-  const dx = touch.clientX - startX
-  const dy = touch.clientY - startY
   const state = evaluateIntent(touch.clientX, touch.clientY)
   if (state === 'dragging' && event.cancelable) {
-    event.preventDefault()
-    return
-  }
-  if (state === 'pending' && Math.hypot(dx, dy) >= 3 && isHorizontalSlope(dx, dy) && event.cancelable) {
     event.preventDefault()
   }
 }

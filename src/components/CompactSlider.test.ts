@@ -233,6 +233,27 @@ describe('CompactSlider', () => {
     wrapper.unmount()
   })
 
+  it('does not prevent scroll during a pending 4px horizontal move followed by a vertical swipe', () => {
+    const steps = buildSliderSteps(100_000)
+    const wrapper = mount(CompactSlider, {
+      props: { valueCents: 0, steps, label: 'Each month amount', disabled: false },
+      attachTo: document.body,
+    })
+    mockTrackRect(wrapper.element as HTMLElement)
+    const el = wrapper.element as HTMLElement
+
+    el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 12 }))
+    const pendingTouch = touchMoveEvent([{ clientX: 54, clientY: 12 }])
+    el.dispatchEvent(pendingTouch)
+    expect(pendingTouch.defaultPrevented).toBe(false)
+
+    const verticalTouch = touchMoveEvent([{ clientX: 54, clientY: 19 }])
+    el.dispatchEvent(verticalTouch)
+    expect(verticalTouch.defaultPrevented).toBe(false)
+    expect(wrapper.emitted('dragStart')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('allows dragging from an above-cap value onto the slider cap while keeping exact origin reversible at the upper edge', () => {
     const steps = buildSliderSteps(10_000_000)
     const wrapper = mount(CompactSlider, {
