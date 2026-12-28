@@ -254,4 +254,29 @@ describe('CompactSlider', () => {
     expect(wrapper.emitted('dragCancel')).toHaveLength(1)
     wrapper.unmount()
   })
+
+  it('cancels active drag when a second finger lands outside the slider and clears pending press on window blur', () => {
+    const steps = buildSliderSteps(100_000)
+    const wrapper = mount(CompactSlider, {
+      props: { valueCents: 0, steps, label: 'Once amount', disabled: false },
+      attachTo: document.body,
+    })
+    mockTrackRect(wrapper.element as HTMLElement, 0, 324)
+    const el = wrapper.element as HTMLElement
+
+    // Pending mouse press cleared on window blur
+    el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'mouse', clientX: 20, clientY: 12 }))
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', clientX: 180, clientY: 12 }))
+    expect(wrapper.emitted('dragStart')).toBeUndefined()
+
+    // Secondary touch pointer landing on window outside the slider cancels active drag
+    el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 2, pointerType: 'touch', clientX: 20, clientY: 12 }))
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 2, pointerType: 'touch', clientX: 80, clientY: 12 }))
+    expect(wrapper.emitted('dragStart')).toHaveLength(1)
+
+    window.dispatchEvent(pointerEvent('pointerdown', { pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 200 }))
+    expect(wrapper.emitted('dragCancel')).toHaveLength(1)
+    wrapper.unmount()
+  })
 })

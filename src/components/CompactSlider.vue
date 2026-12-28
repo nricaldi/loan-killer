@@ -72,6 +72,7 @@ function cancelFrame() {
 function attachWindowPointerListeners() {
   if (windowListenersAttached) return
   windowListenersAttached = true
+  window.addEventListener('pointerdown', handleWindowPointerDown)
   window.addEventListener('pointermove', handleWindowPointerMove)
   window.addEventListener('pointerup', handleWindowPointerUp)
   window.addEventListener('pointercancel', handleWindowPointerCancel)
@@ -80,6 +81,7 @@ function attachWindowPointerListeners() {
 function detachWindowPointerListeners() {
   if (!windowListenersAttached) return
   windowListenersAttached = false
+  window.removeEventListener('pointerdown', handleWindowPointerDown)
   window.removeEventListener('pointermove', handleWindowPointerMove)
   window.removeEventListener('pointerup', handleWindowPointerUp)
   window.removeEventListener('pointercancel', handleWindowPointerCancel)
@@ -200,6 +202,16 @@ function handlePointerDown(event: PointerEvent) {
   attachWindowPointerListeners()
 }
 
+function handleWindowPointerDown(event: PointerEvent) {
+  if (activePointerId === null || event.pointerId === activePointerId) return
+  if (gestureState === 'dragging') {
+    resetGesture()
+    emit('dragCancel')
+  } else {
+    gestureState = 'rejected'
+  }
+}
+
 function handleWindowPointerMove(event: PointerEvent) {
   if (activePointerId !== event.pointerId) return
   if (gestureState === 'idle' || gestureState === 'rejected') return
@@ -316,20 +328,24 @@ function stop() {
   if (wasDragging) emit('dragCancel')
 }
 
-function handleVisibilityOrBlur() {
-  if (gestureState === 'dragging') stop()
+function handleWindowBlur() {
+  if (gestureState !== 'idle') stop()
+}
+
+function handleVisibilityChange() {
+  if (document.hidden && gestureState !== 'idle') stop()
 }
 
 onMounted(() => {
   sliderRef.value?.addEventListener('touchmove', handleTouchMove, { passive: false })
-  window.addEventListener('blur', handleVisibilityOrBlur)
-  document.addEventListener('visibilitychange', handleVisibilityOrBlur)
+  window.addEventListener('blur', handleWindowBlur)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onBeforeUnmount(() => {
   sliderRef.value?.removeEventListener('touchmove', handleTouchMove)
-  window.removeEventListener('blur', handleVisibilityOrBlur)
-  document.removeEventListener('visibilitychange', handleVisibilityOrBlur)
+  window.removeEventListener('blur', handleWindowBlur)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
   resetGesture()
 })
 
