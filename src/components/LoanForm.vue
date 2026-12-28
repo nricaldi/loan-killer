@@ -99,6 +99,9 @@ watch(useClampedDay, (checked) => {
   } else {
     clampedOverrideDay.value = null
     clampedOverrideAnchorDate.value = null
+    if (!dateEdited.value && initialRebasedNextDate.value) {
+      values.nextPaymentDate = initialRebasedNextDate.value
+    }
   }
 })
 
@@ -485,7 +488,7 @@ async function cancelRemoval() {
                 At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate keeps the balance unchanged.
               </template>
               <template v-else-if="guidance && !guidance.zeroInterest">
-                At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate shows the balance growing (~{{ money(guidance.firstPeriodInterestCents) }} {{ guidance.isMonthlyEstimate ? 'estimated monthly' : 'first period' }} interest).
+                At {{ money(validatedLoan!.monthlyPaymentCents) }}/mo, this estimate doesn’t cover about {{ money(guidance.monthlyInterestCents) }}/mo in ongoing interest.<template v-if="!guidance.isMonthlyEstimate"> First period interest is about {{ money(guidance.firstPeriodInterestCents) }}.</template>
               </template>
               <template v-else>
                 {{ minimumWarning.detail }}

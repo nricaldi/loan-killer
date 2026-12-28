@@ -284,7 +284,7 @@ describe('loan management', () => {
     expect(wrapper.findAll('button').filter((button) => button.text() === '+ Add loan')).toHaveLength(1)
     await editLoan()
     expect(wrapper.get('#monthly-payment').classes()).toContain('payment-warning')
-    expect(wrapper.get('#payment-warning').text()).toContain('balance growing')
+    expect(wrapper.get('#payment-warning').text()).toContain('ongoing interest')
     expect(wrapper.get('#payment-warning').text()).toContain('10-year payoff')
     await wrapper.get('#monthly-payment').setValue('200')
     expect(wrapper.find('#payment-warning').exists()).toBe(false)
