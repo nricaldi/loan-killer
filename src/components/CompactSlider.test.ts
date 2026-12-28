@@ -192,6 +192,51 @@ describe('CompactSlider', () => {
     wrapper.unmount()
   })
 
+  it('does not block scrolling on ambiguous diagonal swipes (dx=7, dy=6) that fail the horizontal ratio', () => {
+    const steps = buildSliderSteps(100_000)
+    const wrapper = mount(CompactSlider, {
+      props: { valueCents: 0, steps, label: 'Each month amount', disabled: false },
+      attachTo: document.body,
+    })
+    mockTrackRect(wrapper.element as HTMLElement)
+    const el = wrapper.element as HTMLElement
+
+    el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 50, clientY: 12 }))
+    const diagTouch = touchMoveEvent([{ clientX: 57, clientY: 18 }])
+    el.dispatchEvent(diagTouch)
+    expect(diagTouch.defaultPrevented).toBe(false)
+    expect(wrapper.emitted('dragStart')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('allows dragging from an above-cap value onto the slider cap while keeping exact origin reversible at the upper edge', () => {
+    const steps = buildSliderSteps(10_000_000)
+    const wrapper = mount(CompactSlider, {
+      props: { valueCents: 50_000_000, steps, label: 'Once amount', disabled: false },
+      attachTo: document.body,
+    })
+    // usable = 300px (left 12..312); 88 intervals -> ~3.41px per stop
+    mockTrackRect(wrapper.element as HTMLElement, 0, 324)
+    const el = wrapper.element as HTMLElement
+
+    // Start at thumb center (312px)
+    el.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 312, clientY: 12 }))
+    // Lock drag left (10px left)
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 302, clientY: 12 }))
+    vi.advanceTimersByTime(16)
+    expect(wrapper.emitted('dragStart')).toHaveLength(1)
+
+    // Move to 311px (just inside upper edge, fraction = 299/300 -> rounds to last stop = $100,000 cap!)
+    window.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 311, clientY: 12 }))
+    vi.advanceTimersByTime(16)
+    expect(wrapper.emitted('dragMove')?.at(-1)).toEqual([10_000_000])
+
+    // Return to 312px (rawFraction >= 1) -> restores exact $500,000 origin
+    window.dispatchEvent(pointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 312, clientY: 12 }))
+    expect(wrapper.emitted('dragEnd')?.at(-1)).toEqual([50_000_000, false])
+    wrapper.unmount()
+  })
+
   it('abandons active drag cleanly on secondary pointer (pinch)', () => {
     const steps = buildSliderSteps(100_000)
     const wrapper = mount(CompactSlider, {

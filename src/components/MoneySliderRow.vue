@@ -176,6 +176,7 @@ function handleInputKeydown(event: KeyboardEvent) {
 function cancelLocalPreview() {
   localPreviewCents.value = null
   localPreviewOnly = false
+  sliderRef.value?.stop()
   if (emittedDragging) {
     emittedDragging = false
     emit('dragging', false)
@@ -281,13 +282,15 @@ function discardDraft() {
 }
 
 function stop() {
+  if (localPreviewOnly) {
+    cancelLocalPreview()
+    return
+  }
   sliderRef.value?.stop()
-  if (localPreviewOnly) cancelLocalPreview()
-  else if (emittedDragging) {
+  if (emittedDragging) {
     emittedDragging = false
     emit('dragging', false)
   }
-  discardDraft()
 }
 
 defineExpose({ stop, discardDraft, flushSuppressedBlur })

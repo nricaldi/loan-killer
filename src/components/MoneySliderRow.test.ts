@@ -171,4 +171,78 @@ describe('MoneySliderRow', () => {
     expect(wrapper.emitted('change')).toEqual([['10000', 'nudge']])
     expect(wrapper.emitted('dragging')).toEqual([[true], [false]])
   })
+
+  it('stops the active slider session when an authoritative update invalidates a full-payoff preview', async () => {
+    const wrapper = mount(MoneySliderRow, {
+      props: {
+        id: 'extra-payment-amount',
+        label: 'Once',
+        switchLabel: 'Include one-time payment',
+        sliderLabel: 'Once amount',
+        value: '36296.46',
+        enabled: true,
+        disabled: false,
+        steps: buildSliderSteps(10_000_000),
+        hasFullPayoffQuote: true,
+        goalBusy: false,
+      },
+      attachTo: document.body,
+    })
+
+    const sliderEl = wrapper.get('[role="slider"]').element as HTMLElement
+    const trackWrap = sliderEl.querySelector<HTMLElement>('.slider-track-wrap')!
+    trackWrap.getBoundingClientRect = () => ({
+      left: 0, right: 324, top: 0, bottom: 24, width: 324, height: 24, x: 0, y: 0, toJSON: () => ({}),
+    })
+
+    const down = new Event('pointerdown', { bubbles: true }) as PointerEvent
+    Object.defineProperties(down, { pointerId: { value: 1 }, pointerType: { value: 'touch' }, button: { value: 0 }, clientX: { value: 240 }, clientY: { value: 12 } })
+    sliderEl.dispatchEvent(down)
+
+    const move1 = new Event('pointermove', { bubbles: true }) as PointerEvent
+    Object.defineProperties(move1, { pointerId: { value: 1 }, pointerType: { value: 'touch' }, clientX: { value: 180 }, clientY: { value: 12 } })
+    window.dispatchEvent(move1)
+
+    // External authoritative update invalidates full-payoff quote mid-drag
+    await wrapper.setProps({ hasFullPayoffQuote: false, value: '1000' })
+
+    // Subsequent pointermove/pointerup must NOT emit stale deferred edits
+    const move2 = new Event('pointermove', { bubbles: true }) as PointerEvent
+    Object.defineProperties(move2, { pointerId: { value: 1 }, pointerType: { value: 'touch' }, clientX: { value: 100 }, clientY: { value: 12 } })
+    window.dispatchEvent(move2)
+    const up = new Event('pointerup', { bubbles: true }) as PointerEvent
+    Object.defineProperties(up, { pointerId: { value: 1 }, pointerType: { value: 'touch' }, clientX: { value: 100 }, clientY: { value: 12 } })
+    window.dispatchEvent(up)
+
+    expect(wrapper.emitted('change')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('preserves trailing-decimal draft across stop() so opening the date picker lets blur commit naturally', async () => {
+    const wrapper = mount(MoneySliderRow, {
+      props: {
+        id: 'extra-payment-amount',
+        label: 'Once',
+        switchLabel: 'Include one-time payment',
+        sliderLabel: 'Once amount',
+        value: '500',
+        enabled: true,
+        disabled: false,
+        steps,
+        hasFullPayoffQuote: false,
+        goalBusy: false,
+      },
+    })
+
+    const input = wrapper.get<HTMLInputElement>('#extra-payment-amount')
+    await input.trigger('focus')
+    input.element.value = '123.'
+    await input.trigger('input')
+    expect(wrapper.emitted('change')?.at(-1)).toEqual(['123', 'input'])
+
+    // stop() (called on date picker engage) must NOT discard the focused draft
+    ;(wrapper.vm as unknown as { stop: () => void }).stop()
+    await input.trigger('blur')
+    expect(wrapper.emitted('change')?.at(-1)).toEqual(['123.', 'blur'])
+  })
 })

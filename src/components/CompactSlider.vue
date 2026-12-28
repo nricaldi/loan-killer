@@ -11,7 +11,6 @@ const THUMB_HALF_PX = 12
 const DRAG_THRESHOLD_PX = 6
 const HORIZONTAL_RATIO = 1.25
 const THUMB_HIT_RADIUS_PX = 22
-const ORIGIN_RETURN_PX = 6
 
 const props = withDefaults(defineProps<{
   valueCents: number
@@ -56,7 +55,7 @@ let activePointerType = ''
 let startX = 0
 let startY = 0
 let startCents = 0
-let startIsOffStepOrOverCap = false
+let startIsInRangeOffStep = false
 let grabOffsetPx: number | null = null
 let rafId: number | null = null
 let queuedCents: number | null = null
@@ -110,14 +109,16 @@ function centsForPointer(clientX: number): number {
   const metrics = trackMetrics()
   if (!metrics) return startCents
 
-  // Preserve exact off-step / above-cap origin when thumb returns within tolerance
-  if (startIsOffStepOrOverCap && Math.abs(clientX - startX) <= ORIGIN_RETURN_PX) {
+  // Preserve exact in-range off-step origin when returning within a sub-step tolerance
+  const returnTolerance = Math.min(4, Math.max(1.5, metrics.usable / (props.steps.length * 2)))
+  if (startIsInRangeOffStep && Math.abs(clientX - startX) <= returnTolerance) {
     return startCents
   }
 
   const effectiveX = grabOffsetPx !== null ? clientX - grabOffsetPx : clientX
   const rawFraction = (effectiveX - metrics.left) / metrics.usable
 
+  // Preserve exact above-cap origin at/past the upper endpoint while keeping maxCents reachable inward
   if (startCents > maxCents.value && rawFraction >= 1) {
     return startCents
   }
@@ -146,12 +147,16 @@ function lockDragging() {
   emit('dragStart')
 }
 
+function isHorizontalSlope(dx: number, dy: number): boolean {
+  return Math.abs(dx) >= HORIZONTAL_RATIO * Math.abs(dy)
+}
+
 function evaluateIntent(clientX: number, clientY: number): GestureState {
   if (gestureState !== 'pending') return gestureState
   const dx = clientX - startX
   const dy = clientY - startY
   if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return 'pending'
-  if (Math.abs(dx) < HORIZONTAL_RATIO * Math.abs(dy)) {
+  if (!isHorizontalSlope(dx, dy)) {
     gestureState = 'rejected'
     return 'rejected'
   }
@@ -178,7 +183,7 @@ function handlePointerDown(event: PointerEvent) {
   startX = event.clientX
   startY = event.clientY
   startCents = props.valueCents
-  startIsOffStepOrOverCap = startCents > maxCents.value || !props.steps.includes(startCents)
+  startIsInRangeOffStep = startCents <= maxCents.value && !props.steps.includes(startCents)
   activePointerId = event.pointerId
   activePointerType = event.pointerType
   gestureState = 'pending'
@@ -246,9 +251,8 @@ function handleWindowPointerCancel(event: PointerEvent) {
 }
 
 // Non-passive touchmove listener stops iOS Safari's pan-y scroll recognizer
-// from stealing a horizontal drag. WebKit only honors preventDefault() on the
-// first touchmove, so once movement leans horizontal (|dx| >= |dy|) we prevent
-// scrolling immediately while still waiting for the 6px lock threshold to edit.
+// from stealing a horizontal drag. Uses the exact same horizontal slope rule
+// as evaluateIntent so no gesture can block scrolling and still be rejected.
 function handleTouchMove(event: TouchEvent) {
   if (gestureState === 'idle' || gestureState === 'rejected') return
   if (event.touches.length !== 1) {
@@ -261,13 +265,14 @@ function handleTouchMove(event: TouchEvent) {
     return
   }
   const touch = event.touches[0]!
-  const dx = Math.abs(touch.clientX - startX)
-  const dy = Math.abs(touch.clientY - startY)
-  if (gestureState === 'pending' && dx >= dy && (dx > 0 || dy > 0) && event.cancelable) {
-    event.preventDefault()
-  }
+  const dx = touch.clientX - startX
+  const dy = touch.clientY - startY
   const state = evaluateIntent(touch.clientX, touch.clientY)
   if (state === 'dragging' && event.cancelable) {
+    event.preventDefault()
+    return
+  }
+  if (state === 'pending' && (dx !== 0 || dy !== 0) && isHorizontalSlope(dx, dy) && event.cancelable) {
     event.preventDefault()
   }
 }
