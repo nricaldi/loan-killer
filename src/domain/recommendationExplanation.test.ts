@@ -260,5 +260,17 @@ describe('recommendation explanation engine', () => {
     }).plans['one-time']!
     expect(recInverted.option.loanId).toBe('loan-c')
     expect(explainRecommendationChoice(recInverted, 'one-time')).toBeNull()
+
+    // 3. Equal interest where synthesized comparator finishes earlier must also suppress winner-centric copy (S2).
+    const equalRec = {
+      ...recRoll,
+      option: { ...recRoll.option, interestCents: 173, payoffDate: '2026-01-01' },
+      alternatives: recRoll.alternatives.map((alt) =>
+        alt.loanId === 'b-high'
+          ? { ...alt, interestCents: 173, payoffDate: '2025-12-01' }
+          : alt,
+      ),
+    }
+    expect(explainRecommendationChoice(equalRec, 'one-time')).toBeNull()
   })
 })

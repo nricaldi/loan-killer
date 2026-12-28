@@ -194,6 +194,25 @@ describe('actionPlan presenter', () => {
     expect(oneTimeRollOut.announcement).toContain('Send $10.00 to Loan B today.')
     expect(oneTimeRollOut.announcement).toContain('First redirect · Feb 1, 2025')
     expect(oneTimeRollOut.announcement).toContain('$85.00 to Loan B')
+
+    // S10: Partial final month with unused rollover distinguishes freed, applied, and unused amounts
+    const partialSrc: LoanRecord = { ...loanA, id: 'p-src', name: 'Loan A', principalCents: 5_000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 12_000, nextPaymentDate: '2025-02-01' }
+    const smallDest: LoanRecord = { ...loanB, id: 'p-dst', name: 'Loan B', principalCents: 13_000, accruedInterestCents: 0, annualRatePercent: 0, monthlyPaymentCents: 10_000, nextPaymentDate: '2025-02-01' }
+    const unusedRollRec = recommendPayments([partialSrc, smallDest], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: true },
+    }).plans.monthly!
+    const unusedRollOut = buildActionPlan(baseInput({
+      allSortedLoans: [partialSrc, smallDest],
+      includedLoans: [partialSrc, smallDest],
+      baselinePortfolio: projectPortfolio([partialSrc, smallDest]),
+      activeRecommendation: unusedRollRec,
+      selected: 'monthly',
+    }))
+    expect(unusedRollOut.instructions?.steps?.[0]?.note).toContain('freeing $70.00')
+    expect(unusedRollOut.instructions?.steps?.[0]?.note).toContain('Put $30.00 toward Loan B ($40.00 unused)')
   })
 
   it('derives monthly recipients strictly from firstMonthlyPayments including splits and partial first months', () => {

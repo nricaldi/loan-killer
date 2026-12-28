@@ -319,12 +319,16 @@ function buildRolloverRedirectStep(
   }
 
   let note: string
+  const appliedRollover = firstRedirect.appliedRolloverCents
+  const unusedRollover = firstRedirect.unusedRolloverCents
   if (sources.length === 1 && recipients.length === 1) {
     const src = sources[0]!
     const dest = recipients[0]!
     const srcName = formatLoanName({ id: src.loanId, name: src.loanName }, ordinals)
     if (src.isPartialFinalMonth) {
-      note = `${srcName} needs only ${money(src.scheduledPaidCents)} of its ${money(src.fullMinimumCents)} payment. Put the remaining ${money(firstRedirect.appliedRolloverCents)} toward ${dest.loanName}.`
+      note = unusedRollover > 0
+        ? `${srcName} needs only ${money(src.scheduledPaidCents)} of its ${money(src.fullMinimumCents)} payment, freeing ${money(src.freedCents)}. Put ${money(appliedRollover)} toward ${dest.loanName} (${money(unusedRollover)} unused).`
+        : `${srcName} needs only ${money(src.scheduledPaidCents)} of its ${money(src.fullMinimumCents)} payment. Put the remaining ${money(appliedRollover)} toward ${dest.loanName}.`
       const confirmedNextFull = events.find((ev) =>
         ev.date > firstRedirect.date
         && ev.appliedRolloverCents > 0
@@ -334,11 +338,15 @@ function buildRolloverRedirectStep(
         note += ` Starting ${formatDate(confirmedNextFull.date)}, ${srcName}’s full ${money(src.fullMinimumCents)} payment is available for your remaining loans.`
       }
     } else {
-      note = `${srcName} is paid off. Redirect its ${money(firstRedirect.appliedRolloverCents)} payment toward ${dest.loanName}.`
+      note = unusedRollover > 0
+        ? `${srcName} is paid off, freeing ${money(src.freedCents)}. Redirect ${money(appliedRollover)} toward ${dest.loanName} (${money(unusedRollover)} unused).`
+        : `${srcName} is paid off. Redirect its ${money(appliedRollover)} payment toward ${dest.loanName}.`
     }
   } else {
     // Pooled wording for multiple simultaneous sources or multiple recipients.
-    note = `Put ${money(firstRedirect.appliedRolloverCents)} in freed minimums toward your remaining loans.`
+    note = unusedRollover > 0
+      ? `Put ${money(appliedRollover)} of ${money(firstRedirect.rolloverBudgetCents)} in freed minimums toward your remaining loans (${money(unusedRollover)} unused).`
+      : `Put ${money(appliedRollover)} in freed minimums toward your remaining loans.`
   }
   if (isMixedWithEnteredMonthly) {
     note += ` (Plus ${money(firstRedirect.appliedMonthlyExtraCents)} entered monthly extra on the same date.)`

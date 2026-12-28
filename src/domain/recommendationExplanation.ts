@@ -369,7 +369,7 @@ export function explainRecommendationChoice(
   const comparatorBeatsWinner = (
     (comparatorOption.interestCents !== null && recommendation.option.interestCents === null)
     || (rankingOutcome === 'lower-interest' && interestDeltaCents !== null && interestDeltaCents < 0)
-    || (rankingOutcome === 'same-interest-earlier-payoff' && payoffDaysDelta !== null && payoffDaysDelta < 0)
+    || (interestDeltaCents === 0 && payoffDaysDelta !== null && payoffDaysDelta < 0)
     || (recommendation.payoffBy !== undefined
       && comparatorOption.payoffDate !== null
       && comparatorOption.payoffDate <= recommendation.payoffBy

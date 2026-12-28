@@ -736,7 +736,9 @@ export function reduceSimulator(
       if (card.kind === 'one-time' && changed && nextState.mode.kind === 'full-payoff-goal') {
         nextState = {
           ...nextState,
-          mode: { ...nextState.mode, preFullPayoff: null },
+          mode: after !== null
+            ? { kind: 'regular', recommendations: null, selected: 'one-time' }
+            : { ...nextState.mode, preFullPayoff: null },
         }
       }
       if (wasGoalBusy && !changed) {

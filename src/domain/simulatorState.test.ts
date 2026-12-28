@@ -14,6 +14,7 @@ import {
   selectHasInvalidDraft,
   selectIsComparisonUpdating,
   selectIsGoalBusy,
+  selectRecommendations,
   selectSelectedScenario,
   type SimulatorContext,
   type SimulatorEffect,
@@ -840,5 +841,31 @@ describe('simulatorState reducer', () => {
     expect(state.acceptedGoal).not.toBeNull()
     t = step(state, { type: 'LoansUpdated', loans: [clamped28] }, [clamped28], '2025-02-15')
     expect(t.state.acceptedGoal).toBeNull()
+  })
+
+  it('exits full-payoff-goal on a valid manual lump-sum edit so later monthly extra restores comparison options (S9)', () => {
+    const loans = [loanA, loanB]
+    let state = createSimulatorState(loans, TODAY)
+    let t = step(state, { type: 'GoalRequested', month: '2025-01' }, loans)
+    t = step(t.state, {
+      type: 'GoalResolved',
+      generation: t.state.goalGeneration,
+      result: goalFound(0, TODAY, { oneTimeCents: 152500 }),
+    }, loans)
+    state = t.state
+    expect(state.mode.kind).toBe('full-payoff-goal')
+
+    // Editing lump sum upward exits goal mode into regular spillover recommendations
+    t = step(state, { type: 'AmountEdited', cardId: 1, value: '1600', source: 'input' }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    expect(state.mode.kind).toBe('regular')
+    expect(selectRecommendations(state)?.plans['one-time']?.oneTimePlan.allPaidOffToday).toBe(true)
+
+    // Adding $100/mo produces combined + monthly recommendations for Compare payment options
+    t = step(state, { type: 'AmountEdited', cardId: 2, value: '100', source: 'input' }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    expect(state.mode.kind).toBe('regular')
+    expect(selectRecommendations(state)?.plans.combined).toBeDefined()
+    expect(selectRecommendations(state)?.plans.monthly).toBeDefined()
   })
 })

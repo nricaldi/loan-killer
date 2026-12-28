@@ -8,7 +8,7 @@ import {
   type OneTimePaymentPlan,
   type PlanPreferences,
 } from './oneTimePayment'
-import { effectivePreferences, recommendPayments } from './paymentRecommendations'
+import { effectivePreferences, recommendPaymentsSearch } from './paymentRecommendations'
 import { payoffToday } from './payoffToday'
 import { projectPortfolio, type LoanRecord } from './portfolio'
 import {
@@ -196,7 +196,7 @@ export function* payoffGoalSearch(
     return false
   }
 
-  function verifyAndBuild(cents: number): PayoffGoalOutcome {
+  function* verifyAndBuild(cents: number): Generator<void, PayoffGoalOutcome> {
     if (cents === 0 && request.oneTimeCents === 0 && !effPrefs.rollFreedMinimums) {
       const projection = projectPortfolio(loans)?.projection
       if (projection && projection.status === 'paid-off' && projection.payoffDate <= deadline) {
@@ -210,7 +210,7 @@ export function* payoffGoalSearch(
       }
       return { status: 'not-found' }
     }
-    const plans = recommendPayments(
+    const plans = (yield* recommendPaymentsSearch(
       loans,
       {
         date: request.date,
@@ -220,7 +220,7 @@ export function* payoffGoalSearch(
         preferences: effPrefs,
       },
       () => prepared,
-    ).plans
+    )).plans
     const scenarioId = cents > 0
       ? (request.oneTimeCents > 0 ? 'combined' : 'monthly')
       : (request.oneTimeCents > 0 ? 'one-time' : 'monthly')
@@ -251,7 +251,7 @@ export function* payoffGoalSearch(
   // 4. N === 0 requires a zero-extra check without division.
   if (recurringSlots === 0) {
     const ok = yield* meets(0)
-    return ok ? verifyAndBuild(0) : { status: 'impossible' }
+    return ok ? (yield* verifyAndBuild(0)) : { status: 'impossible' }
   }
 
   // 5. Mathematical zero-interest lower bound L_min; check L_min > limit BEFORE clamping.
@@ -263,8 +263,8 @@ export function* payoffGoalSearch(
   const lMin = rawLowerBound
 
   // 6. Test meets(0) and inclusive meets(lMin) explicitly.
-  if (yield* meets(0)) return verifyAndBuild(0)
-  if (lMin > 0 && (yield* meets(lMin))) return verifyAndBuild(lMin)
+  if (yield* meets(0)) return yield* verifyAndBuild(0)
+  if (lMin > 0 && (yield* meets(lMin))) return yield* verifyAndBuild(lMin)
 
   // 7. Clamped exponential bracket from lMin + binary search.
   let low = lMin
@@ -330,9 +330,10 @@ export function* payoffGoalSearch(
   }
 
   // 8. Bounded downward neighborhood scan for potentially non-monotonic strategies (Snowball / Auto).
-  // Uses a fixed deterministic evaluation budget (DOWNWARD_NEIGHBORHOOD_CENTS + COARSE_PROBE_COUNT)
-  // and guarantees a verified feasible amount meeting goalMonth; at very large scales with narrow
-  // non-monotonic pockets far below the bracket, the verified result may slightly exceed the global minimum.
+  // Uses a fixed deterministic evaluation budget (DOWNWARD_NEIGHBORHOOD_CENTS + COARSE_PROBE_COUNT,
+  // plus at most one bounded binary refinement over [lMin, coarseHit] on a coarse hit) and guarantees
+  // a verified feasible amount meeting goalMonth; at very large scales with narrow non-monotonic
+  // pockets far below the bracket, the verified result may slightly exceed the global minimum.
   const mayBeNonMonotonic = effPrefs.strategy.kind === 'smallest-balance' || effPrefs.strategy.kind === 'auto'
   if (mayBeNonMonotonic && bestFeasible > lMin) {
     const scanFloor = Math.max(lMin, bestFeasible - DOWNWARD_NEIGHBORHOOD_CENTS)
@@ -367,7 +368,7 @@ export function* payoffGoalSearch(
     }
   }
 
-  return verifyAndBuild(bestFeasible)
+  return yield* verifyAndBuild(bestFeasible)
 }
 
 export function monthlyExtraForGoal(loans: readonly LoanRecord[], request: PayoffGoalRequest): PayoffGoalOutcome {
