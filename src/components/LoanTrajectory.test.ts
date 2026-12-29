@@ -156,4 +156,27 @@ describe('unpaid balance projection', () => {
     wrapper.unmount()
   })
 
+  it('pins the chart when tapping a milestone, opens the schedule sheet on demand, and restores focus on close', async () => {
+    const twoLoans: LoanRecord[] = [
+      { ...loans[0]!, id: 'first', name: 'Loan A', principalCents: 60_000, monthlyPaymentCents: 30_000, annualRatePercent: 0 },
+      { ...loans[1]!, id: 'second', name: 'Loan B', principalCents: 150_000, monthlyPaymentCents: 30_000, annualRatePercent: 0 },
+    ]
+    const portfolio = projectPortfolio(twoLoans)!
+    const wrapper = mount(LoanTrajectory, { attachTo: document.body, props: { portfolio } })
+
+    expect(wrapper.find('[data-testid="schedule-dialog"]').exists()).toBe(false)
+    const firstMilestone = wrapper.findAll('.milestone-row')[0]!
+    await firstMilestone.trigger('click')
+    expect(wrapper.get('[data-testid="chart-inspect-header"]').classes()).not.toContain('is-hidden')
+
+    const trigger = wrapper.get('[data-testid="open-schedule-button"]')
+    await trigger.trigger('click')
+    expect(wrapper.find('[data-testid="schedule-dialog"]').exists()).toBe(true)
+
+    await wrapper.get('.schedule-dialog .dialog-close').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="schedule-dialog"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(trigger.element)
+    wrapper.unmount()
+  })
 })

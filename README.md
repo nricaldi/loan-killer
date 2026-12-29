@@ -21,7 +21,7 @@ Use Node.js 22.13+ or 24+ (a current LTS release is recommended). Enter figures 
 
 Cards group amounts for one combined plan: all one-time amounts are paid today, and recurring amounts form one extra monthly budget. The app recommends where to apply those totals. With rollover off, returning both money fields to zero clears the preview. Clearing a tool input immediately counts as zero without a validation error and restores a visible zero on blur. Zero-valued money fields clear on focus without changing the underlying figure and restore zero if left empty.
 
-The dashboard intentionally omits payment-by-payment inspection, schedules, the total-paid chart, and the former bottom detail panels. Calculation assumptions and engine behavior are documented below. Storage failures still surface with recovery actions.
+The balance chart supports touch scrubbing, desktop hover/pinning, and keyboard stepping to inspect exact projected balances at calendar month-ends and payoff dates without leaving the Plan view. For multi-loan portfolios, chronological payoff milestones appear below the chart with truthful freed-minimum rollover notes, and **View payment schedule** opens an on-demand calendar-year/month amortization sheet with per-loan filtering and transaction detail. Calculation assumptions and engine behavior are documented below. Storage failures still surface with recovery actions.
 
 The dashboard treats the entered amounts as current working balances and starts every forecast today. Returning users can update monetary values without editing dates. Optional payment timing controls retain future due dates and roll past dates forward by whole months.
 
