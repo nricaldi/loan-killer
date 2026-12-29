@@ -181,4 +181,24 @@ describe('portfolioBalanceAtDate & chartInspection', () => {
     expect(findStopIndexForRatio(stops, 0.49)).toBe(1)
     expect(findStopIndexForRatio(stops, 0.8)).toBe(2)
   })
+
+  it('generates month-end stops across spans exceeding 1,250 months without a gap', () => {
+    const deferredLoan: LoanRecord = {
+      ...baseLoan,
+      principalCents: 1_100_000,
+      monthlyPaymentCents: 1_000,
+      balanceDate: '2026-01-01',
+      nextPaymentDate: '2055-01-01',
+    }
+    const portfolio = projectPortfolio([deferredLoan])!
+    if (portfolio.projection.status !== 'paid-off') throw new Error('Expected payoff')
+    const model = buildChartModel({
+      balanceDate: '2026-01-01',
+      initialBalanceCents: 1_100_000,
+      baseline: { projection: portfolio.projection, portfolio },
+    })
+    const dates = model.stops.map((s) => s.date)
+    expect(dates).toContain('2140-12-31')
+    expect(dates.at(-1)).toBe(portfolio.projection.payoffDate)
+  })
 })

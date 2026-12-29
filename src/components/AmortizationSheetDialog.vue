@@ -23,7 +23,7 @@ const dialogRef = ref<HTMLDialogElement | null>(null)
 const titleRef = ref<HTMLElement | null>(null)
 const bodyRef = ref<HTMLElement | null>(null)
 
-const selectedScopeId = ref('all')
+const selectedScopeLoanId = ref<string | null>(null)
 const expandedYears = ref<Set<number>>(new Set())
 const expandedMonths = ref<Set<string>>(new Set())
 
@@ -36,7 +36,7 @@ const schedule = computed(() =>
     recurringExtraEvents: props.recurringExtraEvents,
     oneTimeLoanOrder: props.oneTimeLoanOrder,
     ordinals: props.ordinals,
-    scopeId: selectedScopeId.value,
+    scopeLoanId: selectedScopeLoanId.value,
     pinnedDate: props.pinnedDate,
     targetDate: props.targetDate,
   }),
@@ -97,7 +97,7 @@ function scrollTargetMonthIntoView() {
 
 watch(() => props.open, async (isOpen) => {
   if (isOpen) {
-    selectedScopeId.value = 'all'
+    selectedScopeLoanId.value = null
     seedExpandedState()
     lockBodyScroll()
     await nextTick()
@@ -117,12 +117,18 @@ watch(() => props.open, async (isOpen) => {
   }
 }, { immediate: true })
 
-watch(selectedScopeId, async () => {
+watch(selectedScopeLoanId, async () => {
   if (!props.open) return
   seedExpandedState()
   await nextTick()
   scrollTargetMonthIntoView()
 })
+
+function handleScopeChange(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const option = schedule.value.scopeOptions[select.selectedIndex]
+  selectedScopeLoanId.value = option ? option.id : null
+}
 
 function toggleYear(year: number) {
   const next = new Set(expandedYears.value)
@@ -193,14 +199,15 @@ onBeforeUnmount(() => {
         <label v-if="schedule.scopeOptions.length > 1" class="scope-field">
           <span class="sr-only">Filter schedule by loan</span>
           <select
-            v-model="selectedScopeId"
             class="scope-select"
+            :value="selectedScopeLoanId ?? ''"
             data-testid="schedule-loan-filter"
+            @change="handleScopeChange"
           >
             <option
-              v-for="option in schedule.scopeOptions"
-              :key="option.id"
-              :value="option.id"
+              v-for="(option, index) in schedule.scopeOptions"
+              :key="option.id ?? `all-${index}`"
+              :value="option.id ?? ''"
             >
               {{ option.label }}
             </option>
@@ -287,7 +294,7 @@ onBeforeUnmount(() => {
                 <div v-if="month.isSingleEvent" class="month-row month-row-static">
                   <div class="month-main">
                     <div class="month-title">
-                      {{ formatDate(month.events[0]!.date) }}<template v-if="schedule.scopeId === 'all' && schedule.scopeOptions.length > 1"> · {{ month.events[0]!.loanName }}</template>
+                      {{ formatDate(month.events[0]!.date) }}<template v-if="schedule.scopeLoanId === null && schedule.scopeOptions.length > 1"> · {{ month.events[0]!.loanName }}</template>
                     </div>
                     <div class="month-sub">
                       {{ month.events[0]!.kindLabel }} · Principal {{ money(month.events[0]!.principalPaidCents) }} · Interest {{ money(month.events[0]!.interestPaidCents) }}
@@ -336,7 +343,7 @@ onBeforeUnmount(() => {
                     >
                       <div class="event-left">
                         <div class="event-title">
-                          {{ formatDate(ev.date) }}<template v-if="schedule.scopeId === 'all'"> · {{ ev.loanName }}</template>
+                          {{ formatDate(ev.date) }}<template v-if="schedule.scopeLoanId === null"> · {{ ev.loanName }}</template>
                         </div>
                         <div class="event-meta">
                           {{ ev.kindLabel }} · Principal {{ money(ev.principalPaidCents) }} · Interest {{ money(ev.interestPaidCents) }}
@@ -348,7 +355,7 @@ onBeforeUnmount(() => {
                       <div class="event-right">
                         <div class="event-paid">{{ money(ev.paymentCents) }}</div>
                         <div class="event-balance">
-                          {{ ev.paidOffLoan ? 'Loan paid off' : (schedule.scopeId === 'all' ? `Loan left ${money(ev.loanBalanceAfterCents)}` : money(ev.loanBalanceAfterCents)) }}
+                          {{ ev.paidOffLoan ? 'Loan paid off' : (schedule.scopeLoanId === null ? `Loan left ${money(ev.loanBalanceAfterCents)}` : money(ev.loanBalanceAfterCents)) }}
                         </div>
                       </div>
                     </div>

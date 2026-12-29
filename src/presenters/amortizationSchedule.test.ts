@@ -109,13 +109,24 @@ describe('buildAmortizationSchedule', () => {
       portfolio,
       recurringExtraEvents: [],
       ordinals: computeDuplicateOrdinals(loans),
-      scopeId: 'loan-b',
+      scopeLoanId: 'loan-b',
       pinnedDate: '2026-03-31',
     })
-    expect(view.scopeId).toBe('loan-b')
+    expect(view.scopeLoanId).toBe('loan-b')
     expect(view.scopeLabel).toBe('Federal Loan #2')
     expect(view.years.every((y) => y.months.every((m) => m.events.every((e) => e.loanId === 'loan-b')))).toBe(true)
     expect(view.summaryHeading).toBe('Through Mar 31, 2026')
+
+    // A loan literally named with id "all" does not collide with the null all-loans scope
+    const allIdPortfolio = projectPortfolio([{ ...loanA, id: 'all', name: 'Special Loan' }, loanB])!
+    const allIdView = buildAmortizationSchedule({
+      portfolio: allIdPortfolio,
+      recurringExtraEvents: [],
+      ordinals: {},
+      scopeLoanId: 'all',
+    })
+    expect(allIdView.scopeLoanId).toBe('all')
+    expect(allIdView.years.every((y) => y.months.every((m) => m.events.every((e) => e.loanId === 'all')))).toBe(true)
   })
 
   it('orders same-day recurring spillover allocations by engine allocation order rather than loan ID', () => {

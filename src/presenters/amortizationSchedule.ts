@@ -48,7 +48,7 @@ export interface ScheduleYearGroup {
 }
 
 export interface ScheduleScopeOption {
-  readonly id: string // 'all' or loanId
+  readonly id: string | null // null = all loans, string = loanId
   readonly label: string
 }
 
@@ -60,7 +60,7 @@ export interface ScheduleOpenTarget {
 }
 
 export interface AmortizationScheduleView {
-  readonly scopeId: string
+  readonly scopeLoanId: string | null
   readonly scopeLabel: string
   readonly scopeOptions: readonly ScheduleScopeOption[]
   readonly years: readonly ScheduleYearGroup[]
@@ -81,7 +81,7 @@ export interface BuildAmortizationScheduleInput {
   readonly recurringExtraEvents: readonly RecurringExtraEvent[]
   readonly oneTimeLoanOrder?: readonly string[]
   readonly ordinals: Record<string, number>
-  readonly scopeId?: string
+  readonly scopeLoanId?: string | null
   readonly pinnedDate?: string | null
   readonly targetDate?: string | null
 }
@@ -148,13 +148,13 @@ function describeRecurringFunding(
 export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput): AmortizationScheduleView {
   const { portfolio, recurringExtraEvents, ordinals } = input
   const validScopeIds = new Set(portfolio.loans.map(({ loan }) => loan.id))
-  const scopeId = input.scopeId && input.scopeId !== 'all' && validScopeIds.has(input.scopeId)
-    ? input.scopeId
-    : 'all'
+  const scopeLoanId = input.scopeLoanId !== undefined && input.scopeLoanId !== null && validScopeIds.has(input.scopeLoanId)
+    ? input.scopeLoanId
+    : null
 
   const scopeOptions: ScheduleScopeOption[] = portfolio.loans.length > 1
     ? [
-        { id: 'all', label: `All loans (${portfolio.loans.length})` },
+        { id: null, label: `All loans (${portfolio.loans.length})` },
         ...portfolio.loans.map(({ loan }) => ({
           id: loan.id,
           label: formatLoanName(loan, ordinals),
@@ -165,9 +165,9 @@ export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput)
         label: formatLoanName(loan, ordinals),
       }))
 
-  const activeScopeLoan = scopeId === 'all'
+  const activeScopeLoan = scopeLoanId === null
     ? null
-    : portfolio.loans.find(({ loan }) => loan.id === scopeId) ?? null
+    : portfolio.loans.find(({ loan }) => loan.id === scopeLoanId) ?? null
   const scopeLabel = activeScopeLoan
     ? formatLoanName(activeScopeLoan.loan, ordinals)
     : portfolio.loans.length === 1
@@ -183,7 +183,7 @@ export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput)
   let eventCounter = 0
 
   for (const { loan, projection } of portfolio.loans) {
-    if (scopeId !== 'all' && loan.id !== scopeId) continue
+    if (scopeLoanId !== null && loan.id !== scopeLoanId) continue
     const loanName = formatLoanName(loan, ordinals)
     for (const payment of projection.schedule) {
       // Filter out zero-dollar pseudo-payments (e.g. 1,200 $0 rows on zero-minimum loans).
@@ -287,7 +287,7 @@ export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput)
     totalInterestCents += monthInterest
 
     const lastEvent = events[events.length - 1]!
-    const balanceAfterCents = scopeId === 'all'
+    const balanceAfterCents = scopeLoanId === null
       ? portfolioBalanceAtDate(portfolio, lastEvent.date)
       : lastEvent.loanBalanceAfterCents
 
@@ -339,7 +339,7 @@ export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput)
   let summaryBalanceCents: number | null
 
   if (effectivePinnedDate) {
-    const cumulative = portfolioCumulativePaidAtDate(portfolio, effectivePinnedDate, scopeId === 'all' ? null : scopeId)
+    const cumulative = portfolioCumulativePaidAtDate(portfolio, effectivePinnedDate, scopeLoanId)
     summaryHeading = `Through ${formatDate(effectivePinnedDate)}`
     summaryPrincipalCents = cumulative.principalPaidCents
     summaryInterestCents = cumulative.interestPaidCents
@@ -400,7 +400,7 @@ export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput)
   }
 
   return {
-    scopeId,
+    scopeLoanId,
     scopeLabel,
     scopeOptions,
     years,

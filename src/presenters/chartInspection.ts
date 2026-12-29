@@ -257,7 +257,12 @@ export function buildChartModel(input: ChartModelInput): ChartModel {
 
   // Calendar month-ends anchored with day 31 via addMonths (handles leap years & Feb->Mar 31).
   if (rawSpanDays > 0) {
-    for (let monthIndex = 0; monthIndex <= 1250; monthIndex++) {
+    const startYear = Number(balanceDate.slice(0, 4))
+    const startMonth = Number(balanceDate.slice(5, 7))
+    const endYear = Number(endDate.slice(0, 4))
+    const endMonth = Number(endDate.slice(5, 7))
+    const monthSpan = Math.max(0, (endYear - startYear) * 12 + (endMonth - startMonth))
+    for (let monthIndex = 0; monthIndex <= monthSpan; monthIndex++) {
       const monthEnd = addMonths(balanceDate, monthIndex, 31)
       if (monthEnd > endDate) break
       if (monthEnd >= balanceDate) stopDateSet.add(monthEnd)
