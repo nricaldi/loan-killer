@@ -159,7 +159,15 @@ function pathFor(data: readonly { x: number; y: number }[]): string {
     const point = data[index]!
     const prev = simplified.at(-1)
     const next = data[index + 1]
-    if (prev && next && prev.y === point.y && point.y === next.y) continue
+    if (prev && next) {
+      // Skip collinear flat interior points.
+      if (prev.y === point.y && point.y === next.y) continue
+      // Skip sub-pixel interior micro-steps (e.g. a milestone 1–2 days before month-end)
+      // while always preserving vertical drops (prev.x === point.x) and zero-hits.
+      if (prev.x !== point.x && point.y < height && Math.abs(point.x - prev.x) < 2 && Math.abs(point.y - prev.y) < 2) {
+        continue
+      }
+    }
     simplified.push(point)
   }
   return simplified.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ')
@@ -900,8 +908,8 @@ svg {
 
 .projection-line {
   stroke: var(--text-placeholder);
-  stroke-width: 2.5;
-  stroke-dasharray: 3 5;
+  stroke-width: 2;
+  stroke-dasharray: 4 5;
   stroke-linejoin: round;
   stroke-linecap: round;
 }

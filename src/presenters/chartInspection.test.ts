@@ -201,4 +201,24 @@ describe('portfolioBalanceAtDate & chartInspection', () => {
     expect(dates).toContain('2140-12-31')
     expect(dates.at(-1)).toBe(portfolio.projection.payoffDate)
   })
+
+  it('draws smooth post-payment curves on multi-year schedules without per-month staircase vertices', () => {
+    const tenYearLoan: LoanRecord = {
+      ...baseLoan,
+      principalCents: 485_400,
+      annualRatePercent: 5.0,
+      monthlyPaymentCents: 5_200,
+      balanceDate: '2026-12-01',
+      nextPaymentDate: '2026-12-29',
+    }
+    const portfolio = projectPortfolio([tenYearLoan])!
+    const model = buildChartModel({
+      balanceDate: '2026-12-01',
+      initialBalanceCents: 485_400,
+      baseline: { projection: portfolio.projection, portfolio },
+    })
+    // No duplicate same-date stair-step vertices after day 0 when there is no one-time payment
+    const postDayZeroDates = model.baselinePoints.slice(1).map((p) => p.date)
+    expect(new Set(postDayZeroDates).size).toBe(postDayZeroDates.length)
+  })
 })

@@ -176,6 +176,23 @@ function collectPaymentSumsByDate(series: ChartSeriesInput, maxDate: string): Ma
   return sums
 }
 
+function collectOneTimeSumsByDate(series: ChartSeriesInput, maxDate: string): Map<string, number> {
+  const sums = new Map<string, number>()
+  const collect = (schedule: readonly Payment[]) => {
+    for (const payment of schedule) {
+      if (payment.date > maxDate) break
+      if (payment.paymentCents <= 0 || payment.kind !== 'extra') continue
+      sums.set(payment.date, (sums.get(payment.date) ?? 0) + payment.paymentCents)
+    }
+  }
+  if (series.portfolio) {
+    for (const { projection } of series.portfolio.loans) collect(projection.schedule)
+  } else {
+    collect(series.projection.schedule)
+  }
+  return sums
+}
+
 function buildSeriesCurvePoints(
   series: ChartSeriesInput,
   balanceDate: string,
@@ -184,7 +201,7 @@ function buildSeriesCurvePoints(
   extendZeroToDate: string | null,
 ): ChartPoint[] {
   const seriesEnd = seriesLastDate(series, balanceDate)
-  const paymentSums = collectPaymentSumsByDate(series, seriesEnd)
+  const oneTimeSums = collectOneTimeSumsByDate(series, seriesEnd)
   const keyDateSet = new Set<string>([balanceDate, seriesEnd])
 
   for (const date of stopDates) {
@@ -192,22 +209,9 @@ function buildSeriesCurvePoints(
       keyDateSet.add(date)
     }
   }
-
-  // Include every actual payment date when reasonable; on very dense multi-decade
-  // staggered-due-date portfolios (> 600 unique payment dates), keep all stops plus
-  // any extra/one-time dates so SVG path size stays bounded while staying exact at every stop.
-  if (paymentSums.size <= 600) {
-    for (const date of paymentSums.keys()) {
-      if (date >= balanceDate && date <= seriesEnd) {
-        keyDateSet.add(date)
-      }
-    }
-  } else {
-    for (const payment of series.projection.schedule) {
-      if (payment.date > seriesEnd) break
-      if (payment.paymentCents > 0 && payment.kind !== 'scheduled' && payment.date >= balanceDate) {
-        keyDateSet.add(payment.date)
-      }
+  for (const date of oneTimeSums.keys()) {
+    if (date >= balanceDate && date <= seriesEnd) {
+      keyDateSet.add(date)
     }
   }
 
@@ -216,7 +220,6 @@ function buildSeriesCurvePoints(
 
   for (const date of keyDates) {
     const postBalance = seriesBalanceAtDate(series, initialBalanceCents, date)
-    const paidOnDate = paymentSums.get(date) ?? 0
 
     if (date === balanceDate) {
       if (postBalance !== initialBalanceCents) {
@@ -225,13 +228,17 @@ function buildSeriesCurvePoints(
       continue
     }
 
-    if (paidOnDate > 0) {
-      const preBalance = postBalance + paidOnDate
+    // Draw vertical drop pairs only for one-time lump-sum payments; keep scheduled
+    // multi-month amortization curves smooth so dashed/solid lines don't stair-step.
+    const oneTimePaid = oneTimeSums.get(date) ?? 0
+    if (oneTimePaid > 0) {
+      const preBalance = postBalance + oneTimePaid
       const prev = points.at(-1)
       if (!prev || prev.date !== date || prev.balanceCents !== preBalance) {
         points.push({ date, balanceCents: preBalance })
       }
     }
+
     const prev = points.at(-1)
     if (!prev || prev.date !== date || prev.balanceCents !== postBalance) {
       points.push({ date, balanceCents: postBalance })
