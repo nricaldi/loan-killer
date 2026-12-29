@@ -112,16 +112,18 @@ watch(() => [props.balanceDate, props.projection, props.comparison?.projection] 
 
 const pinnedStopIndex = computed(() => {
   const target = internalPinnedDate.value
-  if (!target || !model.value.isInteractive) return null
+  if (!target || model.value.stops.length === 0) return null
   const exact = model.value.stops.findIndex((stop) => stop.date === target)
   if (exact >= 0) return exact
   return findNearestStopIndex(model.value.stops, target, 1)
 })
 
 const activeStopIndex = computed(() => {
-  if (!model.value.isInteractive) return null
-  if (dragIndex.value !== null) return dragIndex.value
-  if (hoverIndex.value !== null && pinnedStopIndex.value === null) return hoverIndex.value
+  if (model.value.stops.length === 0) return null
+  if (model.value.isInteractive) {
+    if (dragIndex.value !== null) return dragIndex.value
+    if (hoverIndex.value !== null && pinnedStopIndex.value === null) return hoverIndex.value
+  }
   return pinnedStopIndex.value
 })
 
@@ -287,6 +289,8 @@ function jumpMonths(months: number) {
 
 async function clearInspection(restoreFocus = false) {
   const clearHadFocus = document.activeElement === clearBtnRef.value
+  priorPinnedBeforeDrag = null
+  scrub.reset()
   hoverIndex.value = null
   dragIndex.value = null
   setPinnedDate(null)

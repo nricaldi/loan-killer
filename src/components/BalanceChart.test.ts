@@ -163,17 +163,23 @@ describe('payoff comparison chart', () => {
     wrapper.unmount()
   })
 
-  it('disables slider interaction when the shared domain has only a single date', () => {
+  it('disables slider interaction on a single-date domain while still honoring and clearing an explicit pin', async () => {
     const sameDay = projectLoan({ ...loan, monthlyPaymentCents: 102_500, nextPaymentDate: loan.balanceDate })
     const wrapper = mount(BalanceChart, {
       props: {
         balanceDate: loan.balanceDate,
         initialBalanceCents: 102_500,
         projection: sameDay,
+        pinnedDate: loan.balanceDate,
       },
     })
     expect(wrapper.get('[data-testid="balance-chart-plot"]').attributes('role')).toBeUndefined()
     expect(wrapper.find('.explore-cue').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="chart-inspect-header"]').classes()).not.toContain('is-hidden')
+    expect(wrapper.get('[data-testid="chart-inspect-primary"]').text()).toBe('$0.00')
+
+    await wrapper.get('[data-testid="chart-clear-selection"]').trigger('click')
+    expect(wrapper.emitted('update:pinnedDate')?.at(-1)).toEqual([null])
     wrapper.unmount()
   })
 })
