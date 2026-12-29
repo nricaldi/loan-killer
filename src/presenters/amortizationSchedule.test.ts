@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest'
+import { recommendPayments } from '../domain/paymentRecommendations'
+import { projectPortfolio, type LoanRecord } from '../domain/portfolio'
+import { computeDuplicateOrdinals } from './actionPlan'
+import { buildAmortizationSchedule } from './amortizationSchedule'
+
+const loanA: LoanRecord = {
+  id: 'loan-a',
+  fromExample: false,
+  name: 'Federal Loan',
+  type: 'subsidized',
+  principalCents: 100_000,
+  accruedInterestCents: 0,
+  annualRatePercent: 6.0,
+  monthlyPaymentCents: 25_000,
+  balanceDate: '2026-01-01',
+  nextPaymentDate: '2026-01-01',
+}
+
+const loanB: LoanRecord = {
+  id: 'loan-b',
+  fromExample: false,
+  name: 'Federal Loan',
+  type: 'unsubsidized',
+  principalCents: 200_000,
+  accruedInterestCents: 0,
+  annualRatePercent: 4.5,
+  monthlyPaymentCents: 20_000,
+  balanceDate: '2026-01-01',
+  nextPaymentDate: '2026-01-15',
+}
+
+describe('buildAmortizationSchedule', () => {
+  it('filters out 1,200 zero-dollar pseudo-payments on zero-minimum loans', () => {
+    const zeroLoan: LoanRecord = { ...loanA, monthlyPaymentCents: 0, nextPaymentDate: '2026-02-01' }
+    const portfolio = projectPortfolio([zeroLoan])!
+    expect(portfolio.loans[0]!.projection.schedule.length).toBe(1200)
+
+    const view = buildAmortizationSchedule({
+      portfolio,
+      recurringExtraEvents: [],
+      ordinals: {},
+    })
+    expect(view.totalTransactions).toBe(0)
+    expect(view.years).toHaveLength(0)
+  })
+
+  it('preserves execution order (one-time -> minimum -> extra) and never double-counts rollover', () => {
+    const loans = [loanA, loanB]
+    const rec = recommendPayments(loans, {
+      oneTimeCents: 20_000,
+      extraMonthlyCents: 10_000,
+      date: '2026-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: true },
+    }).plans.combined!
+
+    const portfolio = rec.result.scenarios.find((s) => s.id === 'combined')!.portfolio
+    const view = buildAmortizationSchedule({
+      portfolio,
+      recurringExtraEvents: rec.recurringExtraEvents,
+      ordinals: computeDuplicateOrdinals(loans),
+    })
+
+    const jan2026 = view.years[0]!.months[0]!
+    expect(jan2026.key).toBe('2026-01')
+    expect(jan2026.isSingleEvent).toBe(false)
+    // On Jan 1: one-time (phase 0) -> scheduled minimum (phase 1) -> monthly extra (phase 2)
+    const jan1Events = jan2026.events.filter((ev) => ev.date === '2026-01-01')
+    expect(jan1Events.map((ev) => ev.phase)).toEqual([0, 1, 2])
+
+    // Total payments across schedule equals portfolio totalPaymentsCents (rollover not double-counted)
+    if (portfolio.projection.status !== 'paid-off') throw new Error('Expected paid off')
+    expect(view.totalPaidCents).toBe(portfolio.projection.totalPaymentsCents)
+    expect(view.totalPrincipalCents + view.totalInterestCents).toBe(view.totalPaidCents)
+  })
+
+  it('flattens single-payment months and keeps multi-payment months expandable', () => {
+    const singleLoan: LoanRecord = { ...loanA, nextPaymentDate: '2026-02-01' }
+    const portfolio = projectPortfolio([singleLoan])!
+    const view = buildAmortizationSchedule({
+      portfolio,
+      recurringExtraEvents: [],
+      ordinals: {},
+    })
+    expect(view.years[0]!.months[0]!.isSingleEvent).toBe(true)
+    expect(view.years[0]!.months[0]!.events).toHaveLength(1)
+  })
+
+  it('opens final payment month with a paid-off notice when inspecting a date after payoff', () => {
+    const singleLoan: LoanRecord = { ...loanA, nextPaymentDate: '2026-02-01' }
+    const portfolio = projectPortfolio([singleLoan])!
+    const view = buildAmortizationSchedule({
+      portfolio,
+      recurringExtraEvents: [],
+      ordinals: {},
+      pinnedDate: '2030-05-31',
+    })
+    const lastYear = view.years.at(-1)!
+    const lastMonth = lastYear.months.at(-1)!
+    expect(view.openTarget.year).toBe(lastYear.year)
+    expect(view.openTarget.monthKey).toBe(lastMonth.key)
+    expect(view.openTarget.postPayoffNotice).toContain('Your plan was paid off on')
+  })
+
+  it('supports filtering by individual loan while preserving pinned date', () => {
+    const loans = [loanA, loanB]
+    const portfolio = projectPortfolio(loans)!
+    const view = buildAmortizationSchedule({
+      portfolio,
+      recurringExtraEvents: [],
+      ordinals: computeDuplicateOrdinals(loans),
+      scopeId: 'loan-b',
+      pinnedDate: '2026-03-31',
+    })
+    expect(view.scopeId).toBe('loan-b')
+    expect(view.scopeLabel).toBe('Federal Loan #2')
+    expect(view.years.every((y) => y.months.every((m) => m.events.every((e) => e.loanId === 'loan-b')))).toBe(true)
+    expect(view.summaryHeading).toBe('Through Mar 31, 2026')
+  })
+})
