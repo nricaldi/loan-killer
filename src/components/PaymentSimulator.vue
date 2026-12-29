@@ -29,6 +29,7 @@ const emit = defineEmits<{
 
 const controlsRef = ref<InstanceType<typeof PaymentControls> | null>(null)
 const instructionsRef = ref<InstanceType<typeof PaymentInstructionsCard> | null>(null)
+const trajectoryRef = ref<InstanceType<typeof LoanTrajectory> | null>(null)
 
 async function focusFirstError() {
   await nextTick()
@@ -72,6 +73,7 @@ const {
   isUpdating,
   canReset,
   previewData,
+  trajectoryComparison,
   baselinePortfolio,
   goalAnchor,
   goalMaxMonths,
@@ -112,6 +114,7 @@ function viewPaymentPlan(openWhy: boolean) {
 
 function stopMotion() {
   controlsRef.value?.stop()
+  trajectoryRef.value?.stopMotion()
   simulator.stopMotion()
 }
 
@@ -183,8 +186,10 @@ defineExpose({ stopMotion })
 
     <LoanTrajectory
       v-if="baselinePortfolio"
+      ref="trajectoryRef"
       :portfolio="baselinePortfolio"
-      :comparison="previewData"
+      :comparison="trajectoryComparison"
+      :ordinals="actionPlan.ordinals"
       :stale-reason="chartStaleReason"
     />
 

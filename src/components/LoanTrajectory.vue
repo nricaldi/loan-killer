@@ -1,19 +1,52 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import type { PortfolioProjection } from '../domain/portfolio'
+import { computed, nextTick, ref, watch } from 'vue'
 import { balanceWindow } from '../domain/balanceWindow'
 import { addMonths } from '../domain/dates'
-import { money } from '../format'
+import type { PortfolioProjection } from '../domain/portfolio'
+import type { RecurringExtraEvent } from '../domain/recurringPayments'
+import { formatDate, money } from '../format'
+import { buildPayoffMilestonesView } from '../presenters/payoffMilestonesView'
+import AmortizationSheetDialog from './AmortizationSheetDialog.vue'
 import BalanceChart from './BalanceChart.vue'
+import PayoffMilestones from './PayoffMilestones.vue'
 
-const props = defineProps<{
+export interface TrajectoryComparisonInput {
+  readonly portfolio: PortfolioProjection
+  readonly label: string
+  readonly recurringExtraEvents?: readonly RecurringExtraEvent[]
+  readonly appliedOneTimeDate?: string | null
+  readonly rollFreedMinimums?: boolean
+  readonly isFullPayoff?: boolean
+}
+
+const props = withDefaults(defineProps<{
   portfolio: PortfolioProjection
-  comparison?: { portfolio: PortfolioProjection; label: string } | null
+  comparison?: TrajectoryComparisonInput | null
+  ordinals?: Record<string, number>
   staleReason?: string
-}>()
+}>(), {
+  comparison: null,
+  ordinals: () => ({}),
+  staleReason: undefined,
+})
+
+const chartPanelRef = ref<HTMLElement | null>(null)
+const chartRef = ref<InstanceType<typeof BalanceChart> | null>(null)
+const scheduleTriggerRef = ref<HTMLButtonElement | null>(null)
+
+const pinnedDate = ref<string | null>(null)
+const scheduleOpen = ref(false)
+const scheduleTargetDate = ref<string | null>(null)
+let returnFocusEl: HTMLElement | null = null
+
+watch(() => [props.portfolio, props.comparison?.portfolio] as const, () => {
+  pinnedDate.value = null
+})
+
 const paidOffProjection = computed(() => props.portfolio.projection.status === 'paid-off' ? props.portfolio.projection : null)
 const comparisonPaid = computed(() => props.comparison?.portfolio.projection.status === 'paid-off' ? props.comparison.portfolio.projection : null)
-const current = computed(() => props.comparison?.portfolio.projection ?? props.portfolio.projection)
+const effectivePortfolio = computed(() => props.comparison?.portfolio ?? props.portfolio)
+const current = computed(() => effectivePortfolio.value.projection)
 const currentPaid = computed(() => current.value.status === 'paid-off' ? current.value : null)
 const balanceCents = computed(() => props.portfolio.principalCents + props.portfolio.accruedInterestCents)
 const interestSaved = computed(() => paidOffProjection.value && currentPaid.value
@@ -47,12 +80,91 @@ const horizonMonths = computed(() => {
   }
   return 600
 })
+
 const horizon = computed(() => horizonMonths.value ? addMonths(props.portfolio.balanceDate, horizonMonths.value) : undefined)
 const horizonLabel = computed(() => horizonMonths.value ? formatHorizon(horizonMonths.value) : '')
 const baseline = computed(() => balanceWindow(props.portfolio, horizon.value))
 const chartComparison = computed(() => props.comparison ? {
-  ...balanceWindow(props.comparison.portfolio, horizon.value), label: props.comparison.label,
+  ...balanceWindow(props.comparison.portfolio, horizon.value),
+  label: props.comparison.label,
+  portfolio: props.comparison.portfolio,
 } : undefined)
+
+const chartEndDate = computed(() => {
+  const candidates = [
+    baseline.value.endPoint?.date,
+    baseline.value.projection.schedule.at(-1)?.date,
+    chartComparison.value?.endPoint?.date,
+    chartComparison.value?.projection.schedule.at(-1)?.date,
+  ].filter((date): date is string => Boolean(date))
+  return candidates.sort().at(-1) ?? props.portfolio.balanceDate
+})
+
+const recurringExtraEvents = computed(() => props.comparison?.recurringExtraEvents ?? [])
+
+const milestonesView = computed(() =>
+  buildPayoffMilestonesView({
+    effectivePortfolio: effectivePortfolio.value,
+    baselinePortfolio: props.portfolio,
+    recurringExtraEvents: recurringExtraEvents.value,
+    rollFreedMinimums: Boolean(props.comparison?.rollFreedMinimums),
+    ordinals: props.ordinals,
+    chartEndDate: chartEndDate.value,
+  }),
+)
+
+const inWindowMilestoneDates = computed(() =>
+  (milestonesView.value?.items ?? [])
+    .filter((item) => item.inWindow)
+    .map((item) => item.date),
+)
+
+const scheduleTriggerCue = computed(() =>
+  pinnedDate.value ? `Jump to ${formatDate(pinnedDate.value, true)}` : '',
+)
+
+function scrollChartIntoViewIfNeeded() {
+  const panel = chartPanelRef.value
+  if (!panel) return
+  const rect = panel.getBoundingClientRect()
+  const stickyClearance = 64
+  const viewportHeight = window.innerHeight || 0
+  if (viewportHeight > 0 && rect.top >= stickyClearance && rect.bottom <= viewportHeight) {
+    return
+  }
+  try {
+    const prefersReduced = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    panel.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'nearest' })
+  } catch {
+    /* Ignore unimplemented jsdom scrollIntoView. */
+  }
+}
+
+function handleSelectInWindowMilestone(date: string) {
+  pinnedDate.value = date
+  scrollChartIntoViewIfNeeded()
+}
+
+function openSchedule(targetDate: string | null = null, triggerEl: HTMLElement | null = null) {
+  returnFocusEl = triggerEl ?? scheduleTriggerRef.value
+  scheduleTargetDate.value = targetDate
+  scheduleOpen.value = true
+}
+
+async function closeSchedule() {
+  scheduleOpen.value = false
+  scheduleTargetDate.value = null
+  await nextTick()
+  returnFocusEl?.focus({ preventScroll: true })
+  returnFocusEl = null
+}
+
+function stopMotion() {
+  chartRef.value?.stopMotion()
+}
+
+defineExpose({ stopMotion })
 </script>
 
 <template>
@@ -84,18 +196,100 @@ const chartComparison = computed(() => props.comparison ? {
       </section>
     </div>
 
-    <div class="panel chart-panel">
-      <BalanceChart :balance-date="portfolio.balanceDate" :initial-balance-cents="balanceCents" :projection="baseline.projection" :end-point="baseline.endPoint" label="Minimum payments" :comparison="chartComparison" :payoff-date="currentPaid?.payoffDate" :baseline-payoff-date="paidOffProjection?.payoffDate" />
-      <p v-if="horizon" class="horizon-note">Showing the first {{ horizonLabel }}. A line ending above zero still has a balance.</p>
+    <div ref="chartPanelRef" class="panel chart-panel">
+      <div class="chart-panel-body">
+        <BalanceChart
+          ref="chartRef"
+          v-model:pinned-date="pinnedDate"
+          :balance-date="portfolio.balanceDate"
+          :initial-balance-cents="balanceCents"
+          :projection="baseline.projection"
+          :end-point="baseline.endPoint"
+          :baseline-portfolio="portfolio"
+          label="Minimum payments"
+          :comparison="chartComparison"
+          :payoff-date="currentPaid?.payoffDate"
+          :baseline-payoff-date="paidOffProjection?.payoffDate"
+          :milestone-dates="inWindowMilestoneDates"
+          :applied-one-time-date="comparison?.appliedOneTimeDate ?? null"
+        />
+        <p v-if="horizon" class="horizon-note">Showing the first {{ horizonLabel }}. A line ending above zero still has a balance.</p>
+      </div>
+
+      <div class="chart-panel-footer">
+        <button
+          ref="scheduleTriggerRef"
+          type="button"
+          class="schedule-trigger"
+          data-testid="open-schedule-button"
+          @click="openSchedule(null, scheduleTriggerRef)"
+        >
+          <span>View payment schedule</span>
+          <span class="schedule-trigger-right">
+            <span v-if="scheduleTriggerCue" class="schedule-trigger-cue">{{ scheduleTriggerCue }}</span>
+            <span aria-hidden="true">›</span>
+          </span>
+        </button>
+      </div>
     </div>
+
+    <PayoffMilestones
+      v-if="milestonesView"
+      :model="milestonesView"
+      :pinned-date="pinnedDate"
+      :show-rollover-badge="Boolean(comparison && !comparison.isFullPayoff)"
+      @select-in-window="handleSelectInWindowMilestone"
+      @select-out-of-window="(date, el) => openSchedule(date, el)"
+    />
+
+    <AmortizationSheetDialog
+      v-if="scheduleOpen"
+      :open="scheduleOpen"
+      :portfolio="effectivePortfolio"
+      :recurring-extra-events="recurringExtraEvents"
+      :ordinals="ordinals"
+      :pinned-date="pinnedDate"
+      :target-date="scheduleTargetDate"
+      @close="closeSchedule"
+    />
   </section>
 </template>
 
 <style scoped>
 .journey-visual { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; margin-top: var(--space-4); }
 .stale-chart-note { margin: 0; font-size: var(--font-xs); color: var(--text-secondary); }
-.chart-panel { border: 0; min-width: 0; padding: var(--space-4); }
+.chart-panel { border: 1px solid var(--border); min-width: 0; padding: 0; overflow: hidden; scroll-margin-top: 4.5rem; }
+.chart-panel-body { padding: 14px; }
 .chart-panel :deep(.balance-chart) { margin: 0; }
+.chart-panel-footer { border-top: 1px solid var(--border); background: #fafafa; }
+.schedule-trigger {
+  appearance: none;
+  width: 100%;
+  min-height: var(--size-touch-target);
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-link);
+  font-size: var(--font-sm);
+  font-weight: 650;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  text-align: left;
+}
+.schedule-trigger:hover { background: var(--surface-muted); }
+.schedule-trigger-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.schedule-trigger-cue {
+  font-variant-numeric: tabular-nums;
+}
 .visual-outlook { min-width: 0; }
 h3 { font-size: var(--font-sm); margin: 0; font-weight: 650; }
 .metric-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 3rem; }
@@ -124,5 +318,9 @@ h3 { font-size: var(--font-sm); margin: 0; font-weight: 650; }
 .segment-labels > .unavailable b { color: var(--text-secondary); }
 .unavailable .saved-key { background: var(--text-placeholder); }
 @media (prefers-reduced-motion: reduce) { .repayment-track > span { transition: none; } }
-.horizon-note { color: var(--text-muted); font-size: var(--font-sm); margin: var(--space-3) 0 0; }
+.horizon-note { color: var(--text-muted); font-size: var(--font-xs); margin: var(--space-3) 0 0; }
+@container plan (max-width: 21rem) {
+  .chart-panel-body { padding: 12px; }
+  .schedule-trigger { padding-inline: 12px; }
+}
 </style>

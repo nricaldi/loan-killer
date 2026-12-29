@@ -5,7 +5,8 @@ import { oneTimePaymentAvailability, type PlanPreferences } from '../domain/oneT
 import { effectivePreferences } from '../domain/paymentRecommendations'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
 import { paymentWarning } from '../domain/paymentWarning'
-import { projectPortfolio, type LoanRecord } from '../domain/portfolio'
+import { projectPortfolio, type LoanRecord, type PortfolioProjection } from '../domain/portfolio'
+import type { RecurringExtraEvent } from '../domain/recurringPayments'
 import {
   createSimulatorState,
   disabledCents,
@@ -36,6 +37,15 @@ import { usePayoffGoal } from './usePayoffGoal'
 export interface UsePaymentSimulatorOptions {
   onFocusFirstError?: () => void
   freshness?: () => PortfolioFreshnessSummary | null
+}
+
+export interface TrajectoryComparison {
+  readonly portfolio: PortfolioProjection
+  readonly label: string
+  readonly recurringExtraEvents: readonly RecurringExtraEvent[]
+  readonly appliedOneTimeDate: string | null
+  readonly rollFreedMinimums: boolean
+  readonly isFullPayoff: boolean
 }
 
 export function usePaymentSimulator(
@@ -165,6 +175,35 @@ export function usePaymentSimulator(
     return portfolio ? { portfolio, label } : null
   })
 
+  const trajectoryComparison = computed<TrajectoryComparison | null>(() => {
+    if (fullPayoff.value) {
+      const payoffDate = fullPayoff.value.portfolio.projection.status === 'paid-off'
+        ? fullPayoff.value.portfolio.projection.payoffDate
+        : state.value.paymentDate
+      return {
+        portfolio: fullPayoff.value.portfolio,
+        label: 'With full payoff today',
+        recurringExtraEvents: [],
+        appliedOneTimeDate: fullPayoff.value.totalCents > 0 ? payoffDate : null,
+        rollFreedMinimums: false,
+        isFullPayoff: true,
+      }
+    }
+    if (selectedPlan.value && activeRecommendation.value) {
+      const rec = activeRecommendation.value
+      const hasAppliedOneTime = selected.value !== 'monthly' && rec.oneTimePlan.totalAppliedCents > 0
+      return {
+        portfolio: selectedPlan.value.portfolio,
+        label: chartLabel.value,
+        recurringExtraEvents: rec.recurringExtraEvents,
+        appliedOneTimeDate: hasAppliedOneTime ? rec.oneTimePlan.date : null,
+        rollFreedMinimums: rec.preferences.rollFreedMinimums,
+        isFullPayoff: isRegularFullPayoff.value,
+      }
+    }
+    return null
+  })
+
   const baselinePortfolio = computed(() => projectPortfolio(loans()))
   const warningLoanCount = computed(() =>
     (baselinePortfolio.value?.loans ?? []).filter(({ projection }) => paymentWarning(projection) !== null).length,
@@ -283,6 +322,7 @@ export function usePaymentSimulator(
     isUpdating,
     canReset,
     previewData,
+    trajectoryComparison,
     baselinePortfolio,
     goalAnchor,
     goalMaxMonths,
