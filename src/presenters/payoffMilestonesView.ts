@@ -91,12 +91,16 @@ function resolveRolloverHighlight(
     return `${money(appliedRollover)} redirected to ${dest.loanName} on ${shortDateNoYear(firstRedirect.date)}`
   }
 
+  const isPooledAcrossOtherLoans = totalSourcesCount > matchingSources.length
+  const prefix = isPooledAcrossOtherLoans
+    ? `${money(appliedRollover)} in pooled freed minimums redirected`
+    : `${money(appliedRollover)} redirected`
+
   if (recipients.length > 1) {
-    return `${money(appliedRollover)} redirected across ${recipients.length} loans`
+    return `${prefix} across ${recipients.length} loans`
   }
 
-  // Multiple simultaneous sources pooling into one recipient: never claim a single source fed it alone.
-  return `${money(appliedRollover)} redirected to ${recipients[0]!.loanName} on ${shortDateNoYear(firstRedirect.date)}`
+  return `${prefix} to ${recipients[0]!.loanName} on ${shortDateNoYear(firstRedirect.date)}`
 }
 
 export function buildPayoffMilestonesView(input: BuildPayoffMilestonesInput): PayoffMilestonesViewModel | null {

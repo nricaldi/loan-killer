@@ -40,4 +40,9 @@ describe('computeYAxisScale', () => {
     expect(scale.maxCents).toBeGreaterThan(0)
     expect(scale.ticks.at(-1)?.valueCents).toBe(0)
   })
+
+  it('preserves exact fractional k values at $10,000 and exact cents across the $10 boundary', () => {
+    expect(computeYAxisScale(1_000_000).ticks.map((t) => t.label)).toEqual(['$10k', '$7.5k', '$5k', '$2.5k', '$0'])
+    expect(computeYAxisScale(950).ticks.map((t) => t.label)).toEqual(['$10.00', '$7.50', '$5.00', '$2.50', '$0.00'])
+  })
 })

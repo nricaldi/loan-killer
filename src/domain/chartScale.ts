@@ -33,6 +33,8 @@ function formatTicksUniformly(values: readonly number[], maxCents: number): stri
     return values.map((value) => money(value))
   }
   if (maxCents < 1_000_000) {
+    const allWholeDollars = values.every((value) => value % 100 === 0)
+    if (!allWholeDollars) return values.map((value) => money(value))
     return values.map((value) => value === 0 ? '$0' : `$${Math.round(value / 100).toLocaleString('en-US')}`)
   }
 
@@ -40,8 +42,15 @@ function formatTicksUniformly(values: readonly number[], maxCents: number): stri
   const divisor = isMillions ? 100_000_000 : 100_000
   const suffix = isMillions ? 'm' : 'k'
 
-  // Pick the smallest decimal precision (0, 1, or 2) that keeps every adjacent tick label distinct.
+  // Pick the smallest decimal precision (0, 1, or 2) that represents every tick accurately
+  // AND keeps every adjacent label distinct.
   for (const decimals of [0, 1, 2] as const) {
+    const exact = values.every((value) => {
+      if (value === 0) return true
+      const scaled = value / divisor
+      return Math.abs(Number(scaled.toFixed(decimals)) - scaled) < 1e-9
+    })
+    if (!exact) continue
     const labels = values.map((value) => formatScaledUnit(value, divisor, suffix, decimals))
     if (new Set(labels).size === labels.length) {
       return labels

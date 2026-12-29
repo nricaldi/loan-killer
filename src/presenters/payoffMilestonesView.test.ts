@@ -134,4 +134,39 @@ describe('buildPayoffMilestonesView', () => {
     expect(view.items[0]!.summaryText).not.toBe('All included loans paid off')
     expect(view.unresolvedNames).toEqual(['Unpaid Loan'])
   })
+
+  it('explicitly labels pooled rollover amounts when another loan also supplies freed minimums on that date', () => {
+    const loans: LoanRecord[] = [
+      { ...loanA, id: 'l1', name: 'Loan 1', principalCents: 30_000, monthlyPaymentCents: 30_000, nextPaymentDate: '2026-02-05', annualRatePercent: 0 },
+      { ...loanA, id: 'l2', name: 'Loan 2', principalCents: 60_000, monthlyPaymentCents: 30_000, nextPaymentDate: '2026-03-05', annualRatePercent: 0 },
+      { ...loanB, id: 'l3', name: 'Loan 3', principalCents: 500_000, monthlyPaymentCents: 20_000, nextPaymentDate: '2026-02-05', annualRatePercent: 5 },
+    ]
+    const baseline = projectPortfolio(loans)!
+    const view = buildPayoffMilestonesView({
+      effectivePortfolio: baseline,
+      baselinePortfolio: baseline,
+      recurringExtraEvents: [
+        {
+          date: '2026-04-05',
+          enteredMonthlyBudgetCents: 0,
+          rolloverSources: [
+            { loanId: 'l1', loanName: 'Loan 1', freedCents: 30_000, fullMinimumCents: 30_000, scheduledPaidCents: 0, isPartialFinalMonth: false },
+            { loanId: 'l2', loanName: 'Loan 2', freedCents: 30_000, fullMinimumCents: 30_000, scheduledPaidCents: 0, isPartialFinalMonth: false },
+          ],
+          rolloverBudgetCents: 60_000,
+          totalAvailableCents: 60_000,
+          appliedCents: 60_000,
+          appliedRolloverCents: 60_000,
+          appliedMonthlyExtraCents: 0,
+          unusedRolloverCents: 0,
+          unusedMonthlyExtraCents: 0,
+          allocations: [{ loanId: 'l3', loanName: 'Loan 3', amountCents: 60_000, paidOff: false }],
+        },
+      ],
+      rollFreedMinimums: true,
+      ordinals: {},
+    })!
+
+    expect(view.items[0]!.rolloverHighlight).toContain('pooled freed minimums')
+  })
 })

@@ -35,7 +35,6 @@ export function useHorizontalScrub(options: UseHorizontalScrubOptions) {
   let activePointerId: number | null = null
   let startX = 0
   let startY = 0
-  let lastClientX = 0
   let rafId: number | null = null
   let queuedRatio: number | null = null
   let windowListenersAttached = false
@@ -107,6 +106,21 @@ export function useHorizontalScrub(options: UseHorizontalScrubOptions) {
     if (!firedSync) rafId = id
   }
 
+  function evaluateIntent(clientX: number, clientY: number): GestureState {
+    if (gestureState !== 'pending') return gestureState
+    const dx = clientX - startX
+    const dy = clientY - startY
+    if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return 'pending'
+    if (Math.abs(dx) < HORIZONTAL_RATIO * Math.abs(dy)) {
+      gestureState = 'rejected'
+      return 'rejected'
+    }
+    gestureState = 'dragging'
+    isDragging.value = true
+    options.onScrubStart?.()
+    return 'dragging'
+  }
+
   function handlePointerDown(event: PointerEvent) {
     if (options.isDisabled()) return
     if (event.isPrimary === false) return
@@ -124,7 +138,6 @@ export function useHorizontalScrub(options: UseHorizontalScrubOptions) {
 
     startX = event.clientX
     startY = event.clientY
-    lastClientX = event.clientX
     activePointerId = event.pointerId
     gestureState = 'pending'
     attachWindowPointerListeners()
@@ -144,21 +157,8 @@ export function useHorizontalScrub(options: UseHorizontalScrubOptions) {
     if (activePointerId !== event.pointerId) return
     if (gestureState === 'idle' || gestureState === 'rejected') return
 
-    lastClientX = event.clientX
-    if (gestureState === 'pending') {
-      const dx = event.clientX - startX
-      const dy = event.clientY - startY
-      if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return
-      if (Math.abs(dx) < HORIZONTAL_RATIO * Math.abs(dy)) {
-        gestureState = 'rejected'
-        return
-      }
-      gestureState = 'dragging'
-      isDragging.value = true
-      options.onScrubStart?.()
-    }
-
-    if (gestureState === 'dragging') {
+    const state = evaluateIntent(event.clientX, event.clientY)
+    if (state === 'dragging') {
       const ratio = clientXToRatio(event.clientX)
       if (ratio !== null) scheduleRatio(ratio)
     }
@@ -167,8 +167,7 @@ export function useHorizontalScrub(options: UseHorizontalScrubOptions) {
   function handleWindowPointerUp(event: PointerEvent) {
     if (activePointerId !== event.pointerId) return
     const state = gestureState
-    const finalX = event.clientX || lastClientX
-    const finalRatio = clientXToRatio(finalX)
+    const finalRatio = clientXToRatio(event.clientX)
     const isTouch = event.pointerType === 'touch'
     resetGesture()
 
@@ -223,7 +222,9 @@ export function useHorizontalScrub(options: UseHorizontalScrubOptions) {
       }
       return
     }
-    if (gestureState === 'dragging' && event.cancelable) {
+    const touch = event.touches[0]!
+    const state = evaluateIntent(touch.clientX, touch.clientY)
+    if (state === 'dragging' && event.cancelable) {
       event.preventDefault()
     }
   }

@@ -228,12 +228,21 @@ export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput)
   }
 
   // Sort chronologically, preserving engine execution phase order on shared dates:
-  // 1. One-time (phase 0) -> 2. Scheduled minimum (phase 1) -> 3. Extra/Redirected (phase 2)
-  rawEvents.sort((a, b) =>
-    a.date.localeCompare(b.date)
-    || a.phase - b.phase
-    || a.loanId.localeCompare(b.loanId),
-  )
+  // 1. One-time (phase 0) -> 2. Scheduled minimum (phase 1) -> 3. Extra/Redirected (phase 2, in allocation order)
+  rawEvents.sort((a, b) => {
+    const dateCmp = a.date.localeCompare(b.date)
+    if (dateCmp !== 0) return dateCmp
+    if (a.phase !== b.phase) return a.phase - b.phase
+    if (a.phase === 2) {
+      const recurringEvent = recurringByDate.get(a.date)
+      if (recurringEvent) {
+        const idxA = recurringEvent.allocations.findIndex((alloc) => alloc.loanId === a.loanId)
+        const idxB = recurringEvent.allocations.findIndex((alloc) => alloc.loanId === b.loanId)
+        if (idxA !== -1 && idxB !== -1 && idxA !== idxB) return idxA - idxB
+      }
+    }
+    return a.loanId.localeCompare(b.loanId)
+  })
 
   // Group into months -> years
   const monthsMap = new Map<string, ScheduleEventRow[]>()

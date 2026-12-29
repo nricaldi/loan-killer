@@ -284,7 +284,9 @@ onBeforeUnmount(() => {
               >
                 <div v-if="month.isSingleEvent" class="month-row month-row-static">
                   <div class="month-main">
-                    <div class="month-title">{{ formatDate(month.events[0]!.date) }}</div>
+                    <div class="month-title">
+                      {{ formatDate(month.events[0]!.date) }}<template v-if="schedule.scopeId === 'all' && schedule.scopeOptions.length > 1"> · {{ month.events[0]!.loanName }}</template>
+                    </div>
                     <div class="month-sub">
                       {{ month.events[0]!.kindLabel }} · Principal {{ money(month.events[0]!.principalPaidCents) }} · Interest {{ money(month.events[0]!.interestPaidCents) }}
                     </div>

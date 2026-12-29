@@ -110,4 +110,27 @@ describe('AmortizationSheetDialog', () => {
     expect(wrapper.findAll('.year-card')).toHaveLength(0)
     wrapper.unmount()
   })
+
+  it('includes the recipient loan name on flattened single-payment months when viewing all loans', async () => {
+    const loans: LoanRecord[] = [
+      { ...loanA, principalCents: 30_000, monthlyPaymentCents: 30_000, annualRatePercent: 0 },
+      { ...loanB, principalCents: 100_000, monthlyPaymentCents: 25_000, annualRatePercent: 0 },
+    ]
+    const portfolio = projectPortfolio(loans)!
+    const wrapper = mount(AmortizationSheetDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        portfolio,
+        recurringExtraEvents: [],
+        ordinals: computeDuplicateOrdinals(loans),
+        pinnedDate: '2026-04-30',
+        targetDate: null,
+      },
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.get('[data-month-key="2026-04"] .month-row-static .month-title').text()).toContain('Federal Loan #2')
+    wrapper.unmount()
+  })
 })

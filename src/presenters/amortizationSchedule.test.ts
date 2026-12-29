@@ -117,4 +117,39 @@ describe('buildAmortizationSchedule', () => {
     expect(view.years.every((y) => y.months.every((m) => m.events.every((e) => e.loanId === 'loan-b')))).toBe(true)
     expect(view.summaryHeading).toBe('Through Mar 31, 2026')
   })
+
+  it('orders same-day recurring spillover allocations by engine allocation order rather than loan ID', () => {
+    const lowerRateFirstId: LoanRecord = {
+      ...loanA,
+      id: 'a-low',
+      name: 'Lower Rate',
+      principalCents: 200_000,
+      annualRatePercent: 4.0,
+      monthlyPaymentCents: 20_000,
+      nextPaymentDate: '2026-02-01',
+    }
+    const higherRateSecondId: LoanRecord = {
+      ...loanA,
+      id: 'z-high',
+      name: 'Higher Rate',
+      principalCents: 30_000,
+      annualRatePercent: 9.0,
+      monthlyPaymentCents: 20_000,
+      nextPaymentDate: '2026-02-01',
+    }
+    const rec = recommendPayments([lowerRateFirstId, higherRateSecondId], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 25_000,
+      date: '2026-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: false },
+    }).plans.monthly!
+    const portfolio = rec.result.scenarios.find((s) => s.id === 'monthly')!.portfolio
+    const view = buildAmortizationSchedule({
+      portfolio,
+      recurringExtraEvents: rec.recurringExtraEvents,
+      ordinals: {},
+    })
+    const febExtras = view.years[0]!.months[0]!.events.filter((ev) => ev.phase === 2)
+    expect(febExtras.map((ev) => ev.loanId)).toEqual(['z-high', 'a-low'])
+  })
 })

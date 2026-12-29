@@ -117,7 +117,7 @@ describe('useHorizontalScrub', () => {
     wrapper.unmount()
   })
 
-  it('only calls preventDefault on touchmove once horizontal drag locks', () => {
+  it('only calls preventDefault on touchmove once horizontal intent locks, including on the threshold-crossing touchmove itself', () => {
     const { wrapper } = createHarness()
     dispatchPointer(wrapper.element, 'pointerdown', { clientX: 150, clientY: 50 })
 
@@ -126,12 +126,22 @@ describe('useHorizontalScrub', () => {
     wrapper.element.dispatchEvent(pendingTouch)
     expect(pendingTouch.defaultPrevented).toBe(false)
 
-    dispatchPointer(window, 'pointermove', { clientX: 170, clientY: 50 })
-    const lockedTouch = new Event('touchmove', { bubbles: true, cancelable: true })
-    Object.defineProperty(lockedTouch, 'touches', { value: [{ clientX: 175, clientY: 50 }] })
-    wrapper.element.dispatchEvent(lockedTouch)
-    expect(lockedTouch.defaultPrevented).toBe(true)
+    // Threshold-crossing touchmove before pointermove locks horizontal drag and prevents default immediately
+    const crossingTouch = new Event('touchmove', { bubbles: true, cancelable: true })
+    Object.defineProperty(crossingTouch, 'touches', { value: [{ clientX: 170, clientY: 50 }] })
+    wrapper.element.dispatchEvent(crossingTouch)
+    expect(crossingTouch.defaultPrevented).toBe(true)
 
+    wrapper.unmount()
+  })
+
+  it('commits clientX === 0 cleanly without falling back to an earlier move', () => {
+    const { wrapper, commits } = createHarness()
+    dispatchPointer(wrapper.element, 'pointerdown', { clientX: 150, clientY: 50 })
+    dispatchPointer(window, 'pointermove', { clientX: 170, clientY: 50 })
+    dispatchPointer(window, 'pointerup', { clientX: 0, clientY: 50 })
+
+    expect(commits).toEqual([0])
     wrapper.unmount()
   })
 
