@@ -79,6 +79,7 @@ export interface AmortizationScheduleView {
 export interface BuildAmortizationScheduleInput {
   readonly portfolio: PortfolioProjection
   readonly recurringExtraEvents: readonly RecurringExtraEvent[]
+  readonly oneTimeLoanOrder?: readonly string[]
   readonly ordinals: Record<string, number>
   readonly scopeId?: string
   readonly pinnedDate?: string | null
@@ -228,11 +229,24 @@ export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput)
   }
 
   // Sort chronologically, preserving engine execution phase order on shared dates:
-  // 1. One-time (phase 0) -> 2. Scheduled minimum (phase 1) -> 3. Extra/Redirected (phase 2, in allocation order)
+  // 1. One-time (phase 0, in spillover order) -> 2. Scheduled minimum (phase 1, in portfolio loan order) -> 3. Extra/Redirected (phase 2, in allocation order)
+  const portfolioLoanOrder = new Map(portfolio.loans.map(({ loan }, index) => [loan.id, index]))
+  const oneTimeOrder = new Map((input.oneTimeLoanOrder ?? []).map((loanId, index) => [loanId, index]))
+
   rawEvents.sort((a, b) => {
     const dateCmp = a.date.localeCompare(b.date)
     if (dateCmp !== 0) return dateCmp
     if (a.phase !== b.phase) return a.phase - b.phase
+    if (a.phase === 0) {
+      const idxA = oneTimeOrder.get(a.loanId) ?? Number.MAX_SAFE_INTEGER
+      const idxB = oneTimeOrder.get(b.loanId) ?? Number.MAX_SAFE_INTEGER
+      if (idxA !== idxB) return idxA - idxB
+    }
+    if (a.phase === 1) {
+      const idxA = portfolioLoanOrder.get(a.loanId) ?? Number.MAX_SAFE_INTEGER
+      const idxB = portfolioLoanOrder.get(b.loanId) ?? Number.MAX_SAFE_INTEGER
+      if (idxA !== idxB) return idxA - idxB
+    }
     if (a.phase === 2) {
       const recurringEvent = recurringByDate.get(a.date)
       if (recurringEvent) {

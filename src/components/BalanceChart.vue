@@ -101,6 +101,8 @@ function setPinnedDate(date: string | null) {
 }
 
 watch(() => [props.balanceDate, props.projection, props.comparison?.projection] as const, () => {
+  priorPinnedBeforeDrag = null
+  scrub.reset()
   hoverIndex.value = null
   dragIndex.value = null
   if (props.pinnedDate === undefined) {

@@ -9,6 +9,7 @@ const props = defineProps<{
   open: boolean
   portfolio: PortfolioProjection
   recurringExtraEvents: readonly RecurringExtraEvent[]
+  oneTimeLoanOrder?: readonly string[]
   ordinals: Record<string, number>
   pinnedDate: string | null
   targetDate: string | null
@@ -33,6 +34,7 @@ const schedule = computed(() =>
   buildAmortizationSchedule({
     portfolio: props.portfolio,
     recurringExtraEvents: props.recurringExtraEvents,
+    oneTimeLoanOrder: props.oneTimeLoanOrder,
     ordinals: props.ordinals,
     scopeId: selectedScopeId.value,
     pinnedDate: props.pinnedDate,

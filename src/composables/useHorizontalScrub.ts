@@ -184,6 +184,11 @@ export function useHorizontalScrub(options: UseHorizontalScrubOptions) {
         if (isTouch) suppressNextClickUntil = Date.now() + 450
         options.onScrubCommit(tapRatio)
       }
+      return
+    }
+
+    if (state === 'rejected' && event.pointerType === 'mouse') {
+      options.onHoverLeave?.()
     }
   }
 
@@ -253,6 +258,7 @@ export function useHorizontalScrub(options: UseHorizontalScrubOptions) {
   return {
     isDragging,
     cancel: cancelActiveGesture,
+    reset: resetGesture,
     handlers: {
       onPointerdown: handlePointerDown,
       onPointermove: handleElementPointerMove,

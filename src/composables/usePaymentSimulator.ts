@@ -43,6 +43,7 @@ export interface TrajectoryComparison {
   readonly portfolio: PortfolioProjection
   readonly label: string
   readonly recurringExtraEvents: readonly RecurringExtraEvent[]
+  readonly oneTimeLoanOrder: readonly string[]
   readonly appliedOneTimeDate: string | null
   readonly rollFreedMinimums: boolean
   readonly isFullPayoff: boolean
@@ -184,6 +185,7 @@ export function usePaymentSimulator(
         portfolio: fullPayoff.value.portfolio,
         label: 'With full payoff today',
         recurringExtraEvents: [],
+        oneTimeLoanOrder: fullPayoff.value.allocations.map((alloc) => alloc.loanId),
         appliedOneTimeDate: fullPayoff.value.totalCents > 0 ? payoffDate : null,
         rollFreedMinimums: false,
         isFullPayoff: true,
@@ -196,6 +198,7 @@ export function usePaymentSimulator(
         portfolio: selectedPlan.value.portfolio,
         label: chartLabel.value,
         recurringExtraEvents: rec.recurringExtraEvents,
+        oneTimeLoanOrder: hasAppliedOneTime ? rec.oneTimePlan.allocations.map((alloc) => alloc.loanId) : [],
         appliedOneTimeDate: hasAppliedOneTime ? rec.oneTimePlan.date : null,
         rollFreedMinimums: rec.preferences.rollFreedMinimums,
         isFullPayoff: isRegularFullPayoff.value,

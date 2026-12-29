@@ -145,12 +145,20 @@ describe('useHorizontalScrub', () => {
     wrapper.unmount()
   })
 
-  it('supports desktop mouse hover when idle', () => {
+  it('supports desktop mouse hover when idle and clears hover after a rejected vertical mouse drag', () => {
     const { wrapper, events } = createHarness()
     dispatchPointer(wrapper.element, 'pointermove', { pointerType: 'mouse', clientX: 250, clientY: 50 })
     dispatchPointer(wrapper.element, 'pointerleave', { pointerType: 'mouse' })
 
     expect(events).toEqual(['hover:0.75', 'leave'])
+
+    events.length = 0
+    dispatchPointer(wrapper.element, 'pointermove', { pointerType: 'mouse', clientX: 200, clientY: 50 })
+    dispatchPointer(wrapper.element, 'pointerdown', { pointerType: 'mouse', clientX: 200, clientY: 50 })
+    dispatchPointer(window, 'pointermove', { pointerType: 'mouse', clientX: 201, clientY: 70 })
+    dispatchPointer(window, 'pointerup', { pointerType: 'mouse', clientX: 201, clientY: 70 })
+
+    expect(events).toEqual(['hover:0.50', 'leave'])
     wrapper.unmount()
   })
 })

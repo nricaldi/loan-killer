@@ -14,6 +14,7 @@ export interface TrajectoryComparisonInput {
   readonly portfolio: PortfolioProjection
   readonly label: string
   readonly recurringExtraEvents?: readonly RecurringExtraEvent[]
+  readonly oneTimeLoanOrder?: readonly string[]
   readonly appliedOneTimeDate?: string | null
   readonly rollFreedMinimums?: boolean
   readonly isFullPayoff?: boolean
@@ -101,6 +102,7 @@ const chartEndDate = computed(() => {
 })
 
 const recurringExtraEvents = computed(() => props.comparison?.recurringExtraEvents ?? [])
+const oneTimeLoanOrder = computed(() => props.comparison?.oneTimeLoanOrder ?? [])
 
 const milestonesView = computed(() =>
   buildPayoffMilestonesView({
@@ -247,6 +249,7 @@ defineExpose({ stopMotion })
       :open="scheduleOpen"
       :portfolio="effectivePortfolio"
       :recurring-extra-events="recurringExtraEvents"
+      :one-time-loan-order="oneTimeLoanOrder"
       :ordinals="ordinals"
       :pinned-date="pinnedDate"
       :target-date="scheduleTargetDate"

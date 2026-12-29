@@ -152,4 +152,49 @@ describe('buildAmortizationSchedule', () => {
     const febExtras = view.years[0]!.months[0]!.events.filter((ev) => ev.phase === 2)
     expect(febExtras.map((ev) => ev.loanId)).toEqual(['z-high', 'a-low'])
   })
+
+  it('preserves one-time spillover order and portfolio loan order for same-day minimums', () => {
+    const firstInPortfolio: LoanRecord = {
+      ...loanA,
+      id: 'z-first',
+      name: 'First Loan',
+      principalCents: 30_000,
+      annualRatePercent: 9.0,
+      monthlyPaymentCents: 10_000,
+      nextPaymentDate: '2026-01-01',
+    }
+    const secondInPortfolio: LoanRecord = {
+      ...loanA,
+      id: 'a-second',
+      name: 'Second Loan',
+      principalCents: 100_000,
+      annualRatePercent: 4.0,
+      monthlyPaymentCents: 10_000,
+      nextPaymentDate: '2026-01-01',
+    }
+    const rec = recommendPayments([firstInPortfolio, secondInPortfolio], {
+      oneTimeCents: 50_000,
+      extraMonthlyCents: 0,
+      date: '2026-01-01',
+      preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: false },
+    }).plans['one-time']!
+    const portfolio = rec.result.scenarios.find((s) => s.id === 'one-time')!.portfolio
+    const view = buildAmortizationSchedule({
+      portfolio,
+      recurringExtraEvents: [],
+      oneTimeLoanOrder: rec.oneTimePlan.allocations.map((a) => a.loanId),
+      ordinals: {},
+    })
+    const janOneTimes = view.years[0]!.months[0]!.events.filter((ev) => ev.phase === 0)
+    expect(janOneTimes.map((ev) => ev.loanId)).toEqual(['z-first', 'a-second'])
+
+    const baseline = projectPortfolio([firstInPortfolio, secondInPortfolio])!
+    const baseView = buildAmortizationSchedule({
+      portfolio: baseline,
+      recurringExtraEvents: [],
+      ordinals: {},
+    })
+    const janMins = baseView.years[0]!.months[0]!.events.filter((ev) => ev.date === '2026-01-01')
+    expect(janMins.map((ev) => ev.loanId)).toEqual(['z-first', 'a-second'])
+  })
 })
