@@ -48,7 +48,8 @@ describe('guided payment exploration', () => {
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
     expect(wrapper.get('#action-heading').text()).toContain('Debt-free')
     expect(wrapper.find('.plan-comparison').exists()).toBe(false)
-    expect(wrapper.findAll('[role="slider"]')).toHaveLength(2)
+    expect(wrapper.findAll('#extra-payment [role="slider"]')).toHaveLength(2)
+    expect(wrapper.find('[data-testid="balance-chart-plot"][role="slider"]').exists()).toBe(true)
     expect(wrapper.find('input[type="range"]').exists()).toBe(false)
 
     // Verify control DOM order: Once -> Each month -> Debt-free by
