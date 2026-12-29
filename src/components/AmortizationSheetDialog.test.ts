@@ -156,4 +156,27 @@ describe('AmortizationSheetDialog', () => {
     expect(wrapper.get('[data-year="2028"]').attributes('aria-expanded')).toBe('true')
     wrapper.unmount()
   })
+
+  it('resets schedule scroll position when changing loan filter without a pinned target month', async () => {
+    const portfolio = projectPortfolio([loanA, loanB])!
+    const wrapper = mount(AmortizationSheetDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        portfolio,
+        recurringExtraEvents: [],
+        ordinals: computeDuplicateOrdinals([loanA, loanB]),
+        pinnedDate: null,
+        targetDate: null,
+      },
+    })
+    await wrapper.vm.$nextTick()
+
+    const bodyEl = wrapper.get('.schedule-body').element as HTMLElement
+    bodyEl.scrollTop = 420
+    await wrapper.get('[data-testid="schedule-loan-filter"]').setValue('loan-b')
+    await wrapper.vm.$nextTick()
+    expect(bodyEl.scrollTop).toBe(0)
+    wrapper.unmount()
+  })
 })

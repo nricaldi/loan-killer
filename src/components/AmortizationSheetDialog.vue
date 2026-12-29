@@ -20,6 +20,7 @@ const emit = defineEmits<{
 }>()
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
+const shellRef = ref<HTMLElement | null>(null)
 const titleRef = ref<HTMLElement | null>(null)
 const bodyRef = ref<HTMLElement | null>(null)
 
@@ -45,6 +46,18 @@ const schedule = computed(() =>
 const activeFocusMonthKey = computed(() => {
   const focus = props.targetDate ?? props.pinnedDate
   return focus ? focus.slice(0, 7) : null
+})
+
+const hasWideAmounts = computed(() => {
+  let maxCents = 0
+  for (const year of schedule.value.years) {
+    if (year.balanceAfterCents > maxCents) maxCents = year.balanceAfterCents
+    for (const month of year.months) {
+      if (month.totalPaidCents > maxCents) maxCents = month.totalPaidCents
+      if (month.balanceAfterCents > maxCents) maxCents = month.balanceAfterCents
+    }
+  }
+  return money(maxCents).length >= 12
 })
 
 function lockBodyScroll() {
@@ -83,7 +96,12 @@ function seedExpandedState() {
 
 function scrollTargetMonthIntoView() {
   const key = schedule.value.openTarget.monthKey
-  if (!key || !bodyRef.value) return
+  if (!key) {
+    if (bodyRef.value) bodyRef.value.scrollTop = 0
+    if (shellRef.value) shellRef.value.scrollTop = 0
+    return
+  }
+  if (!bodyRef.value) return
   const targetEl = bodyRef.value.querySelector<HTMLElement>(`[data-month-key="${key}"]`)
   if (!targetEl) return
   try {
@@ -185,7 +203,7 @@ onBeforeUnmount(() => {
     @click.self="handleClose"
     @keydown.tab="containFocus"
   >
-    <div class="schedule-shell">
+    <div ref="shellRef" class="schedule-shell">
       <div class="schedule-head">
         <h3 id="schedule-dialog-title" ref="titleRef" tabindex="-1">Payment schedule</h3>
         <button
@@ -279,7 +297,7 @@ onBeforeUnmount(() => {
               </span>
             </button>
 
-            <div v-if="expandedYears.has(yearGroup.year)" class="month-list">
+            <div v-if="expandedYears.has(yearGroup.year)" class="month-list" :class="{ 'wide-amounts': hasWideAmounts }">
               <div class="month-header-row" aria-hidden="true">
                 <span>Date</span>
                 <span class="num">Paid</span>
@@ -633,8 +651,8 @@ onBeforeUnmount(() => {
 
 .month-header-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 5.5rem 6rem 1rem;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) minmax(5.25rem, max-content) minmax(5.75rem, max-content) 1rem;
+  gap: 8px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--surface-muted);
   background: #fcfcfc;
@@ -663,8 +681,8 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: 10px 12px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 5.5rem 6rem 1rem;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) minmax(5.25rem, max-content) minmax(5.75rem, max-content) 1rem;
+  gap: 8px;
   align-items: start;
   text-align: left;
 }
@@ -719,6 +737,7 @@ onBeforeUnmount(() => {
   color: var(--text);
   font-variant-numeric: tabular-nums;
   line-height: 1.25;
+  white-space: nowrap;
 }
 
 .month-balance-cell {
@@ -834,11 +853,48 @@ onBeforeUnmount(() => {
   }
 }
 
+@media (max-width: 36rem) {
+  .month-list.wide-amounts .month-header-row {
+    display: none;
+  }
+
+  .month-list.wide-amounts .month-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 1rem;
+    row-gap: 6px;
+  }
+
+  .month-list.wide-amounts .month-main {
+    grid-column: 1 / 3;
+  }
+
+  .month-list.wide-amounts .month-chevron-gutter {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .month-list.wide-amounts .month-paid {
+    grid-column: 1;
+    grid-row: 2;
+    text-align: left;
+  }
+
+  .month-list.wide-amounts .month-paid::before {
+    content: 'Paid ';
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+
+  .month-list.wide-amounts .month-balance-cell {
+    grid-column: 2 / 4;
+    grid-row: 2;
+  }
+}
+
 @media (max-width: 24rem) {
   .month-header-row,
   .month-row {
-    grid-template-columns: minmax(0, 1fr) 4.75rem 5.25rem 0.875rem;
-    gap: 4px;
+    grid-template-columns: minmax(0, 1fr) minmax(4.5rem, max-content) minmax(5rem, max-content) 0.875rem;
+    gap: 6px;
     padding-inline: 10px;
   }
 

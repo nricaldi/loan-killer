@@ -355,6 +355,7 @@ function rowAriaLabel(item: MilestoneRowView): string {
   font-size: var(--font-xs);
   color: var(--text-muted);
   line-height: 1.38;
+  overflow-wrap: anywhere;
 }
 
 .rollover-copy {
