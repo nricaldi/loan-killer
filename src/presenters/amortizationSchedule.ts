@@ -331,21 +331,21 @@ export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput)
     ? (activeScopeLoan.projection.status === 'paid-off' ? activeScopeLoan.projection.payoffDate : null)
     : (portfolio.projection.status === 'paid-off' ? portfolio.projection.payoffDate : null)
 
-  // Summary strip: cumulative paid through pinnedDate when opened from inspection, else full totals.
-  const effectivePinnedDate = input.pinnedDate ?? null
+  // Summary strip: cumulative paid through focusDate (targetDate or pinnedDate) when opened from inspection/milestone, else full totals.
+  const focusDate = input.targetDate ?? input.pinnedDate ?? null
   let summaryHeading: string
   let summaryPrincipalCents: number
   let summaryInterestCents: number
   let summaryBalanceCents: number | null
 
-  if (effectivePinnedDate) {
-    const cumulative = portfolioCumulativePaidAtDate(portfolio, effectivePinnedDate, scopeLoanId)
-    summaryHeading = `Through ${formatDate(effectivePinnedDate)}`
+  if (focusDate) {
+    const cumulative = portfolioCumulativePaidAtDate(portfolio, focusDate, scopeLoanId)
+    summaryHeading = `Through ${formatDate(focusDate)}`
     summaryPrincipalCents = cumulative.principalPaidCents
     summaryInterestCents = cumulative.interestPaidCents
     summaryBalanceCents = activeScopeLoan
-      ? portfolioBalanceAtDate({ ...portfolio, loans: [activeScopeLoan] }, effectivePinnedDate)
-      : portfolioBalanceAtDate(portfolio, effectivePinnedDate)
+      ? portfolioBalanceAtDate({ ...portfolio, loans: [activeScopeLoan] }, focusDate)
+      : portfolioBalanceAtDate(portfolio, focusDate)
   } else {
     summaryHeading = scopePayoffDate
       ? `Full projection · Debt-free ${formatDate(scopePayoffDate)}`
@@ -356,7 +356,6 @@ export function buildAmortizationSchedule(input: BuildAmortizationScheduleInput)
   }
 
   // Resolve initial open year & month target.
-  const focusDate = input.targetDate ?? effectivePinnedDate
   let openTarget: ScheduleOpenTarget = {
     year: years[0]?.year ?? null,
     monthKey: null,

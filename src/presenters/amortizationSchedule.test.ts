@@ -208,4 +208,17 @@ describe('buildAmortizationSchedule', () => {
     const janMins = baseView.years[0]!.months[0]!.events.filter((ev) => ev.date === '2026-01-01')
     expect(janMins.map((ev) => ev.loanId)).toEqual(['z-first', 'a-second'])
   })
+
+  it('uses targetDate over an existing pinnedDate for both summary totals and open target', () => {
+    const portfolio = projectPortfolio([loanA, loanB])!
+    const view = buildAmortizationSchedule({
+      portfolio,
+      recurringExtraEvents: [],
+      ordinals: {},
+      pinnedDate: '2026-01-31',
+      targetDate: '2026-05-15',
+    })
+    expect(view.summaryHeading).toBe('Through May 15, 2026')
+    expect(view.openTarget.monthKey).toBe('2026-05')
+  })
 })

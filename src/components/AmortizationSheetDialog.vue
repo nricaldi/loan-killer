@@ -570,6 +570,11 @@ onBeforeUnmount(() => {
   background: var(--surface-muted);
 }
 
+.year-toggle:focus-visible,
+.month-row-button:focus-visible {
+  outline-offset: -3px;
+}
+
 .year-left {
   display: flex;
   flex-direction: column;
@@ -681,6 +686,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .month-title {
@@ -702,6 +708,7 @@ onBeforeUnmount(() => {
   color: var(--savings-text);
   font-weight: 600;
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .month-paid,
@@ -788,6 +795,7 @@ onBeforeUnmount(() => {
   color: var(--savings-text);
   font-weight: 600;
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .event-right {
@@ -837,6 +845,24 @@ onBeforeUnmount(() => {
   .month-paid,
   .month-balance {
     font-size: var(--font-xs);
+  }
+}
+
+@media (max-height: 34rem) {
+  .schedule-shell {
+    overflow-y: auto;
+  }
+
+  .schedule-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface);
+  }
+
+  .schedule-body {
+    flex: 0 0 auto;
+    overflow: visible;
   }
 }
 </style>
