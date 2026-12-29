@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { formatDate } from '../format'
 import type { MilestoneRowView, PayoffMilestonesViewModel } from '../presenters/payoffMilestonesView'
 
@@ -15,6 +15,23 @@ const emit = defineEmits<{
 }>()
 
 const expanded = ref(false)
+const listRef = ref<HTMLUListElement | null>(null)
+const expandBtnRef = ref<HTMLButtonElement | null>(null)
+
+async function expandMilestones() {
+  const firstRevealedDate = props.model.items[3]?.date
+  expanded.value = true
+  await nextTick()
+  if (firstRevealedDate) {
+    listRef.value?.querySelector<HTMLButtonElement>(`[data-milestone-date="${firstRevealedDate}"]`)?.focus({ preventScroll: true })
+  }
+}
+
+async function collapseMilestones() {
+  expanded.value = false
+  await nextTick()
+  expandBtnRef.value?.focus({ preventScroll: true })
+}
 
 watch(() => props.model.items.length, (length) => {
   if (length < 5) expanded.value = false
@@ -86,7 +103,7 @@ function rowAriaLabel(item: MilestoneRowView): string {
       No loan payoffs are projected within this timeframe.
     </p>
 
-    <ul v-else class="milestones-list">
+    <ul v-else ref="listRef" class="milestones-list">
       <li v-for="item in leadingItems" :key="item.date" class="milestone-item">
         <button
           type="button"
@@ -121,12 +138,13 @@ function rowAriaLabel(item: MilestoneRowView): string {
 
       <li v-if="isCollapsed" class="milestone-expand-item">
         <button
+          ref="expandBtnRef"
           type="button"
           class="milestone-expand-button"
           :class="{ 'has-pinned': hiddenHasPinned }"
           :aria-expanded="false"
           data-testid="expand-milestones"
-          @click="expanded = true"
+          @click="expandMilestones"
         >
           <span>{{ hiddenLabel }}</span>
           <span aria-hidden="true">▾</span>
@@ -170,7 +188,7 @@ function rowAriaLabel(item: MilestoneRowView): string {
       <button
         type="button"
         class="milestone-collapse-button"
-        @click="expanded = false"
+        @click="collapseMilestones"
       >
         Show fewer milestones
       </button>

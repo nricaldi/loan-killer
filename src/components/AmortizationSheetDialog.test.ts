@@ -133,4 +133,27 @@ describe('AmortizationSheetDialog', () => {
     expect(wrapper.get('[data-month-key="2026-04"] .month-row-static .month-title').text()).toContain('Federal Loan #2')
     wrapper.unmount()
   })
+
+  it('reseeds expanded accordions when the portfolio updates while the sheet is open', async () => {
+    const initial = projectPortfolio([loanA])!
+    const nextPortfolio = projectPortfolio([{ ...loanA, balanceDate: '2028-01-01', nextPaymentDate: '2028-02-05' }])!
+    const wrapper = mount(AmortizationSheetDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        portfolio: initial,
+        recurringExtraEvents: [],
+        ordinals: {},
+        pinnedDate: '2026-03-31',
+        targetDate: null,
+      },
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-year="2026"]').attributes('aria-expanded')).toBe('true')
+
+    await wrapper.setProps({ portfolio: nextPortfolio, pinnedDate: null })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-year="2028"]').attributes('aria-expanded')).toBe('true')
+    wrapper.unmount()
+  })
 })

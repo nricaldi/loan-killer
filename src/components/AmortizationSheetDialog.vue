@@ -117,12 +117,15 @@ watch(() => props.open, async (isOpen) => {
   }
 }, { immediate: true })
 
-watch(selectedScopeLoanId, async () => {
-  if (!props.open) return
-  seedExpandedState()
-  await nextTick()
-  scrollTargetMonthIntoView()
-})
+watch(
+  () => [props.portfolio, props.pinnedDate, props.targetDate, selectedScopeLoanId.value] as const,
+  async () => {
+    if (!props.open) return
+    seedExpandedState()
+    await nextTick()
+    scrollTargetMonthIntoView()
+  },
+)
 
 function handleScopeChange(event: Event) {
   const select = event.target as HTMLSelectElement
@@ -159,10 +162,10 @@ function containFocus(event: KeyboardEvent) {
   const active = document.activeElement as HTMLElement | null
   if (event.shiftKey && (!active || active === first || !tabbable.includes(active))) {
     event.preventDefault()
-    last.focus({ preventScroll: true })
+    last.focus()
   } else if (!event.shiftKey && (!active || active === last || !tabbable.includes(active))) {
     event.preventDefault()
-    first.focus({ preventScroll: true })
+    first.focus()
   }
 }
 

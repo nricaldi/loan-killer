@@ -32,6 +32,7 @@ describe('PayoffMilestones', () => {
 
     const middleDate = model.items[3]!.date
     const wrapper = mount(PayoffMilestones, {
+      attachTo: document.body,
       props: { model, pinnedDate: null },
     })
 
@@ -44,8 +45,14 @@ describe('PayoffMilestones', () => {
     expect(wrapper.get('[data-testid="expand-milestones"]').text()).toContain('Includes selected date · Show 1 more milestone')
 
     await wrapper.get('[data-testid="expand-milestones"]').trigger('click')
+    await wrapper.vm.$nextTick()
     expect(wrapper.findAll('.milestone-row')).toHaveLength(5)
     expect(wrapper.get(`[data-milestone-date="${middleDate}"]`).classes()).toContain('selected')
+    expect(document.activeElement).toBe(wrapper.get(`[data-milestone-date="${middleDate}"]`).element)
+
+    await wrapper.get('.milestone-collapse-button').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="expand-milestones"]').element)
     wrapper.unmount()
   })
 
