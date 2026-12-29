@@ -11,7 +11,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectInWindow: [date: string]
-  selectOutOfWindow: [date: string, trigger: HTMLElement | null]
 }>()
 
 const expanded = ref(false)
@@ -23,7 +22,7 @@ async function expandMilestones() {
   expanded.value = true
   await nextTick()
   if (firstRevealedDate) {
-    listRef.value?.querySelector<HTMLButtonElement>(`[data-milestone-date="${firstRevealedDate}"]`)?.focus({ preventScroll: true })
+    listRef.value?.querySelector<HTMLElement>(`[data-milestone-date="${firstRevealedDate}"]`)?.focus({ preventScroll: true })
   }
 }
 
@@ -70,18 +69,14 @@ const unresolvedSummary = computed(() => {
   return `${names.length} loans have no estimated payoff within the projection limit.`
 })
 
-function handleRowClick(item: MilestoneRowView, event: MouseEvent) {
-  if (!item.inWindow) {
-    emit('selectOutOfWindow', item.date, event.currentTarget as HTMLElement | null)
-    return
-  }
+function handleRowClick(item: MilestoneRowView) {
+  if (!item.inWindow) return
   emit('selectInWindow', item.date)
 }
 
 function rowAriaLabel(item: MilestoneRowView): string {
   const parts = [item.accessibleTitle, formatDate(item.date), item.summaryText]
   if (item.timingText) parts.push(item.timingText)
-  if (!item.inWindow) parts.push('Beyond chart, opens payment schedule')
   return parts.join(', ')
 }
 </script>
@@ -106,16 +101,17 @@ function rowAriaLabel(item: MilestoneRowView): string {
     <ul v-else ref="listRef" class="milestones-list">
       <li v-for="item in leadingItems" :key="item.date" class="milestone-item">
         <button
+          v-if="item.inWindow"
           type="button"
           class="milestone-row"
-          :class="{ selected: item.inWindow && pinnedDate === item.date }"
-          :aria-pressed="item.inWindow ? pinnedDate === item.date : undefined"
+          :class="{ selected: pinnedDate === item.date }"
+          :aria-pressed="pinnedDate === item.date"
           :aria-label="rowAriaLabel(item)"
           :data-milestone-date="item.date"
-          @click="handleRowClick(item, $event)"
+          @click="handleRowClick(item)"
         >
           <span class="milestone-rail" aria-hidden="true">
-            <span class="milestone-dot" :class="{ final: item.isFinal, out: !item.inWindow }" />
+            <span class="milestone-dot" :class="{ final: item.isFinal }" />
           </span>
           <span class="milestone-content">
             <span class="milestone-top">
@@ -130,10 +126,35 @@ function rowAriaLabel(item: MilestoneRowView): string {
                 class="milestone-timing"
                 :class="item.timingTone"
               > · {{ item.timingText }}</span>
-              <span v-if="!item.inWindow" class="milestone-schedule-cue"> · View in schedule ›</span>
             </span>
           </span>
         </button>
+        <div
+          v-else
+          class="milestone-row milestone-row-static"
+          tabindex="-1"
+          :data-milestone-date="item.date"
+        >
+          <span class="milestone-rail" aria-hidden="true">
+            <span class="milestone-dot out" :class="{ final: item.isFinal }" />
+          </span>
+          <span class="milestone-content">
+            <span class="milestone-top">
+              <span class="milestone-title">{{ item.title }}</span>
+              <span class="milestone-date">{{ formatDate(item.date) }}</span>
+            </span>
+            <span class="milestone-sub">
+              <strong v-if="item.rolloverHighlight" class="rollover-copy">{{ item.rolloverHighlight }}</strong>
+              <span v-else>{{ item.summaryText }}</span>
+              <span
+                v-if="item.timingText"
+                class="milestone-timing"
+                :class="item.timingTone"
+              > · {{ item.timingText }}</span>
+              <span> · Beyond this chart</span>
+            </span>
+          </span>
+        </div>
       </li>
 
       <li v-if="isCollapsed" class="milestone-expand-item">
@@ -153,16 +174,17 @@ function rowAriaLabel(item: MilestoneRowView): string {
 
       <li v-if="trailingFinalItem" :key="trailingFinalItem.date" class="milestone-item">
         <button
+          v-if="trailingFinalItem.inWindow"
           type="button"
           class="milestone-row"
-          :class="{ selected: trailingFinalItem.inWindow && pinnedDate === trailingFinalItem.date }"
-          :aria-pressed="trailingFinalItem.inWindow ? pinnedDate === trailingFinalItem.date : undefined"
+          :class="{ selected: pinnedDate === trailingFinalItem.date }"
+          :aria-pressed="pinnedDate === trailingFinalItem.date"
           :aria-label="rowAriaLabel(trailingFinalItem)"
           :data-milestone-date="trailingFinalItem.date"
-          @click="handleRowClick(trailingFinalItem, $event)"
+          @click="handleRowClick(trailingFinalItem)"
         >
           <span class="milestone-rail" aria-hidden="true">
-            <span class="milestone-dot" :class="{ final: trailingFinalItem.isFinal, out: !trailingFinalItem.inWindow }" />
+            <span class="milestone-dot" :class="{ final: trailingFinalItem.isFinal }" />
           </span>
           <span class="milestone-content">
             <span class="milestone-top">
@@ -177,10 +199,35 @@ function rowAriaLabel(item: MilestoneRowView): string {
                 class="milestone-timing"
                 :class="trailingFinalItem.timingTone"
               > · {{ trailingFinalItem.timingText }}</span>
-              <span v-if="!trailingFinalItem.inWindow" class="milestone-schedule-cue"> · View in schedule ›</span>
             </span>
           </span>
         </button>
+        <div
+          v-else
+          class="milestone-row milestone-row-static"
+          tabindex="-1"
+          :data-milestone-date="trailingFinalItem.date"
+        >
+          <span class="milestone-rail" aria-hidden="true">
+            <span class="milestone-dot out" :class="{ final: trailingFinalItem.isFinal }" />
+          </span>
+          <span class="milestone-content">
+            <span class="milestone-top">
+              <span class="milestone-title">{{ trailingFinalItem.title }}</span>
+              <span class="milestone-date">{{ formatDate(trailingFinalItem.date) }}</span>
+            </span>
+            <span class="milestone-sub">
+              <strong v-if="trailingFinalItem.rolloverHighlight" class="rollover-copy">{{ trailingFinalItem.rolloverHighlight }}</strong>
+              <span v-else>{{ trailingFinalItem.summaryText }}</span>
+              <span
+                v-if="trailingFinalItem.timingText"
+                class="milestone-timing"
+                :class="trailingFinalItem.timingTone"
+              > · {{ trailingFinalItem.timingText }}</span>
+              <span> · Beyond this chart</span>
+            </span>
+          </span>
+        </div>
       </li>
     </ul>
 
@@ -266,6 +313,10 @@ function rowAriaLabel(item: MilestoneRowView): string {
 
 .milestone-row:hover {
   background: #fafafa;
+}
+
+.milestone-row-static:hover {
+  background: transparent;
 }
 
 .milestone-row.selected {
@@ -366,11 +417,6 @@ function rowAriaLabel(item: MilestoneRowView): string {
 .milestone-timing.later {
   color: var(--danger);
   font-weight: 600;
-}
-
-.milestone-schedule-cue {
-  color: var(--text-link);
-  font-weight: 650;
 }
 
 .milestone-expand-button {

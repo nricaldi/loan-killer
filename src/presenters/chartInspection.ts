@@ -94,41 +94,6 @@ export function portfolioBalanceAtDate(portfolio: PortfolioProjection, date: str
   return total
 }
 
-export interface CumulativePaidSummary {
-  readonly totalPaidCents: number
-  readonly principalPaidCents: number
-  readonly interestPaidCents: number
-  readonly paymentCount: number
-}
-
-/**
- * Exact integer-cent cumulative payments through `date` (filtering out $0 pseudo-payments).
- */
-export function portfolioCumulativePaidAtDate(
-  portfolio: PortfolioProjection,
-  date: string,
-  loanId?: string | null,
-): CumulativePaidSummary {
-  let totalPaidCents = 0
-  let principalPaidCents = 0
-  let interestPaidCents = 0
-  let paymentCount = 0
-
-  for (const { loan, projection } of portfolio.loans) {
-    if (loanId && loan.id !== loanId) continue
-    for (const payment of projection.schedule) {
-      if (payment.date > date) break
-      if (payment.paymentCents <= 0) continue
-      totalPaidCents += payment.paymentCents
-      principalPaidCents += payment.principalPaidCents
-      interestPaidCents += payment.interestPaidCents
-      paymentCount += 1
-    }
-  }
-
-  return { totalPaidCents, principalPaidCents, interestPaidCents, paymentCount }
-}
-
 function seriesLastDate(series: ChartSeriesInput, balanceDate: string): string {
   const scheduleLast = series.projection.schedule.at(-1)?.date
   const endPointDate = series.endPoint?.date

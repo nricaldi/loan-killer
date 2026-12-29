@@ -7,7 +7,6 @@ import {
   findNearestStopIndex,
   findStopIndexForRatio,
   portfolioBalanceAtDate,
-  portfolioCumulativePaidAtDate,
 } from './chartInspection'
 
 const baseLoan: LoanRecord = {
@@ -146,28 +145,6 @@ describe('portfolioBalanceAtDate & chartInspection', () => {
     expect(portfolioBalanceAtDate(unpaidPortfolio, '2025-01-01')).toBe(150_000)
     expect(portfolioBalanceAtDate(unpaidPortfolio, '2025-02-01')).toBe(125_000)
     expect(portfolioBalanceAtDate(unpaidPortfolio, '2025-03-01')).toBe(100_000)
-  })
-
-  it('conserves principal + interest in cumulative totals without counting zero-dollar pseudo-payments', () => {
-    const interestLoan: LoanRecord = {
-      ...baseLoan,
-      principalCents: 100_000,
-      accruedInterestCents: 2_500,
-      annualRatePercent: 5.5,
-      monthlyPaymentCents: 30_000,
-    }
-    const portfolio = projectPortfolio([interestLoan])!
-    if (portfolio.projection.status !== 'paid-off') throw new Error('Expected paid off')
-    const cumulative = portfolioCumulativePaidAtDate(portfolio, portfolio.projection.payoffDate)
-    expect(cumulative.totalPaidCents).toBe(portfolio.projection.totalPaymentsCents)
-    expect(cumulative.principalPaidCents).toBe(100_000)
-    expect(cumulative.interestPaidCents).toBe(portfolio.projection.remainingInterestCents)
-    expect(cumulative.principalPaidCents + cumulative.interestPaidCents).toBe(cumulative.totalPaidCents)
-
-    const zeroMin = projectPortfolio([{ ...baseLoan, monthlyPaymentCents: 0 }])!
-    const zeroPaid = portfolioCumulativePaidAtDate(zeroMin, '2075-01-01')
-    expect(zeroPaid.paymentCount).toBe(0)
-    expect(zeroPaid.totalPaidCents).toBe(0)
   })
 
   it('resolves nearest stop ties in direction of travel and binary-searches ratios accurately', () => {

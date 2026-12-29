@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { balanceWindow } from '../domain/balanceWindow'
 import { addMonths } from '../domain/dates'
 import type { PortfolioProjection } from '../domain/portfolio'
 import type { RecurringExtraEvent } from '../domain/recurringPayments'
-import { formatDate, money } from '../format'
+import { money } from '../format'
 import { buildPayoffMilestonesView } from '../presenters/payoffMilestonesView'
-import AmortizationSheetDialog from './AmortizationSheetDialog.vue'
 import BalanceChart from './BalanceChart.vue'
 import PayoffMilestones from './PayoffMilestones.vue'
 
@@ -14,7 +13,6 @@ export interface TrajectoryComparisonInput {
   readonly portfolio: PortfolioProjection
   readonly label: string
   readonly recurringExtraEvents?: readonly RecurringExtraEvent[]
-  readonly oneTimeLoanOrder?: readonly string[]
   readonly appliedOneTimeDate?: string | null
   readonly rollFreedMinimums?: boolean
   readonly isFullPayoff?: boolean
@@ -33,12 +31,8 @@ const props = withDefaults(defineProps<{
 
 const chartPanelRef = ref<HTMLElement | null>(null)
 const chartRef = ref<InstanceType<typeof BalanceChart> | null>(null)
-const scheduleTriggerRef = ref<HTMLButtonElement | null>(null)
 
 const pinnedDate = ref<string | null>(null)
-const scheduleOpen = ref(false)
-const scheduleTargetDate = ref<string | null>(null)
-let returnFocusEl: HTMLElement | null = null
 
 watch(() => [props.portfolio, props.comparison?.portfolio] as const, () => {
   pinnedDate.value = null
@@ -102,7 +96,6 @@ const chartEndDate = computed(() => {
 })
 
 const recurringExtraEvents = computed(() => props.comparison?.recurringExtraEvents ?? [])
-const oneTimeLoanOrder = computed(() => props.comparison?.oneTimeLoanOrder ?? [])
 
 const milestonesView = computed(() =>
   buildPayoffMilestonesView({
@@ -119,10 +112,6 @@ const inWindowMilestoneDates = computed(() =>
   (milestonesView.value?.items ?? [])
     .filter((item) => item.inWindow)
     .map((item) => item.date),
-)
-
-const scheduleTriggerCue = computed(() =>
-  pinnedDate.value ? `Jump to ${formatDate(pinnedDate.value, true)}` : '',
 )
 
 function scrollChartIntoViewIfNeeded() {
@@ -146,20 +135,6 @@ function scrollChartIntoViewIfNeeded() {
 function handleSelectInWindowMilestone(date: string) {
   pinnedDate.value = date
   scrollChartIntoViewIfNeeded()
-}
-
-function openSchedule(targetDate: string | null = null, triggerEl: HTMLElement | null = null) {
-  returnFocusEl = triggerEl ?? scheduleTriggerRef.value
-  scheduleTargetDate.value = targetDate
-  scheduleOpen.value = true
-}
-
-async function closeSchedule() {
-  scheduleOpen.value = false
-  scheduleTargetDate.value = null
-  await nextTick()
-  returnFocusEl?.focus({ preventScroll: true })
-  returnFocusEl = null
 }
 
 function stopMotion() {
@@ -217,22 +192,6 @@ defineExpose({ stopMotion })
         />
         <p v-if="horizon" class="horizon-note">Showing the first {{ horizonLabel }}. A line ending above zero still has a balance.</p>
       </div>
-
-      <div class="chart-panel-footer">
-        <button
-          ref="scheduleTriggerRef"
-          type="button"
-          class="schedule-trigger"
-          data-testid="open-schedule-button"
-          @click="openSchedule(null, scheduleTriggerRef)"
-        >
-          <span>View payment schedule</span>
-          <span class="schedule-trigger-right">
-            <span v-if="scheduleTriggerCue" class="schedule-trigger-cue">{{ scheduleTriggerCue }}</span>
-            <span aria-hidden="true">›</span>
-          </span>
-        </button>
-      </div>
     </div>
 
     <PayoffMilestones
@@ -241,19 +200,6 @@ defineExpose({ stopMotion })
       :pinned-date="pinnedDate"
       :show-rollover-badge="Boolean(comparison && !comparison.isFullPayoff)"
       @select-in-window="handleSelectInWindowMilestone"
-      @select-out-of-window="(date, el) => openSchedule(date, el)"
-    />
-
-    <AmortizationSheetDialog
-      v-if="scheduleOpen"
-      :open="scheduleOpen"
-      :portfolio="effectivePortfolio"
-      :recurring-extra-events="recurringExtraEvents"
-      :one-time-loan-order="oneTimeLoanOrder"
-      :ordinals="ordinals"
-      :pinned-date="pinnedDate"
-      :target-date="scheduleTargetDate"
-      @close="closeSchedule"
     />
   </section>
 </template>
@@ -264,35 +210,6 @@ defineExpose({ stopMotion })
 .chart-panel { border: 1px solid var(--border); min-width: 0; padding: 0; overflow: hidden; scroll-margin-top: 4.5rem; }
 .chart-panel-body { padding: 14px; }
 .chart-panel :deep(.balance-chart) { margin: 0; }
-.chart-panel-footer { border-top: 1px solid var(--border); background: #fafafa; }
-.schedule-trigger {
-  appearance: none;
-  width: 100%;
-  min-height: var(--size-touch-target);
-  padding: 10px 14px;
-  border: 0;
-  background: transparent;
-  color: var(--text-link);
-  font-size: var(--font-sm);
-  font-weight: 650;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  text-align: left;
-}
-.schedule-trigger:hover { background: var(--surface-muted); }
-.schedule-trigger-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--font-xs);
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-.schedule-trigger-cue {
-  font-variant-numeric: tabular-nums;
-}
 .visual-outlook { min-width: 0; }
 h3 { font-size: var(--font-sm); margin: 0; font-weight: 650; }
 .metric-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 3rem; }
@@ -324,6 +241,5 @@ h3 { font-size: var(--font-sm); margin: 0; font-weight: 650; }
 .horizon-note { color: var(--text-muted); font-size: var(--font-xs); margin: var(--space-3) 0 0; }
 @container plan (max-width: 21rem) {
   .chart-panel-body { padding: 12px; }
-  .schedule-trigger { padding-inline: 12px; }
 }
 </style>

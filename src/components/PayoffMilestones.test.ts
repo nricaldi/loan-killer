@@ -56,7 +56,7 @@ describe('PayoffMilestones', () => {
     wrapper.unmount()
   })
 
-  it('emits selectInWindow for in-window milestones and selectOutOfWindow for beyond-chart milestones', async () => {
+  it('emits selectInWindow for in-window milestones and renders out-of-window milestones as static rows', async () => {
     const portfolio = projectPortfolio(makeLoans(3))!
     const model = buildPayoffMilestonesView({
       effectivePortfolio: portfolio,
@@ -76,9 +76,8 @@ describe('PayoffMilestones', () => {
     expect(wrapper.emitted('selectInWindow')?.[0]).toEqual([model.items[0]!.date])
 
     const lastRow = rows.at(-1)!
-    expect(lastRow.text()).toContain('View in schedule')
-    await lastRow.trigger('click')
-    expect(wrapper.emitted('selectOutOfWindow')?.[0]?.[0]).toBe(model.items.at(-1)!.date)
+    expect(lastRow.element.tagName).toBe('DIV')
+    expect(lastRow.text()).toContain('Beyond this chart')
     wrapper.unmount()
   })
 
