@@ -394,8 +394,23 @@ describe('actionPlan presenter', () => {
       activeRecommendation: recZero,
       selected: 'monthly',
     }))
-    expect(outZero.hero.metrics?.left.label).toBe('Plan interest')
+    expect(outZero.hero.metrics?.left.label).toBe('Future interest')
+    expect(outZero.hero.metrics?.left.caption).toBe('under this plan')
     expect(outZero.instructions?.notes).toContain('Minimum payments don’t produce a complete payoff estimate, so savings aren’t available.')
+
+    // Idle baseline uses futureInterestCents so owed + future interest === total to repay
+    const withAccrued: LoanRecord = { ...loanA, principalCents: 1_000_000, accruedInterestCents: 9_500, annualRatePercent: 5.5, monthlyPaymentCents: 15_000 }
+    const idleAccrued = buildActionPlan(baseInput({
+      allSortedLoans: [withAccrued],
+      includedLoans: [withAccrued],
+    }))
+    const baseProj = projectPortfolio([withAccrued])!.projection
+    if (baseProj.status !== 'paid-off') throw new Error('Expected paid-off baseline')
+    expect(idleAccrued.hero.metrics?.left.value).toBe(`$${(baseProj.futureInterestCents / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`)
+    expect(idleAccrued.hero.breakdown?.amountOwedCents).toBe(1_009_500)
+    expect(idleAccrued.hero.breakdown?.futureInterestCents).toBe(baseProj.futureInterestCents)
+    expect((idleAccrued.hero.breakdown?.amountOwedCents ?? 0) + (idleAccrued.hero.breakdown?.futureInterestCents ?? 0)).toBe(baseProj.totalPaymentsCents)
+    expect(idleAccrued.hero.footer.sublabel).toBeUndefined()
   })
 
   it('includes the payment date for full monthly extras and per-loan split details in announcements', () => {

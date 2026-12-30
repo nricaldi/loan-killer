@@ -131,11 +131,16 @@ const announcement = computed(() => {
   if (projection.status !== 'paid-off') {
     return [`${count}.`, scenarioLabel, 'At least one included loan does not pay off with the current payments.'].filter(Boolean).join(' ')
   }
+  const balanceCents = active.principalCents + active.accruedInterestCents
+  const owedPhrase = active.accruedInterestCents > 0
+    ? `${money(balanceCents)} owed, including ${money(active.accruedInterestCents)} unpaid interest.`
+    : `${money(balanceCents)} owed.`
   return [
     `${count}.`,
     scenarioLabel,
+    owedPhrase,
+    `${money(projection.futureInterestCents)} future interest.`,
     `${money(projection.totalPaymentsCents)} estimated total to repay.`,
-    `${money(active.principalCents)} principal and ${money(projection.remainingInterestCents)} interest.`,
     `${projection.paymentCount} ${projection.paymentCount === 1 ? 'payment' : 'payments'} remaining.`,
     `Estimated debt-free date ${formatDate(projection.payoffDate)}.`,
   ].filter(Boolean).join(' ')
