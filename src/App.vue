@@ -14,7 +14,7 @@ import { summarizePortfolioFreshness } from './domain/balanceFreshness'
 import { currentLoan } from './domain/currentLoan'
 import { today } from './domain/dates'
 import type { Loan } from './domain/loan'
-import { createExampleLoan } from './domain/loanForm'
+import { createExampleLoans } from './domain/loanForm'
 import { DEFAULT_PLAN_PREFERENCES, type PlanPreferences } from './domain/oneTimePayment'
 import { paymentWarning } from './domain/paymentWarning'
 import { projectPortfolio, type LoanRecord, type PortfolioProjection } from './domain/portfolio'
@@ -247,12 +247,18 @@ function editLoan(id: string, event: MouseEvent, initialFocus: 'name' | 'payment
   editorOpen.value = true
 }
 
-function loadExample() {
+async function loadExample() {
+  refreshDate()
   const wasEmpty = savedLoans.value.length === 0
-  const record: LoanRecord = { ...createExampleLoan(currentDate.value), id: crypto.randomUUID(), fromExample: true }
-  setLoans([...savedLoans.value, record])
-  recordPortfolioChange(`Added example loan ${record.name}.`)
+  const records: LoanRecord[] = createExampleLoans(currentDate.value).map((loan) => ({
+    ...loan,
+    id: crypto.randomUUID(),
+    fromExample: true,
+  }))
+  setLoans([...savedLoans.value, ...records])
+  recordPortfolioChange(`Added ${records.length} example loans.`)
   if (wasEmpty) activeTab.value = 'home'
+  if (editorOpen.value) await closeEditor()
 }
 
 function showAllLoans() {
@@ -449,6 +455,7 @@ async function confirmImport(mode: 'replace' | 'add') {
         :freshness="editingFreshness"
         :is-hidden="editingHidden"
         @submit="saveLoan"
+        @example="loadExample"
         @cancel="closeEditor"
         @toggle-hidden="editingId && toggleLoan(editingId)"
         @remove="editingId && removeLoan(editingId)"
@@ -543,7 +550,7 @@ async function confirmImport(mode: 'replace' | 'add') {
           <p>See your total repayment cost, how much goes to interest, and when you could be debt-free.</p>
           <button ref="addButton" class="primary-button add-button" type="button" @click="addLoan">Add your first loan</button>
           <div class="empty-secondary-actions">
-            <button class="text-button try-example-button" type="button" @click="loadExample">Just exploring? Try an example</button>
+            <button class="text-button try-example-button" type="button" @click="loadExample">Just exploring? Try example loans</button>
             <button
               class="text-button import-backup-button"
               type="button"

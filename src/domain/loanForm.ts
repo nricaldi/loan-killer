@@ -82,21 +82,6 @@ export function createExampleLoans(date = today()): Loan[] {
   }))
 }
 
-export function createExampleLoan(date = today()): Loan {
-  const nextPaymentDate = addMonths(date, 1)
-  return {
-    name: 'My federal student loan',
-    type: 'unsubsidized',
-    principalCents: 1_800_000,
-    accruedInterestCents: 7_500,
-    annualRatePercent: 5.5,
-    monthlyPaymentCents: 20_000,
-    balanceDate: date,
-    nextPaymentDate,
-    dueDay: effectiveDueDay({ nextPaymentDate }),
-  }
-}
-
 export function estimateLoanPaymentGuidance(
   values: Pick<LoanFormValues, 'principal' | 'accruedInterest' | 'annualRate' | 'balanceDate' | 'nextPaymentDate'>,
   dueDay?: number,

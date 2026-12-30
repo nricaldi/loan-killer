@@ -6,7 +6,6 @@ import { currentLoan } from '../domain/currentLoan'
 import { addMonths, effectiveDueDay, parseDate, today } from '../domain/dates'
 import { projectLoan, type Loan } from '../domain/loan'
 import {
-  createExampleLoan,
   estimateLoanPaymentGuidance,
   parseMoney,
   validateLoanForm,
@@ -25,6 +24,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   submit: [loan: Loan, fromExample: boolean, addAnother: boolean]
+  example: []
   cancel: []
   toggleHidden: []
   remove: []
@@ -286,10 +286,6 @@ async function submit(addAnother = false) {
   emit('submit', loanToSave, isExample, false)
 }
 
-function useExample() {
-  emit('submit', createExampleLoan(today()), true, false)
-}
-
 async function openRemovalConfirmation() {
   confirmingRemoval.value = true
   await nextTick()
@@ -310,7 +306,7 @@ async function cancelRemoval() {
         <h2 id="loan-details-heading">{{ initialLoan ? 'Edit loan' : 'Add a loan' }} <small v-if="exampleLoaded">Example</small></h2>
       </div>
     </div>
-    <button v-if="!initialLoan" class="example-button" type="button" @click="useExample">Try an example <span aria-hidden="true">↗</span></button>
+    <button v-if="!initialLoan" class="example-button" type="button" @click="emit('example')">Try example loans <span aria-hidden="true">↗</span></button>
 
     <form ref="form" novalidate @submit.prevent="submit(false)">
       <div class="field">
