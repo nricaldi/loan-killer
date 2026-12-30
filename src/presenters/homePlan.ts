@@ -65,9 +65,6 @@ export interface HomeWhyModel {
   readonly title: string
   readonly body: string
   readonly comparison: HomeWhyComparison | null
-  readonly comparatorLoanId?: string
-  readonly comparatorName?: string
-  readonly comparatorMinimumCents?: number
 }
 
 export interface HomePlanModel {
@@ -217,11 +214,32 @@ function formatHigherRateWhy(
       : `Why ${winnerName} over ${comparatorName}?`,
     body,
     comparison,
-    comparatorLoanId: explanation.cueKind === 'faster-baseline-payoff' ? explanation.comparator.loanId : undefined,
-    comparatorName: explanation.cueKind === 'faster-baseline-payoff' ? comparatorName : undefined,
-    comparatorMinimumCents: explanation.cueKind === 'faster-baseline-payoff'
-      ? explanation.comparator.monthlyPaymentCents
-      : undefined,
+  }
+}
+
+export function buildExploreWhyModel(params: {
+  includedLoans: readonly LoanRecord[]
+  baselinePortfolio: PortfolioProjection | null
+  recommendation: PaymentRecommendation | null
+  ordinals: Record<string, number>
+  explanation: ReturnType<typeof explainRecommendationChoice>
+}): HomeWhyModel | null {
+  const { includedLoans, baselinePortfolio, recommendation, ordinals, explanation } = params
+  if (!baselinePortfolio || !recommendation || explanation?.kind !== 'lower-rate-beats-higher-rate') {
+    return null
+  }
+  const amountCents = recommendation.result.request.oneTimeCents
+  if (amountCents <= 0) return null
+  const baselineInterestCents = baselineInterestForComparison(includedLoans, baselinePortfolio, recommendation)
+  const amountLabel = amountCents % 100 === 0 ? `$${(amountCents / 100).toLocaleString('en-US')}` : money(amountCents)
+  const model = formatHigherRateWhy(explanation, ordinals, baselineInterestCents, amountLabel)
+  if (!model.comparison) return model
+  return {
+    ...model,
+    comparison: {
+      ...model.comparison,
+      heading: explanation.mode === 'combined' ? 'With your current plan' : `With ${amountLabel} extra today`,
+    },
   }
 }
 

@@ -857,14 +857,15 @@ describe('guided payoff flow', () => {
     expect(wrapper.get('#home-heading').text()).toBe('Focus on Loan X first')
     expect(wrapper.get('[data-testid="home-hero-footer"]').text()).toContain('Why Loan X over Loan Y?')
 
-    // Idle $100 Home probe must NOT paint hypothetical allocation badges onto Loans cards
-    expect(wrapper.findAll('.allocation-badge')).toHaveLength(0)
+    // Idle $100 Home probe must NOT paint hypothetical allocation pills onto Loans cards
+    expect(wrapper.findAll('.allocation-pill')).toHaveLength(0)
 
-    // Tapping the Explore bridge switches to Explore and keeps simulator intact
+    // Tapping the Explore bridge switches to Explore and keeps simulator idle & intact
     await wrapper.get('[data-testid="home-open-explore"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('#tab-explore').attributes('aria-selected')).toBe('true')
     expect(wrapper.get('#panel-explore').attributes('hidden')).toBeUndefined()
+    expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('0')
   })
 })
 

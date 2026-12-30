@@ -19,14 +19,14 @@ const breakdownOpen = ref(false)
 const breakdownTriggerRef = ref<HTMLButtonElement | null>(null)
 const footerTriggerRef = ref<HTMLButtonElement | null>(null)
 
-watch(() => [Boolean(props.model.breakdown), Boolean(props.model.updating)] as const, ([hasBreakdown, isUpdating]) => {
-  if (!hasBreakdown || isUpdating) {
+watch(() => Boolean(props.model.breakdown), (hasBreakdown) => {
+  if (!hasBreakdown) {
     breakdownOpen.value = false
   }
 })
 
 function openBreakdown() {
-  if (!props.model.breakdown || props.model.updating) return
+  if (!props.model.breakdown) return
   breakdownOpen.value = true
 }
 
@@ -96,7 +96,6 @@ function handleFooterClick() {
             ref="breakdownTriggerRef"
             type="button"
             class="metric-breakdown-button"
-            :disabled="model.updating"
             aria-haspopup="dialog"
             data-testid="home-breakdown-trigger"
             @click="openBreakdown"
@@ -215,8 +214,7 @@ function handleFooterClick() {
 }
 
 .home-hero-card.is-updating .home-hero-headline,
-.home-hero-card.is-updating .home-hero-subline,
-.home-hero-card.is-updating .home-hero-metrics {
+.home-hero-card.is-updating .home-hero-subline {
   opacity: 0.68;
   transition: opacity 120ms ease;
 }

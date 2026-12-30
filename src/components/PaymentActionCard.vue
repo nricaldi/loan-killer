@@ -161,11 +161,12 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
         v-else-if="model.footer.kind === 'view-plan'"
         class="footer-action-button"
         type="button"
+        :aria-haspopup="model.footer.openWhy ? 'dialog' : undefined"
         data-testid="action-plan-footer"
         @click="emit('viewPlan', Boolean(model.footer.openWhy))"
       >
         <span class="footer-primary">{{ model.footer.label }}</span>
-        <span class="footer-cta">{{ model.footer.actionText ?? 'Details' }} <span aria-hidden="true">›</span></span>
+        <span class="footer-cta">{{ model.footer.actionText ?? 'Details' }} <span aria-hidden="true">{{ model.footer.openWhy ? '›' : '↓' }}</span></span>
       </button>
     </div>
   </section>

@@ -53,7 +53,6 @@ describe('buildHomePlan', () => {
     expect(plan.why?.body).toContain('$300.00 monthly payment')
     expect(plan.why?.comparison?.winnerSavingsCents).toBe(5440)
     expect(plan.why?.comparison?.comparatorSavingsCents).toBe(817)
-    expect(plan.why?.comparatorLoanId).toBe('y')
   })
 
   it('explains unpaid interest in plain English without banking jargon when accrued interest flips the $100 winner', () => {

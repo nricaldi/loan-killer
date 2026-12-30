@@ -3,7 +3,7 @@ import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import { oneTimePaymentAvailability, type PlanPreferences } from '../domain/oneTimePayment'
 import { effectivePreferences, type PaymentRecommendation } from '../domain/paymentRecommendations'
 import { payoffToday } from '../domain/payoffToday'
-import { projectPortfolio, type LoanRecord } from '../domain/portfolio'
+import { loanTermsKey, projectPortfolio, type LoanRecord } from '../domain/portfolio'
 import { paymentWarning } from '../domain/paymentWarning'
 import { buildHomePlan, IDLE_HOME_PROBE_CENTS } from '../presenters/homePlan'
 import { usePaymentComparison } from './usePaymentComparison'
@@ -13,13 +13,10 @@ function buildCacheKey(
   date: string,
   preferences: PlanPreferences,
 ): string {
-  const loanPart = loans.map((l) =>
-    `${l.id}:${l.principalCents}:${l.accruedInterestCents}:${l.annualRatePercent}:${l.monthlyPaymentCents}:${l.balanceDate}:${l.nextPaymentDate}`,
-  ).join('|')
   const strat = preferences.strategy.kind === 'target-loan'
     ? `target:${preferences.strategy.loanId}`
     : preferences.strategy.kind
-  return `${date}#${strat}#${preferences.rollFreedMinimums ? 1 : 0}#${loanPart}`
+  return `${date}#${strat}#${preferences.rollFreedMinimums ? 1 : 0}#${loanTermsKey(loans)}`
 }
 
 export interface UseHomeRecommendationOptions {
@@ -80,6 +77,7 @@ export function useHomeRecommendation(
 
       const key = buildCacheKey(loans, date, prefs)
       if (key === lastKey && lastCachedRecommendation) {
+        comparison.cancel()
         recommendation.value = lastCachedRecommendation
         isUpdating.value = false
         return
