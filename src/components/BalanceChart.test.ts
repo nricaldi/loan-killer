@@ -34,13 +34,14 @@ describe('payoff comparison chart', () => {
     expect(comparisonPath).toContain('L540.00,220.00 L720.00,220.00')
     expect(wrapper.get('.comparison-endpoint').attributes('style')).toContain('left: 75%')
     expect(wrapper.get('svg').text()).toContain('reaches zero on Apr 1, 2025')
-    expect(wrapper.get('figcaption').text()).toContain('Your plan')
+    expect(wrapper.get('[data-testid="chart-legend"]').text()).toContain('Your plan')
+    expect(wrapper.find('figcaption').exists()).toBe(false)
     // Uniform whole-dollar Y-axis ticks below $10k (never mixes $1.2k with $900)
     expect(wrapper.findAll('.y-labels span').map((s) => s.text())).toEqual(['$1,200', '$900', '$600', '$300', '$0'])
     wrapper.unmount()
   })
 
-  it('shows the idle payoff summary and time benefit in the reserved header without floating overlays', () => {
+  it('shows the inline legend and explore cue in the reserved header without repeating the hero payoff date or time pill', () => {
     const baseline = projectLoan(loan)
     const scenario = projectLoan(loan, { date: loan.balanceDate, amountCents: 30_000 })
     const wrapper = mount(BalanceChart, {
@@ -51,15 +52,17 @@ describe('payoff comparison chart', () => {
         comparison: { projection: scenario, label: 'With one-time payment' },
       },
     })
-    expect(wrapper.get('.idle-layer [data-testid="payoff-date"]').text()).toBe('Apr 1, 2025')
+    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="plan-time-saved"]').exists()).toBe(false)
     expect(wrapper.find('.payoff-label').exists()).toBe(false)
     expect(wrapper.get('desc').text()).toContain('May 1, 2025')
-    expect(wrapper.get('.chart-heading [data-testid="plan-time-saved"]').text()).toBe('1 month sooner')
+    expect(wrapper.get('[data-testid="chart-legend"]').text()).toContain('Minimums')
+    expect(wrapper.get('[data-testid="chart-legend"]').text()).toContain('Your plan')
     expect(wrapper.find('.explore-cue').text()).toBe('Drag to explore')
     wrapper.unmount()
   })
 
-  it('keeps a payoff beyond the chart visible in the idle summary without attaching a false endpoint', () => {
+  it('notes a payoff beyond the chart without attaching a false endpoint', () => {
     const incomplete = { status: 'insufficient-payment' as const, schedule: [] }
     const wrapper = mount(BalanceChart, {
       props: {
@@ -71,7 +74,7 @@ describe('payoff comparison chart', () => {
       },
     })
     expect(wrapper.find('.payoff-label').exists()).toBe(false)
-    expect(wrapper.get('.payoff-summary').text()).toContain('Jan 1, 2080 · beyond this chart')
+    expect(wrapper.get('[data-testid="payoff-beyond-chart"]').text()).toBe('Payoff falls beyond this chart.')
     wrapper.unmount()
   })
 

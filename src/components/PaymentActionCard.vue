@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { ActionCardModel } from '../presenters/actionPlan'
+import RepaymentBreakdownDialog from './RepaymentBreakdownDialog.vue'
 
 const props = defineProps<{ model: ActionCardModel }>()
 const emit = defineEmits<{
@@ -11,6 +12,8 @@ const emit = defineEmits<{
 }>()
 
 const pulsing = ref(false)
+const breakdownOpen = ref(false)
+const breakdownTriggerRef = ref<HTMLButtonElement | null>(null)
 let pulseTimer: ReturnType<typeof setTimeout> | undefined
 
 watch(() => props.model.targetKey, (nextKey, prevKey) => {
@@ -22,6 +25,23 @@ watch(() => props.model.targetKey, (nextKey, prevKey) => {
     pulseTimer = setTimeout(() => { pulsing.value = false }, 220)
   })
 })
+
+watch(() => [Boolean(props.model.breakdown), Boolean(props.model.updating)] as const, ([hasBreakdown, isUpdating]) => {
+  if (!hasBreakdown || isUpdating) {
+    breakdownOpen.value = false
+  }
+})
+
+function openBreakdown() {
+  if (!props.model.breakdown || props.model.updating) return
+  breakdownOpen.value = true
+}
+
+async function closeBreakdown() {
+  breakdownOpen.value = false
+  await nextTick()
+  breakdownTriggerRef.value?.focus({ preventScroll: true })
+}
 
 onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 </script>
@@ -41,41 +61,67 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
         <span v-if="model.badge" class="action-badge" :class="`tone-${model.badge.tone}`">{{ model.badge.text }}</span>
       </div>
 
-      <h2 id="action-heading" tabindex="-1" class="action-headline">
-        {{ model.headline }}
-      </h2>
+      <div class="action-outcome-body" :class="{ 'has-stable-height': model.kind !== 'all-hidden' }">
+        <h2 id="action-heading" tabindex="-1" class="action-headline">
+          {{ model.headline }}
+        </h2>
 
-      <p
-        v-if="model.subline"
-        class="action-subline"
-        :class="model.sublineTone ? `tone-${model.sublineTone}` : undefined"
-        :data-testid="model.sublineTestId"
-      >
-        {{ model.subline }}
-      </p>
+        <p
+          v-if="model.subline"
+          class="action-subline"
+          :class="model.sublineTone ? `tone-${model.sublineTone}` : undefined"
+          :data-testid="model.sublineTestId"
+        >
+          {{ model.subline }}
+        </p>
 
-      <div v-if="model.metrics" class="action-metrics">
-        <div class="metric-cell">
-          <span class="metric-label">{{ model.metrics.left.label }}</span>
-          <span
-            class="metric-value"
-            :class="model.metrics.left.tone ? `tone-${model.metrics.left.tone}` : undefined"
-            :data-testid="model.metrics.left.testId"
-          >
-            {{ model.metrics.left.value }}
-          </span>
-          <span v-if="model.metrics.left.caption" class="metric-caption">{{ model.metrics.left.caption }}</span>
-        </div>
-        <div class="metric-cell">
-          <span class="metric-label">{{ model.metrics.right.label }}</span>
-          <span
-            class="metric-value"
-            :class="model.metrics.right.tone ? `tone-${model.metrics.right.tone}` : undefined"
-            :data-testid="model.metrics.right.testId"
-          >
-            {{ model.metrics.right.value }}
-          </span>
-          <span v-if="model.metrics.right.caption" class="metric-caption">{{ model.metrics.right.caption }}</span>
+        <div v-if="model.metrics" class="action-metrics">
+          <div class="metric-cell">
+            <span class="metric-label">{{ model.metrics.left.label }}</span>
+            <span
+              class="metric-value"
+              :class="model.metrics.left.tone ? `tone-${model.metrics.left.tone}` : undefined"
+              :data-testid="model.metrics.left.testId"
+            >
+              {{ model.metrics.left.value }}
+            </span>
+            <span v-if="model.metrics.left.caption" class="metric-caption">{{ model.metrics.left.caption }}</span>
+          </div>
+          <div class="metric-cell">
+            <button
+              v-if="model.breakdown"
+              ref="breakdownTriggerRef"
+              type="button"
+              class="metric-breakdown-button"
+              :disabled="model.updating"
+              aria-haspopup="dialog"
+              data-testid="action-breakdown-trigger"
+              @click="openBreakdown"
+            >
+              <span class="metric-label">{{ model.metrics.right.label }}</span>
+              <span
+                class="metric-value"
+                :class="model.metrics.right.tone ? `tone-${model.metrics.right.tone}` : undefined"
+                :data-testid="model.metrics.right.testId"
+              >
+                {{ model.metrics.right.value }}
+              </span>
+              <span class="metric-caption breakdown-caption">
+                {{ model.metrics.right.caption ?? 'View breakdown' }} <span aria-hidden="true">›</span>
+              </span>
+            </button>
+            <template v-else>
+              <span class="metric-label">{{ model.metrics.right.label }}</span>
+              <span
+                class="metric-value"
+                :class="model.metrics.right.tone ? `tone-${model.metrics.right.tone}` : undefined"
+                :data-testid="model.metrics.right.testId"
+              >
+                {{ model.metrics.right.value }}
+              </span>
+              <span v-if="model.metrics.right.caption" class="metric-caption">{{ model.metrics.right.caption }}</span>
+            </template>
+          </div>
         </div>
       </div>
     </div>
@@ -134,6 +180,11 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
       {{ model.staleNotice.actionLabel }} <span aria-hidden="true">›</span>
     </button>
   </p>
+  <RepaymentBreakdownDialog
+    :open="breakdownOpen"
+    :breakdown="model.breakdown ?? null"
+    @close="closeBreakdown"
+  />
 </template>
 
 <style scoped>
@@ -208,6 +259,16 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 .action-badge.tone-muted {
   background: rgba(255, 255, 255, 0.14);
   color: var(--highlight-muted);
+}
+
+.action-outcome-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.action-outcome-body.has-stable-height {
+  min-height: 8.5rem;
 }
 
 .action-headline {
@@ -303,7 +364,6 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 
 .metric-value.tone-warning {
   color: var(--danger-on-dark);
-  font-size: var(--font-sm);
 }
 
 .metric-caption {
@@ -311,6 +371,36 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
   line-height: 1.35;
   color: var(--highlight-muted);
   overflow-wrap: break-word;
+}
+
+.metric-breakdown-button {
+  width: 100%;
+  margin: -4px -6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.metric-breakdown-button:disabled {
+  cursor: default;
+}
+
+.breakdown-caption {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  font-weight: 600;
+}
+
+.metric-breakdown-button:hover:not(:disabled) .breakdown-caption {
+  color: var(--highlight-text);
 }
 
 /* Attached 44px light footer extending beneath the rounded dark card */

@@ -126,17 +126,17 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     const projection = activeRecommendation!.result.scenarios.find(({ id }) => id === 'monthly')!.portfolio.projection
     if (projection.status !== 'paid-off') throw new Error('Expected payoff')
     expect(wrapper.find('[data-testid="action-interest-saved"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="action-interest-total"]').text()).toContain(money(projection.remainingInterestCents))
+    expect(wrapper.get('[data-testid="action-interest-total"]').text()).toContain(money(projection.futureInterestCents))
     expect(wrapper.get('[data-testid="action-total-payments"]').text()).toContain(money(projection.totalPaymentsCents))
     expect(wrapper.get('#action-heading').text()).toMatch(/^Debt-free /)
     expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('Minimum payments don’t produce a complete payoff estimate')
     wrapper.unmount()
   })
 
-  it('calls a negative rounding difference additional interest, not savings', () => {
+  it('clamps a negative mid-cycle rounding difference to $0.00 saved instead of surfacing fake extra interest', () => {
     const { wrapper } = mountActionSurface([{ ...loan, annualRatePercent: 12 }], { oneTimeCents: 1, date: '2025-01-04' })
-    expect(wrapper.get('[data-testid="action-interest-saved"]').text()).toBe('$0.01 additional interest')
-    expect(wrapper.get('[data-testid="action-interest-saved"]').classes()).toContain('tone-warning')
+    expect(wrapper.get('[data-testid="action-interest-saved"]').text()).toBe('$0.00')
+    expect(wrapper.get('[data-testid="action-interest-saved"]').classes()).toContain('tone-neutral')
     wrapper.unmount()
   })
 
@@ -174,7 +174,7 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     expect(wrapper.get('.footer-summary-title').text()).toBe('Why Loan X over Loan Y?')
     expect(wrapper.get('[data-testid="why-subtitle"]').text()).toContain('Loan Y (6.8%) ends Mar 2026 at $300.00/mo minimum')
     expect(wrapper.get('[data-testid="pairwise-explanation"]').text()).toContain('Sending $150.00 to Loan X costs $26.89 less in projected interest than sending it to Loan Y.')
-    expect(wrapper.get('.all-options-list').text()).toContain('Plan interest:')
+    expect(wrapper.get('.all-options-list').text()).toContain('Future interest:')
     expect(wrapper.get('[data-testid="check-comparator-loan"]').text()).toContain('Check Loan Y’s $300.00/mo')
     expect(wrapper.get('[data-testid="plan-stale-notice"]').text()).toContain('2 balances need checking')
     await wrapper.get('.stale-review-link').trigger('click')
@@ -182,7 +182,7 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     wrapper.unmount()
   })
 
-  it('renders multi-loan spillover recipients with Pays off pills and labels monthly strategy rows with Plan interest', () => {
+  it('renders multi-loan spillover recipients with Pays off pills and labels monthly strategy rows with Future interest', () => {
     const loanA: LoanRecord = { ...loan, id: 'loan-x', name: 'Loan X', principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 6.8, monthlyPaymentCents: 13_000 }
     const loanB: LoanRecord = { ...loan, id: 'loan-y', name: 'Loan Y', principalCents: 600_000, accruedInterestCents: 0, annualRatePercent: 5.5, monthlyPaymentCents: 12_000 }
     const split = mountActionSurface([loanA, loanB], { oneTimeCents: 1_000_000 }, 'one-time')
@@ -200,7 +200,7 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
       { oneTimeCents: 0, extraMonthlyCents: 10_000 },
       'monthly',
     )
-    expect(monthly.wrapper.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Plan interest:')
+    expect(monthly.wrapper.get('[data-testid="monthly-strategy-explanation"]').text()).toContain('Future interest:')
     monthly.wrapper.unmount()
 
     // S4: Accrued interest since balanceDate can push a single-loan lump sum above saved balance without spilling over
@@ -384,6 +384,13 @@ describe('PaymentActionCard & PaymentInstructionsCard', () => {
     const idle = mountActionSurface([loan], { oneTimeCents: 0, extraMonthlyCents: 0 })
     expect(idle.wrapper.get('[data-testid="action-baseline-interest"]').text()).toMatch(/^\$/)
     expect(idle.wrapper.get('[data-testid="action-baseline-total"]').text()).toMatch(/^\$/)
+    expect(idle.wrapper.get('[data-testid="action-breakdown-trigger"]').text()).toContain('View breakdown')
+    await idle.wrapper.get('[data-testid="action-breakdown-trigger"]').trigger('click')
+    expect(idle.wrapper.get('[data-testid="repayment-breakdown-dialog"]').text()).toContain('How your total adds up')
+    expect(idle.wrapper.get('[data-testid="breakdown-accrued"]').text()).toBe('$25.00')
+    await idle.wrapper.get('[data-testid="breakdown-close"]').trigger('click')
+    expect(idle.wrapper.find('[data-testid="repayment-breakdown-dialog"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(idle.wrapper.get('[data-testid="action-breakdown-trigger"]').element)
     expect(idle.wrapper.get('.footer-action-button').text()).toContain('Review minimums')
     await idle.wrapper.get('.footer-action-button').trigger('click')
     expect(idle.wrapper.emitted('reviewMinimums')).toHaveLength(1)

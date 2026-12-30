@@ -13,6 +13,11 @@ import {
 } from '../domain/recommendationExplanation'
 import type { RecurringExtraEvent } from '../domain/recurringPayments'
 import { dateDistance, formatDate, money } from '../format'
+import {
+  buildRepaymentBreakdown,
+  clampInterestSavingsCents,
+  type RepaymentBreakdownModel,
+} from './repaymentCosts'
 
 export interface CanonicalLoanAllocation {
   loanId: string
@@ -67,6 +72,7 @@ export interface ActionCardModel {
     left: OutcomeMetricCell
     right: OutcomeMetricCell
   }
+  breakdown?: RepaymentBreakdownModel
   staleNotice?: StaleBalanceNotice
   footer: {
     kind: 'review-minimums' | 'view-plan' | 'include-all' | 'none'
@@ -507,7 +513,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           left: {
             label: 'Estimated payoff',
             value: money(totalCents),
-            caption: includedCount === 1 ? recipients[0]!.loanName : `across ${scopeText}`,
+            caption: includedCount === 1 ? 'your loan' : `across ${scopeText}`,
             tone: 'savings',
             testId: 'action-payoff-total',
           },
@@ -891,7 +897,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       let outcomeSublineTone: 'savings' | 'warning' | 'muted' = 'muted'
       let outcomeSublineTestId: string | undefined
       let metrics: ActionCardModel['metrics']
-      let interestSpeech = ''
+      let breakdown: RepaymentBreakdownModel
+      let interestSpeech: string
       let timeSpeech = ''
 
       if (savings && before.status === 'paid-off') {
@@ -899,31 +906,44 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         const timeText = days === 0
           ? 'Same payoff date'
           : `${dateDistance(projection.payoffDate, before.payoffDate)} ${days > 0 ? 'sooner' : 'later'}`
-        const isAdditional = savings.interestCents < 0
-        const interestTone = savings.interestCents > 0 ? 'savings' : isAdditional ? 'warning' : 'neutral'
+        const savedInterestCents = clampInterestSavingsCents(savings.interestCents)
+        const interestTone = savedInterestCents > 0 ? 'savings' : 'neutral'
         outcomeSubline = timeText
-        outcomeSublineTone = interestTone === 'savings' && days > 0 ? 'savings' : 'muted'
+        outcomeSublineTone = savedInterestCents > 0 && days > 0 ? 'savings' : 'muted'
         outcomeSublineTestId = 'action-time-saved'
         metrics = {
           left: {
-            label: isAdditional ? 'Extra interest' : 'Interest saved',
-            value: isAdditional
-              ? `${money(Math.abs(savings.interestCents))} additional interest`
-              : money(Math.abs(savings.interestCents)),
-            caption: isAdditional ? undefined : 'vs. minimums',
+            label: 'Interest saved',
+            value: money(savedInterestCents),
+            caption: 'vs. minimums',
             tone: interestTone,
             testId: 'action-interest-saved',
           },
           right: {
             label: 'Total to repay',
             value: money(projection.totalPaymentsCents),
-            caption: 'including interest',
+            caption: 'View breakdown',
             testId: 'action-total-payments',
           },
         }
-        interestSpeech = isAdditional
-          ? `${money(Math.abs(savings.interestCents))} additional interest.`
-          : `${money(Math.abs(savings.interestCents))} interest saved.`
+        const appliedMonthlyEvents = includesMonthly
+          ? recurringExtraEvents.filter((event) => event.appliedMonthlyExtraCents > 0)
+          : []
+        const appliedMonthlyCents = appliedMonthlyEvents.length === 1
+          ? appliedMonthlyEvents[0]!.appliedMonthlyExtraCents
+          : appliedMonthlyEvents.length > 1
+            ? Math.max(...appliedMonthlyEvents.map((event) => event.appliedMonthlyExtraCents))
+            : 0
+        breakdown = buildRepaymentBreakdown({
+          portfolio: plan.portfolio,
+          projection,
+          savingsCents: savedInterestCents,
+          appliedOneTimeCents: includesOneTime ? oneTimePlan.totalAppliedCents : 0,
+          appliedMonthlyCount: appliedMonthlyEvents.length,
+          appliedMonthlyCents,
+          hasRollover: hasAnyRolloverTransfer,
+        })
+        interestSpeech = `${money(savedInterestCents)} interest saved.`
         timeSpeech = `${timeText}.`
       } else {
         outcomeSubline = isPureRollover
@@ -933,18 +953,23 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
             : 'With extra payment'
         metrics = {
           left: {
-            label: 'Plan interest',
-            value: money(projection.remainingInterestCents),
-            caption: 'no minimum baseline',
+            label: 'Future interest',
+            value: money(projection.futureInterestCents),
+            caption: 'under this plan',
             testId: 'action-interest-total',
           },
           right: {
             label: 'Total to repay',
             value: money(projection.totalPaymentsCents),
-            caption: 'including interest',
+            caption: 'View breakdown',
             testId: 'action-total-payments',
           },
         }
+        breakdown = buildRepaymentBreakdown({
+          portfolio: plan.portfolio,
+          projection,
+        })
+        interestSpeech = `${money(projection.futureInterestCents)} future interest.`
         notes.push('Minimum payments don’t produce a complete payoff estimate, so savings aren’t available.')
       }
 
@@ -1015,6 +1040,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           sublineTestId: outcomeSublineTestId,
           targetKey,
           metrics,
+          breakdown,
           staleNotice: buildStaleNotice(freshness, false),
           footer: {
             kind: 'view-plan',
@@ -1073,22 +1099,29 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     ? {
         left: {
           label: 'Future interest',
-          value: money(baselineProjection.remainingInterestCents),
+          value: money(baselineProjection.futureInterestCents),
           caption: 'on minimums',
           testId: 'action-baseline-interest',
         },
         right: {
           label: 'Total to repay',
           value: money(baselineProjection.totalPaymentsCents),
-          caption: 'including interest',
+          caption: 'View breakdown',
           testId: 'action-baseline-total',
         },
       }
     : undefined
 
+  const idleBreakdown = baselineProjection.status === 'paid-off'
+    ? buildRepaymentBreakdown({
+        portfolio: baselinePortfolio,
+        projection: baselineProjection,
+      })
+    : undefined
+
   const footerSublabel = warningLoanCount > 0
     ? `${warningLoanCount} ${warningLoanCount === 1 ? 'needs' : 'need'} attention`
-    : `${money(baselinePortfolio.monthlyPaymentCents)}/mo`
+    : undefined
 
   return withUpdatingState({
     hero: {
@@ -1099,6 +1132,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       subline: idleSubline,
       sublineTone: 'muted',
       metrics: idleMetrics,
+      breakdown: idleBreakdown,
       staleNotice: buildStaleNotice(freshness, false),
       footer: {
         kind: 'review-minimums',

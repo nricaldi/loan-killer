@@ -143,7 +143,7 @@ describe('loan modal', () => {
     await editLoan()
     await wrapper.get('#principal').setValue('2000')
     await wrapper.get('.form-actions .text-button').trigger('click')
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,025.00 owed')
     expect(document.activeElement).toBe(findLoanCard().element)
     await editLoan()
     expect(wrapper.get<HTMLInputElement>('#principal').element.value).toBe('1000.00')
@@ -151,7 +151,7 @@ describe('loan modal', () => {
     await wrapper.get('form').trigger('submit')
     expect(wrapper.find('dialog').exists()).toBe(false)
     expect(document.activeElement).toBe(findLoanCard().element)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$2,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$2,025.00 owed')
     expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
   })
 })
@@ -175,7 +175,7 @@ describe('loan management', () => {
     expect(wrapper.get('[role="alert"]').text()).toContain('Check the highlighted fields')
     expect(wrapper.get('#loan-name').attributes('aria-invalid')).toBe('true')
     expect(document.activeElement).toBe(wrapper.get('#loan-name').element)
-    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(false)
+    expect(wrapper.find('#action-heading').exists()).toBe(false)
     await wrapper.get('#loan-name').setValue('Direct Loan 01')
     expect(wrapper.get('#loan-name').attributes('aria-invalid')).toBe('false')
     expect(wrapper.find('#name-error').exists()).toBe(false)
@@ -198,7 +198,7 @@ describe('loan management', () => {
     await wrapper.get('#next-payment-date').setValue('0001-01-01')
     await wrapper.get('form').trigger('submit')
     expect(wrapper.get('#next-date-error').text()).toContain('1900 and 2100')
-    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(false)
+    expect(wrapper.find('#action-heading').exists()).toBe(false)
   })
 
   it('supports Save & add another for rapid multi-loan entry', async () => {
@@ -226,9 +226,9 @@ describe('loan management', () => {
     await editLoan()
     await wrapper.get('#monthly-payment').setValue('1000')
     expect(wrapper.text()).toContain('You have changes.')
-    expect(wrapper.get('[data-testid="payoff-date"]').text()).toBe('May 1, 2025')
+    expect(wrapper.get('#action-heading').text()).toBe('Debt-free May 1, 2025')
     await wrapper.get('form').trigger('submit')
-    expect(wrapper.get('[data-testid="payoff-date"]').text()).toBe('Mar 1, 2025')
+    expect(wrapper.get('#action-heading').text()).toBe('Debt-free Mar 1, 2025')
     expect(wrapper.text()).not.toContain('You have changes.')
   })
 
@@ -240,14 +240,14 @@ describe('loan management', () => {
     await dateInput.trigger('input')
     await wrapper.get('form').trigger('submit')
     expect(wrapper.get('#next-date-error').text()).toContain('valid date')
-    expect(wrapper.get('[data-testid="payoff-date"]').text()).toBe('May 1, 2025')
+    expect(wrapper.get('#action-heading').text()).toBe('Debt-free May 1, 2025')
   })
 
   it('lets someone load an example in one tap from the empty state and clears the example flag once edited', async () => {
     await wrapper.get('.try-example-button').trigger('click')
     expect(wrapper.text()).toContain('From example')
     expect(wrapper.find('dialog').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(true)
+    expect(wrapper.get('#action-heading').text()).toMatch(/^Debt-free /)
     await editLoan('My federal student loan')
     expect(wrapper.get<HTMLInputElement>('#principal').element.value).toBe('18000.00')
     expect(wrapper.get('#loan-details-heading').text()).toContain('Example')
@@ -263,16 +263,16 @@ describe('loan management', () => {
     await enterLoan()
     await editLoan()
     await wrapper.get('[data-testid="request-remove-loan"]').trigger('click')
-    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(true)
+    expect(wrapper.get('#action-heading').text()).toBe('Debt-free May 1, 2025')
     await wrapper.get('[data-testid="confirm-remove-loan"]').trigger('click')
-    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(false)
+    expect(wrapper.find('#action-heading').exists()).toBe(false)
     expect(wrapper.find('#principal').exists()).toBe(false)
     expect(document.activeElement).toBe(wrapper.get('.add-button').element)
     expect(JSON.parse(localStorage.getItem(LOAN_STORAGE_KEY) ?? '{}').loans).toEqual([])
     await enterLoan()
     wrapper.unmount()
     wrapper = mount(App, { attachTo: document.body })
-    expect(wrapper.get('[data-testid="payoff-date"]').text()).toBe('May 1, 2025')
+    expect(wrapper.get('#action-heading').text()).toBe('Debt-free May 1, 2025')
     expect(wrapper.find('dialog').exists()).toBe(false)
     await editLoan()
     expect(wrapper.get<HTMLInputElement>('#loan-name').element.value).toBe('Direct Loan 01')
@@ -295,7 +295,7 @@ describe('loan management', () => {
     await wrapper.get('form').trigger('submit')
     expect(findLoanCard().classes()).not.toContain('has-warning')
     expect(wrapper.find('.balance-chart.unpaid').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(true)
+    expect(wrapper.get('#action-heading').text()).toMatch(/^Debt-free /)
   })
 
   it('distinguishes a slow decreasing balance from a payment that does not cover interest', async () => {
@@ -309,11 +309,11 @@ describe('loan management', () => {
     await enterLoan()
     await addSecondLoan()
     expect(wrapper.findAll('.loan-list li')).toHaveLength(2)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,525.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,525.00 owed')
     expect(wrapper.get('[data-testid="monthly-minimum"]').text()).toBe('$550.00')
-    expect(wrapper.get('[data-testid="remaining-interest"]').text()).toBe('$0.00')
-    expect(wrapper.get('[data-testid="total-payments"]').text()).toBe('$1,525.00')
-    expect(wrapper.get('[data-testid="payoff-date"]').text()).toBe('May 1, 2025')
+    expect(wrapper.get('[data-testid="action-baseline-interest"]').text()).toBe('$0.00')
+    expect(wrapper.get('[data-testid="action-baseline-total"]').text()).toBe('$1,525.00')
+    expect(wrapper.get('#action-heading').text()).toBe('Debt-free May 1, 2025')
     expect(wrapper.get('[data-testid="monthly-minimum"]').text()).toBe('$550.00')
   })
 
@@ -329,7 +329,7 @@ describe('loan management', () => {
     expect(wrapper.get<HTMLInputElement>('#next-payment-date').element.value).toBe('2025-02-01')
     expect(wrapper.get<HTMLInputElement>('#principal').element.value).toBe('')
     expect(wrapper.text()).toContain('Forecasts start today using saved balances.')
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,025.00 owed')
   })
 
   it('preserves month-end due-day anchors and updates balanceDate only when balances change', async () => {
@@ -383,7 +383,7 @@ describe('loan management', () => {
     await wrapper.get('form').trigger('submit')
     expect(wrapper.findAll('[data-loan-id]').map((item) => item.attributes('data-loan-id')).sort()).toEqual([...ids].sort())
     expect(findLoanCard('Renamed loan').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$2,525.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$2,525.00 owed')
     expect(findLoanCard('Direct Loan 02').text()).toContain('$500.00')
   })
 
@@ -394,7 +394,7 @@ describe('loan management', () => {
     await wrapper.get('.form-actions .text-button').trigger('click')
     expect(wrapper.find('dialog').exists()).toBe(false)
     expect(wrapper.findAll('.loan-list li')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,025.00 owed')
   })
 
   it('allows removal to be canceled and then removes only the confirmed loan', async () => {
@@ -408,7 +408,7 @@ describe('loan management', () => {
     await wrapper.get('[data-testid="request-remove-loan"]').trigger('click')
     await wrapper.get('[data-testid="confirm-remove-loan"]').trigger('click')
     expect(wrapper.findAll('.loan-list li')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$500.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$500.00 owed')
     expect(wrapper.get('[data-testid="monthly-minimum"]').text()).toBe('$250.00')
     expect(wrapper.find('dialog').exists()).toBe(false)
     expect(document.activeElement).toBe(wrapper.get('.add-button').element)
@@ -424,7 +424,7 @@ describe('loan management', () => {
     expect(wrapper.get<HTMLInputElement>('#principal').element.value).toBe('500.00')
     await wrapper.get('#principal').setValue('700')
     await wrapper.get('form').trigger('submit')
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,725.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,725.00 owed')
   })
 
 })
@@ -441,7 +441,7 @@ describe('local loan persistence', () => {
     const ids = wrapper.findAll('[data-loan-id]').map((item) => item.attributes('data-loan-id'))
     remountApp()
     expect(wrapper.findAll('[data-loan-id]').map((item) => item.attributes('data-loan-id'))).toEqual(ids)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,525.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,525.00 owed')
     expect(wrapper.get('[data-testid="monthly-minimum"]').text()).toBe('$550.00')
     expect(wrapper.find('dialog').exists()).toBe(false)
     await editLoan('Direct Loan 02')
@@ -460,10 +460,10 @@ describe('local loan persistence', () => {
     remountApp()
     expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
     expect(findLoanCard('Renamed loan').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$700.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$700.00 owed')
     await removeLoanViaModal('Renamed loan')
     remountApp()
-    expect(wrapper.find('[data-testid="starting-balance"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="action-card"]').exists()).toBe(false)
   })
 
   it('does not save invalid or unapplied edits, canceled drafts, or hypothetical scenarios', async () => {
@@ -534,7 +534,7 @@ describe('local loan persistence', () => {
     remountApp()
     expect(wrapper.get('.storage-notice [role="alert"]').text()).toContain('Saved loans couldn’t be restored')
     await enterLoan()
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,025.00 owed')
     expect(localStorage.getItem(LOAN_STORAGE_KEY)).toBe(original)
     await wrapper.get('.replace-copy').trigger('click')
     expect(document.activeElement).toBe(wrapper.get('.cancel-replacement').element)
@@ -564,13 +564,13 @@ describe('local loan persistence', () => {
     const getter = vi.spyOn(window, 'localStorage', 'get').mockImplementation(() => { throw new DOMException('Blocked', 'SecurityError') })
     remountApp()
     await enterLoan()
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,025.00 owed')
     expect(wrapper.find('.storage-notice [role="alert"]').exists()).toBe(true)
     getter.mockRestore()
     await wrapper.get('.replace-copy').trigger('click')
     await wrapper.get('.replacement-confirmation button:last-child').trigger('click')
     remountApp()
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,025.00 owed')
   })
 
   it('shows write failures honestly, keeps memory edits, and retries the latest plan', async () => {
@@ -580,14 +580,14 @@ describe('local loan persistence', () => {
     await editLoan()
     await wrapper.get('#principal').setValue('2000')
     await wrapper.get('form').trigger('submit')
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$2,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$2,025.00 owed')
     expect(localStorage.getItem(LOAN_STORAGE_KEY)).toBe(saved)
     expect(wrapper.get('.storage-notice [role="alert"]').text()).toContain('couldn’t be saved')
     write.mockRestore()
     await wrapper.get('.storage-actions button').trigger('click')
     expect(wrapper.find('.storage-notice [role="alert"]').exists()).toBe(false)
     remountApp()
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$2,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$2,025.00 owed')
   })
 
   it('does not silently overwrite another tab’s newer saved loan list', async () => {
@@ -603,7 +603,7 @@ describe('local loan persistence', () => {
     await wrapper.get('form').trigger('submit')
     expect(wrapper.get('.storage-notice [role="alert"]').text()).toContain('changed in another tab')
     expect(localStorage.getItem(LOAN_STORAGE_KEY)).toBe(otherCopy)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$2,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$2,025.00 owed')
     remountApp()
     expect(findLoanCard('Other tab’s loan').exists()).toBe(true)
   })
@@ -615,18 +615,19 @@ describe('guided payoff flow', () => {
     await wrapper.vm.$nextTick()
   }
 
-  it('shows action card, payment controls, then repayment breakdown and chart without removed analysis panels', async () => {
+  it('shows action card, payment controls, then balance chart without duplicate repayment totals or removed analysis panels', async () => {
     await enterLoan()
     const actionCard = wrapper.get('[data-testid="action-card"]').element
     const choices = wrapper.get('#extra-payment').element
     const outlook = wrapper.get('.journey-visual').element
     expect(actionCard.compareDocumentPosition(choices) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(choices.compareDocumentPosition(outlook) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(wrapper.get('.repayment-track').element.compareDocumentPosition(wrapper.get('.balance-chart').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,025.00')
-    expect(wrapper.get('[data-testid="remaining-interest"]').text()).toBe('$0.00')
-    expect(wrapper.get('[data-testid="total-payments"]').text()).toBe('$1,025.00')
-    expect(wrapper.get('[data-testid="payoff-date"]').text()).toBe('May 1, 2025')
+    expect(wrapper.find('.repayment-track').exists()).toBe(false)
+    expect(wrapper.find('.repayment-visual').exists()).toBe(false)
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,025.00 owed')
+    expect(wrapper.get('[data-testid="action-baseline-interest"]').text()).toBe('$0.00')
+    expect(wrapper.get('[data-testid="action-baseline-total"]').text()).toBe('$1,025.00')
+    expect(wrapper.get('#action-heading').text()).toBe('Debt-free May 1, 2025')
     expect(wrapper.get<HTMLInputElement>('#extra-payment-amount').element.value).toBe('0')
     expect(wrapper.get<HTMLInputElement>('#extra-monthly-amount').element.value).toBe('0')
     for (const selector of ['.payment-summary', '.schedule', '.inspection-details', '.chart-switch', '.balance-card', '.assumptions', '.storage-status', '.site-footer']) {
@@ -653,7 +654,7 @@ describe('guided payoff flow', () => {
     const saved = localStorage.getItem(LOAN_STORAGE_KEY)
     const statusRegion = () => wrapper.findAll('main > [role="status"]').map(el => el.text()).join(' ')
     await toggleLoanViaModal('Direct Loan 01')
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$500.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$500.00 owed')
     expect(wrapper.get('#loans-heading').text()).toContain('1 of 2 included')
     expect(wrapper.get('[data-testid="loans-minimum-total"]').text()).toBe('$250.00/mo included')
     expect(wrapper.find('.show-all-button').exists()).toBe(true)
@@ -662,7 +663,7 @@ describe('guided payoff flow', () => {
     expect(statusRegion()).toContain('1 of 2 loans included')
     expect(statusRegion()).toContain('$500.00 estimated total to repay')
     remountApp()
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$500.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$500.00 owed')
     expect(wrapper.get('#loans-heading').text()).toContain('1 of 2 included')
     await toggleLoanViaModal('Direct Loan 02')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-all-hidden')
@@ -670,7 +671,7 @@ describe('guided payoff flow', () => {
     expect(statusRegion()).toContain('All 2 loans are hidden')
     expect(wrapper.findAll('.loan-chip')).toHaveLength(2)
     await wrapper.get('.show-all-button').trigger('click')
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$1,525.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$1,525.00 owed')
     expect(wrapper.find('.show-all-button').exists()).toBe(false)
     expect(statusRegion()).toContain('Included all loans.')
     // Hiding a loan after Include all replaces lastAction cleanly without contradictory wording.
@@ -685,17 +686,18 @@ describe('guided payoff flow', () => {
   it('opens a focused monthly control and updates one shared chart without changing the baseline', async () => {
     await enterLoan({ '#annual-rate': '6' })
     const saved = localStorage.getItem(LOAN_STORAGE_KEY)
-    const baseline = wrapper.get('[data-testid="total-payments"]').text()
-    const date = wrapper.get('[data-testid="payoff-date"]').text()
+    const baseline = wrapper.get('[data-testid="action-baseline-total"]').text()
+    const date = wrapper.get('#action-heading').text().replace(/^Debt-free /, '')
     await wrapper.get('#extra-monthly-amount').trigger('focus')
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-idle')
     for (let step = 0; step < 5; step++) await wrapper.get('[aria-label="Each month amount"]').trigger('keydown', { key: 'ArrowRight' })
     expect(wrapper.get('[data-testid="action-card"]').classes()).toContain('kind-active')
     expect(wrapper.findAll('figure')).toHaveLength(1)
     expect(wrapper.find('.comparison-line').exists()).toBe(true)
-    expect(wrapper.get('.balance-chart figcaption').text()).toContain('Minimums')
+    expect(wrapper.get('[data-testid="chart-legend"]').text()).toContain('Minimums')
+    expect(wrapper.get('[data-testid="chart-legend"]').text()).toContain('Your plan')
     expect(wrapper.get('.balance-chart title').text()).toContain('With extra monthly payments')
-    expect(wrapper.get('.repayment-track').attributes('aria-label')).toContain(baseline)
+    expect(wrapper.get('[data-testid="action-total-payments"]').text()).not.toBe(baseline)
     expect(wrapper.get('.balance-chart desc').text()).toContain(date)
     expect(localStorage.getItem(LOAN_STORAGE_KEY)).toBe(saved)
     await wrapper.get('#extra-monthly-amount').setValue('0')
@@ -723,13 +725,14 @@ describe('guided payoff flow', () => {
 
   it('keeps both curves when minimums do not pay off and an extra monthly payment does', async () => {
     await enterLoan({ '#monthly-payment': '0', '#annual-rate': '6' })
-    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(false)
+    expect(wrapper.get('#action-heading').text()).not.toMatch(/^Debt-free /)
     expect(wrapper.get('.horizon-note').text()).toContain('50 years')
     await wrapper.get('#extra-monthly-amount').setValue('100')
     await settleExtras()
     expect(wrapper.find('.comparison-line').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="payoff-date"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="plan-interest-saved"]').exists()).toBe(false)
+    expect(wrapper.get('#action-heading').text()).toMatch(/^Debt-free /)
+    expect(wrapper.find('[data-testid="action-interest-saved"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="action-interest-total"]').exists()).toBe(true)
     expect(wrapper.get('.horizon-note').text()).not.toContain('50 years')
     expect(wrapper.get('.horizon-note').text()).toContain('Showing the first')
     expect(wrapper.get('.balance-chart desc').text()).toContain('No payoff date is estimated')
@@ -884,13 +887,13 @@ describe('share link and JSON backup flows', () => {
 
     expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
     expect(window.location.hash).toBe('')
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$10,050.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$10,050.00 owed')
     expect(wrapper.findAll('[data-loan-id]')).toHaveLength(2)
     // Reloading does not re-trigger the import dialog
     remountApp()
     await flushPromises()
     expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$10,050.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$10,050.00 owed')
   })
 
   it('never silently overwrites existing loans on #import=, offering Add and Replace and clearing hash on cancel', async () => {
@@ -923,7 +926,7 @@ describe('share link and JSON backup flows', () => {
     expect(idsAfterAdd).toHaveLength(2)
     expect(idsAfterAdd).toContain(existingId)
     expect(new Set(idsAfterAdd).size).toBe(2)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$5,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$5,025.00 owed')
 
     // Replace current loans replaces the portfolio cleanly
     const builtReplace = await buildShareUrl([incomingLoanB], 'http://localhost:3000/')
@@ -938,7 +941,7 @@ describe('share link and JSON backup flows', () => {
     await flushPromises()
     expect(window.location.hash).toBe('')
     expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$6,050.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$6,050.00 owed')
   })
 
   it('shows a clear error dialog for corrupted or unsupported #import= links and clears hash on dismiss', async () => {
@@ -973,7 +976,7 @@ describe('share link and JSON backup flows', () => {
 
     await wrapper.get('[data-testid="import-confirm-empty"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$4,000.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$4,000.00 owed')
 
     // Open Share / backup from Loans tab and copy share link
     const writeTextMock = vi.fn().mockResolvedValue(undefined)

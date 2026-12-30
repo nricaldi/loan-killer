@@ -86,6 +86,9 @@ describe('buildPayoffMilestonesView', () => {
 
     expect(onView.hasActiveRollover).toBe(true)
     expect(onView.items[0]!.rolloverHighlight).toMatch(/redirected/)
+    expect(onView.items[0]!.timingText).not.toBeNull()
+    expect(onView.items[1]!.isFinal).toBe(true)
+    expect(onView.items[1]!.timingText).toBeNull()
     expect(onView.items[1]!.summaryText).toBe('All included loans paid off')
     expect(onView.items[1]!.summaryText).not.toContain('freed')
   })

@@ -4,7 +4,7 @@ import { useHorizontalScrub } from '../composables/useHorizontalScrub'
 import { addMonths, daysBetween, parseDate } from '../domain/dates'
 import type { Projection } from '../domain/loan'
 import type { PortfolioProjection } from '../domain/portfolio'
-import { dateDistance, formatDate, money } from '../format'
+import { formatDate, money } from '../format'
 import {
   buildChartModel,
   findNearestStopIndex,
@@ -197,16 +197,6 @@ const midpointDate = computed(() => {
 })
 
 const payoffInView = computed(() => Boolean(payoff.value && payoff.value <= endDate.value))
-
-const timeBenefit = computed(() => {
-  if (!props.comparison || !payoff.value || !baselinePayoff.value) return ''
-  if (payoff.value === baselinePayoff.value) return 'Same payoff date'
-  return `${dateDistance(payoff.value, baselinePayoff.value)} ${payoff.value < baselinePayoff.value ? 'sooner' : 'later'}`
-})
-
-const timeBenefitLabel = computed(() => timeBenefit.value.length > 24
-  ? timeBenefit.value.replace(/(\d+) years?/g, '$1y').replace(/(\d+) months?/g, '$1mo').replace(/(\d+) days?/g, '$1d').replaceAll(',', '')
-  : timeBenefit.value)
 
 // Visual milestone dots along the effective curve, clustered in rendered CSS pixels (>= 10px).
 const clusteredMilestoneDots = computed(() => {
@@ -402,31 +392,15 @@ defineExpose({ stopMotion })
       >
         <div class="chart-heading">
           <h3>Balance over time</h3>
-          <span
-            v-if="timeBenefit"
-            class="time-benefit"
-            :title="timeBenefit"
-            :aria-label="timeBenefit"
-            :class="{ neutral: payoff === baselinePayoff, later: payoff && baselinePayoff && payoff > baselinePayoff }"
-            data-testid="plan-time-saved"
-          >
-            {{ timeBenefitLabel }}
-          </span>
+          <span v-if="model.isInteractive" class="explore-cue">Drag to explore</span>
         </div>
 
         <div class="idle-subrow">
-          <p class="payoff-summary">
-            <template v-if="payoff && payoffInView">
-              Debt-free <strong data-testid="payoff-date">{{ formatDate(payoff) }}</strong>
-            </template>
-            <template v-else-if="payoff && !payoffInView">
-              Debt-free <strong data-testid="payoff-date">{{ formatDate(payoff) }}</strong> · beyond this chart
-            </template>
-            <template v-else>
-              No payoff date yet
-            </template>
-          </p>
-          <span v-if="model.isInteractive" class="explore-cue">Drag to explore</span>
+          <div class="chart-legend" data-testid="chart-legend">
+            <span><i class="legend-line" aria-hidden="true" />Minimums</span>
+            <span v-if="comparison" :title="comparison.label"><i class="legend-line comparison-legend" aria-hidden="true" />Your plan</span>
+            <span v-if="clusteredMilestoneDots.length > 0"><i class="legend-dot" aria-hidden="true" />Loan payoff</span>
+          </div>
         </div>
       </div>
 
@@ -611,11 +585,9 @@ defineExpose({ stopMotion })
       <span v-if="endDate !== balanceDate">{{ endDateLabel }}</span>
     </div>
 
-    <figcaption>
-      <span><i class="legend-line" aria-hidden="true" />Minimums</span>
-      <span :class="{ 'legend-inactive': !comparison }" :title="comparison?.label"><i class="legend-line comparison-legend" aria-hidden="true" />Your plan</span>
-      <span v-if="clusteredMilestoneDots.length > 0"><i class="legend-dot" aria-hidden="true" />Loan payoff</span>
-    </figcaption>
+    <p v-if="payoff && !payoffInView" class="beyond-chart-note" data-testid="payoff-beyond-chart">
+      Payoff falls beyond this chart.
+    </p>
   </figure>
 </template>
 
@@ -658,34 +630,10 @@ defineExpose({ stopMotion })
   font-weight: 650;
 }
 
-.time-benefit {
-  margin-left: auto;
-  max-width: 100%;
-  padding: 5px 10px;
-  border-radius: 20px;
-  background: var(--savings-surface);
-  color: var(--savings-text);
-  font-size: 12px;
-  line-height: 1.3;
-  font-weight: 650;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.time-benefit.neutral {
-  background: var(--surface-muted);
-  color: var(--text-secondary);
-}
-
-.time-benefit.later {
-  color: var(--danger);
-  background: var(--surface-muted);
-}
-
 .idle-subrow {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 4px 10px;
   min-height: 2.5rem;
@@ -693,17 +641,19 @@ defineExpose({ stopMotion })
   border-top: 1px solid var(--surface-muted);
 }
 
-.payoff-summary {
-  margin: 0;
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  line-height: 1.35;
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  color: var(--text-muted);
+  font-size: 12px;
 }
 
-.payoff-summary strong {
-  color: var(--text);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
+.chart-legend > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .explore-cue {
@@ -1001,25 +951,10 @@ svg {
   font-variant-numeric: tabular-nums;
 }
 
-figcaption {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  margin: 12px 0 0;
+.beyond-chart-note {
+  margin: var(--space-3) 0 0;
   color: var(--text-muted);
-  font-size: 12px;
-}
-
-.legend-inactive .legend-line {
-  opacity: 0.45;
-  border-top-style: dashed;
-}
-
-figcaption > span {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  font-size: var(--font-xs);
 }
 
 .legend-line {

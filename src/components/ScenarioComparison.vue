@@ -63,7 +63,7 @@ function isSelected(id: string): boolean {
         <button v-else type="button" :aria-pressed="isSelected(plan.id)" :aria-disabled="updating || undefined" @click="!updating && emit('select', plan.id)">{{ plan.label }}</button>
         <dl>
           <div><dt>Debt-free</dt><dd>{{ plan.portfolio.projection.status === 'paid-off' ? formatDate(plan.portfolio.projection.payoffDate) : 'No payoff estimate' }}</dd></div>
-          <div><dt>Interest</dt><dd>{{ plan.portfolio.projection.status === 'paid-off' ? money(plan.portfolio.projection.remainingInterestCents) : 'Not available' }}</dd></div>
+          <div><dt>Future interest</dt><dd>{{ plan.portfolio.projection.status === 'paid-off' ? money(plan.portfolio.projection.futureInterestCents) : 'Not available' }}</dd></div>
           <div><dt>Total to repay</dt><dd>{{ plan.portfolio.projection.status === 'paid-off' ? money(plan.portfolio.projection.totalPaymentsCents) : 'Not available' }}</dd></div>
         </dl>
       </article>

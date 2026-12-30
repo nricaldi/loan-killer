@@ -13,6 +13,7 @@ import {
 import { recurringPolicyKey, strategyNames, type RecurringPolicy, type RepaymentStrategy } from '../domain/recurringPayments'
 import { dateDistance, formatDate, money } from '../format'
 import { formatLoanName, strategyShortLabel } from '../presenters/actionPlan'
+import { toPlanFutureInterestCents } from '../presenters/repaymentCosts'
 
 const props = withDefaults(defineProps<{
   recommendation: PaymentRecommendation
@@ -31,7 +32,13 @@ const plan = computed(() => props.recommendation.result.scenarios.find(({ id }) 
 const includesOneTime = computed(() => props.selected !== 'monthly' && props.recommendation.result.request.oneTimeCents > 0)
 const monthlyExtraCents = computed(() => props.selected === 'one-time' ? 0 : props.recommendation.result.request.extraMonthlyCents)
 const minimumCents = computed(() => props.recommendation.result.oneTime.baseline.monthlyPaymentCents)
+const portfolioAccruedInterestCents = computed(() => props.recommendation.result.oneTime.baseline.accruedInterestCents)
 const targetLoan = computed(() => props.recommendation.result.oneTime.targetBaseline.loan)
+
+function formatFutureInterest(remainingInterestCents: number | null): string {
+  const futureInterestCents = toPlanFutureInterestCents(remainingInterestCents, portfolioAccruedInterestCents.value)
+  return futureInterestCents === null ? 'Not available' : money(futureInterestCents)
+}
 const targetName = computed(() => formatLoanName(targetLoan.value, props.ordinals))
 const primaryInspectTarget = computed(() => {
   if (includesOneTime.value) return { id: targetLoan.value.id, name: targetName.value }
@@ -235,7 +242,7 @@ const allOptionsLabel = computed(() => {
             </div>
             <div class="row-bottom">
               <span>{{ formatBaselineEnd(higherRateComparison.winner.baselinePayoffDate, sameBaselineMonth, higherRateComparison.winner.baselineStatus) }}</span>
-              <span>Plan interest: <strong>{{ higherRateComparison.winner.optionInterestCents === null ? 'Not available' : money(higherRateComparison.winner.optionInterestCents) }}</strong></span>
+              <span>Future interest: <strong>{{ formatFutureInterest(higherRateComparison.winner.optionInterestCents) }}</strong></span>
             </div>
             <p v-if="oneTimeEffectNote(higherRateComparison, 'winner')" class="row-effect">
               {{ oneTimeEffectNote(higherRateComparison, 'winner') }}
@@ -253,7 +260,7 @@ const allOptionsLabel = computed(() => {
             </div>
             <div class="row-bottom">
               <span>{{ formatBaselineEnd(higherRateComparison.comparator.baselinePayoffDate, sameBaselineMonth, higherRateComparison.comparator.baselineStatus) }}</span>
-              <span>Plan interest: {{ higherRateComparison.comparator.optionInterestCents === null ? 'Not available' : money(higherRateComparison.comparator.optionInterestCents) }}</span>
+              <span>Future interest: {{ formatFutureInterest(higherRateComparison.comparator.optionInterestCents) }}</span>
             </div>
             <p v-if="oneTimeEffectNote(higherRateComparison, 'comparator')" class="row-effect">
               {{ oneTimeEffectNote(higherRateComparison, 'comparator') }}
@@ -285,8 +292,8 @@ const allOptionsLabel = computed(() => {
                 <strong>Your plan ({{ chosenStrategyLabel }})</strong>
               </span>
               <span class="row-payment strong-payment">
-                <span class="row-interest-label">Plan interest:</span>
-                {{ manualComparison.chosenInterestCents === null ? 'Not available' : money(manualComparison.chosenInterestCents) }}
+                <span class="row-interest-label">Future interest:</span>
+                {{ formatFutureInterest(manualComparison.chosenInterestCents) }}
               </span>
             </div>
             <div class="row-bottom">
@@ -301,8 +308,8 @@ const allOptionsLabel = computed(() => {
                 <strong>Auto (lowest projected interest)</strong>
               </span>
               <span class="row-payment">
-                <span class="row-interest-label">Plan interest:</span>
-                {{ manualComparison.autoInterestCents === null ? 'Not available' : money(manualComparison.autoInterestCents) }}
+                <span class="row-interest-label">Future interest:</span>
+                {{ formatFutureInterest(manualComparison.autoInterestCents) }}
               </span>
             </div>
             <div class="row-bottom">
@@ -318,7 +325,7 @@ const allOptionsLabel = computed(() => {
           <div class="comparison-row is-winner recommended">
             <div class="row-top">
               <span class="row-loan"><span class="row-dot winner-dot" aria-hidden="true" /><strong>{{ policyLabel(monthlyStrategyComparison.winningPolicy, monthlyStrategyComparison.winningStrategy) }}</strong></span>
-              <span class="row-payment strong-payment"><span class="row-interest-label">Plan interest:</span> {{ monthlyStrategyComparison.winningInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.winningInterestCents) }}</span>
+              <span class="row-payment strong-payment"><span class="row-interest-label">Future interest:</span> {{ formatFutureInterest(monthlyStrategyComparison.winningInterestCents) }}</span>
             </div>
             <div class="row-bottom">
               <span>Recommended monthly method</span>
@@ -328,7 +335,7 @@ const allOptionsLabel = computed(() => {
           <div class="comparison-row">
             <div class="row-top">
               <span class="row-loan"><span class="row-dot" aria-hidden="true" /><strong>{{ policyLabel(monthlyStrategyComparison.alternativePolicy, monthlyStrategyComparison.alternativeStrategy) }}</strong></span>
-              <span class="row-payment"><span class="row-interest-label">Plan interest:</span> {{ monthlyStrategyComparison.alternativeInterestCents === null ? 'Not available' : money(monthlyStrategyComparison.alternativeInterestCents) }}</span>
+              <span class="row-payment"><span class="row-interest-label">Future interest:</span> {{ formatFutureInterest(monthlyStrategyComparison.alternativeInterestCents) }}</span>
             </div>
             <div class="row-bottom">
               <span>Alternative monthly method</span>
@@ -381,7 +388,7 @@ const allOptionsLabel = computed(() => {
                 <span class="row-dot" :class="{ 'winner-dot': option === recommendation.option }" aria-hidden="true" />
                 <strong>{{ label(option, selected) }}</strong>
               </span>
-              <span class="row-payment"><span class="row-interest-label">Plan interest:</span> {{ option.interestCents === null ? 'Not available' : money(option.interestCents) }}</span>
+              <span class="row-payment"><span class="row-interest-label">Future interest:</span> {{ formatFutureInterest(option.interestCents) }}</span>
             </div>
             <div class="row-bottom">
               <span>{{ option === recommendation.option ? (option.payoffDate ? (recommendation.tied ? 'Tied best' : 'Recommended') : 'Preview') : 'Alternative' }}</span>
