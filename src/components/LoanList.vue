@@ -103,7 +103,7 @@ defineExpose({ prepareToHide })
 
 .list-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
@@ -151,19 +151,25 @@ defineExpose({ prepareToHide })
   min-height: var(--size-touch-target);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   color: var(--text-link);
   font-weight: 600;
+  line-height: 1;
 }
 
 .share-backup-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: var(--size-touch-target);
-  padding: 0 12px;
+  padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text-link);
-  font-size: var(--font-xs);
+  font-size: var(--font-sm);
   font-weight: 650;
+  line-height: 1;
   white-space: nowrap;
   touch-action: manipulation;
 }

@@ -466,12 +466,16 @@ onBeforeUnmount(() => {
 
 .secondary-button,
 .primary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: var(--size-touch-target);
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   font-family: inherit;
   font-size: var(--font-sm);
   font-weight: 650;
+  line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
 }

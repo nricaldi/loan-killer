@@ -627,15 +627,15 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
 .form-message { margin: 0 0 var(--space-3); font-size: var(--font-xs); line-height: 1.6; }
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .primary-button { flex: 1 1 10rem; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.secondary-button { border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0.75rem var(--space-3); background: var(--surface); color: var(--text); font-size: var(--font-sm); font-weight: 600; min-height: var(--size-touch-target); }
+.secondary-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0 var(--space-3); background: var(--surface); color: var(--text); font-size: var(--font-sm); font-weight: 600; line-height: 1; min-height: var(--size-touch-target); }
 .secondary-button:hover { background: var(--surface-muted); }
 .loan-management { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.manage-button { min-height: var(--size-touch-target); padding: var(--space-1) 0; border: 0; background: transparent; color: var(--text-secondary); font-size: var(--font-sm); font-weight: 600; text-decoration: underline; text-underline-offset: 0.2em; }
+.manage-button { display: inline-flex; align-items: center; min-height: var(--size-touch-target); padding: 0; border: 0; background: transparent; color: var(--text-secondary); font-size: var(--font-sm); font-weight: 600; line-height: 1; text-decoration: underline; text-underline-offset: 0.2em; }
 .manage-button.danger { color: var(--danger); }
 .remove-confirmation { background: var(--surface-muted); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); margin-top: var(--space-3); }
 .remove-confirmation p { margin: 0 0 var(--space-3); font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.5; }
 .remove-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.remove-button { border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--surface); color: var(--danger); padding: var(--space-2) var(--space-3); font-size: var(--font-xs); font-weight: 600; min-height: var(--size-touch-target); }
+.remove-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--surface); color: var(--danger); padding: 0 var(--space-3); font-size: var(--font-xs); font-weight: 600; line-height: 1; min-height: var(--size-touch-target); }
 @media (max-width: 60rem), (any-pointer: coarse) {
   /* Keep mobile inputs and selects at least 16px to prevent iOS Safari focus zoom. */
   input, select, .date-field input { font-size: max(16px, 1rem); }
