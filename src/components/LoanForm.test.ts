@@ -95,7 +95,7 @@ describe('LoanForm', () => {
     overrideDay.unmount()
   })
 
-  it('rejects explicitly edited past nextPaymentDate on novalidate submit and keeps Exclude independent of validation', async () => {
+  it('rejects explicitly edited past nextPaymentDate on novalidate submit and omits the include/exclude toggle', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2025, 1, 15, 12, 0))
     const wrapper = mount(LoanForm, {
@@ -107,12 +107,7 @@ describe('LoanForm', () => {
     await wrapper.get('form').trigger('submit')
     expect(wrapper.emitted('submit')).toBeUndefined()
     expect(wrapper.get('#next-date-error').text()).toContain('today or a future')
-
-    // Toggling Exclude works even with invalid draft fields and does not submit edits
-    await wrapper.get('#principal').setValue('bad')
-    await wrapper.get('[data-testid="toggle-loan-hidden"]').trigger('click')
-    expect(wrapper.emitted('toggleHidden')).toHaveLength(1)
-    expect(wrapper.emitted('submit')).toBeUndefined()
+    expect(wrapper.find('[data-testid="toggle-loan-hidden"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
