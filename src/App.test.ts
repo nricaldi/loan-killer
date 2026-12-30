@@ -996,4 +996,33 @@ describe('share link and JSON backup flows', () => {
     expect(wrapper.find('[data-testid="loan-transfer-dialog"]').exists()).toBe(false)
     expect(document.activeElement).toBe(shareTrigger.element)
   })
+
+  it('defers incoming #import= preview while editing a loan and dismisses hash previews on browser Back', async () => {
+    const built = await buildShareUrl([incomingLoanA], 'http://localhost:3000/')
+    if (!built.ok) throw new Error('Expected share url')
+
+    // Open loan editor with unsaved draft
+    await wrapper.get('.add-button').trigger('click')
+    await wrapper.get('#loan-name').setValue('Unsaved draft')
+
+    // Navigating to #import= while editing must keep the editor and draft intact
+    window.history.replaceState(null, '', `/#import=${built.payload}`)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await flushPromises()
+    expect(wrapper.find('#loan-name').exists()).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('#loan-name').element.value).toBe('Unsaved draft')
+    expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
+
+    // Closing the editor then opens the deferred #import= preview
+    await wrapper.get('.close-button').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(true)
+    })
+
+    // Browser Back removing the #import= fragment dismisses the preview
+    window.history.replaceState(null, '', '/')
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
+  })
 })

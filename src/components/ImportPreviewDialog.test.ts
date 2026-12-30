@@ -105,4 +105,23 @@ describe('ImportPreviewDialog', () => {
     expect(wrapper.emitted('close')).toHaveLength(1)
     wrapper.unmount()
   })
+
+  it('disables Add when combining loans would exceed the 100-loan transfer limit', async () => {
+    const wrapper = mount(ImportPreviewDialog, {
+      props: {
+        open: true,
+        source: 'file',
+        loans: importedLoans,
+        errorMessage: null,
+        existingLoanCount: 99,
+      },
+      attachTo: document.body,
+    })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="import-confirm-add"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="import-existing-notice"]').text()).toContain('100-loan limit')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="import-cancel"]').element)
+    wrapper.unmount()
+  })
 })

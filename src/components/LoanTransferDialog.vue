@@ -30,6 +30,8 @@ const manualCopyInputRef = ref<HTMLInputElement | null>(null)
 const shareUrl = ref<string | null>(null)
 const shareUrlError = ref<string | null>(null)
 const preparingShareUrl = ref(false)
+const backupReady = ref(false)
+const backupError = ref<string | null>(null)
 const shareStatus = ref('')
 const showManualCopy = ref(false)
 const canShareJsonFile = ref(false)
@@ -42,6 +44,7 @@ let cachedBackupJson = ''
 let cachedBackupFilename = ''
 let cachedBackupFile: File | null = null
 let prepareSeq = 0
+let importSeq = 0
 let previousBodyOverflow = ''
 let bodyLocked = false
 
@@ -85,6 +88,8 @@ async function prepareShareArtifacts() {
   const seq = ++prepareSeq
   shareUrl.value = null
   shareUrlError.value = null
+  backupReady.value = false
+  backupError.value = null
   cachedBackupJson = ''
   cachedBackupFilename = ''
   cachedBackupFile = null
@@ -96,6 +101,7 @@ async function prepareShareArtifacts() {
   try {
     cachedBackupJson = exportLoansToJson(props.loans)
     cachedBackupFilename = backupFilename()
+    backupReady.value = true
     if (
       typeof File !== 'undefined'
       && typeof navigator !== 'undefined'
@@ -112,8 +118,12 @@ async function prepareShareArtifacts() {
         canShareJsonFile.value = false
       }
     }
-  } catch {
+  } catch (error) {
     cachedBackupJson = ''
+    backupReady.value = false
+    backupError.value = error instanceof Error && error.message
+      ? error.message
+      : 'Couldn’t prepare a JSON backup for this loan list.'
   }
 
   try {
@@ -134,6 +144,8 @@ async function prepareShareArtifacts() {
 
 watch(() => props.open, async (isOpen) => {
   if (isOpen) {
+    importSeq++
+    parsingImport.value = false
     shareStatus.value = ''
     showManualCopy.value = false
     importError.value = null
@@ -153,6 +165,8 @@ watch(() => props.open, async (isOpen) => {
     closeButtonRef.value?.focus({ preventScroll: true })
   } else {
     prepareSeq++
+    importSeq++
+    parsingImport.value = false
     closeDialogElement()
   }
 }, { immediate: true })
@@ -208,7 +222,8 @@ async function handleCopyLink() {
 }
 
 function handleDownloadJson() {
-  const json = cachedBackupJson || exportLoansToJson(props.loans)
+  if (!backupReady.value || !cachedBackupJson) return
+  const json = cachedBackupJson
   const filename = cachedBackupFilename || backupFilename()
   const blob = new Blob([json], { type: 'application/json' })
   const objectUrl = URL.createObjectURL(blob)
@@ -258,6 +273,8 @@ async function handleFileChange(event: Event) {
   input.value = ''
   if (!file) return
 
+  const seq = ++importSeq
+  parsingImport.value = false
   importError.value = null
   if (file.size > MAX_BACKUP_BYTES) {
     importError.value = 'This backup file is too large to import.'
@@ -268,10 +285,12 @@ async function handleFileChange(event: Event) {
   try {
     text = await readFileText(file)
   } catch {
+    if (seq !== importSeq || !props.open) return
     importError.value = 'Couldn’t read that file. Try selecting it again.'
     return
   }
 
+  if (seq !== importSeq || !props.open) return
   const parsed = parseLoanBackupJson(text)
   if (!parsed.ok) {
     importError.value = parsed.message
@@ -282,17 +301,19 @@ async function handleFileChange(event: Event) {
 
 async function handlePasteImport() {
   if (parsingImport.value) return
+  const seq = ++importSeq
   importError.value = null
   parsingImport.value = true
   try {
     const { source, result } = await parseImportInput(pasteText.value)
+    if (seq !== importSeq || !props.open) return
     if (!result.ok) {
       importError.value = result.message
       return
     }
     emit('importReady', { source, loans: result.loans })
   } finally {
-    parsingImport.value = false
+    if (seq === importSeq) parsingImport.value = false
   }
 }
 
@@ -315,6 +336,7 @@ function containFocus(event: KeyboardEvent) {
 
 onBeforeUnmount(() => {
   prepareSeq++
+  importSeq++
   closeDialogElement()
 })
 </script>
@@ -398,10 +420,14 @@ onBeforeUnmount(() => {
         <section v-if="showShareSections" class="transfer-card" aria-labelledby="json-backup-heading">
           <h4 id="json-backup-heading">JSON backup</h4>
           <p class="card-desc">Save a readable backup file to keep or restore on any device.</p>
+          <p v-if="backupError" class="inline-warning" role="alert" data-testid="backup-export-error">
+            {{ backupError }}
+          </p>
           <div class="card-actions" :class="{ split: canShareJsonFile }">
             <button
               class="secondary-button"
               type="button"
+              :disabled="!backupReady"
               data-testid="download-json-button"
               @click="handleDownloadJson"
             >
@@ -411,6 +437,7 @@ onBeforeUnmount(() => {
               v-if="canShareJsonFile"
               class="secondary-button"
               type="button"
+              :disabled="!backupReady"
               data-testid="share-json-file-button"
               @click="handleShareJsonFile"
             >

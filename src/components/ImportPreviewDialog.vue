@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { money } from '../format'
 import type { PortableLoan } from '../storage/loanStorage'
+import { MAX_TRANSFER_LOANS } from '../storage/loanTransfer'
 
 const props = defineProps<{
   open: boolean
@@ -18,12 +19,16 @@ const emit = defineEmits<{
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
 const primaryActionRef = ref<HTMLButtonElement | null>(null)
+const cancelActionRef = ref<HTMLButtonElement | null>(null)
 const closeErrorButtonRef = ref<HTMLButtonElement | null>(null)
 let previousBodyOverflow = ''
 let bodyLocked = false
 
 const loanList = computed(() => props.loans ?? [])
 const loanCount = computed(() => loanList.value.length)
+const wouldExceedLimitOnAdd = computed(() =>
+  props.existingLoanCount > 0 && props.existingLoanCount + loanCount.value > MAX_TRANSFER_LOANS,
+)
 const combinedBalanceCents = computed(() =>
   loanList.value.reduce((sum, loan) => sum + loan.principalCents + loan.accruedInterestCents, 0),
 )
@@ -83,6 +88,8 @@ watch(() => props.open, async (isOpen) => {
     }
     if (props.errorMessage) {
       closeErrorButtonRef.value?.focus({ preventScroll: true })
+    } else if (wouldExceedLimitOnAdd.value) {
+      cancelActionRef.value?.focus({ preventScroll: true })
     } else {
       primaryActionRef.value?.focus({ preventScroll: true })
     }
@@ -155,8 +162,14 @@ onBeforeUnmount(() => {
           </div>
 
           <p v-if="existingLoanCount > 0" class="existing-notice" data-testid="import-existing-notice">
-            You already have {{ existingLoanCount }} {{ existingLoanCount === 1 ? 'loan' : 'loans' }} saved in this browser.
-            Choose whether to add these or replace your current list.
+            <template v-if="wouldExceedLimitOnAdd">
+              You already have {{ existingLoanCount }} {{ existingLoanCount === 1 ? 'loan' : 'loans' }} saved here.
+              Adding {{ loanCount }} more would exceed the {{ MAX_TRANSFER_LOANS }}-loan limit—replace your current list instead.
+            </template>
+            <template v-else>
+              You already have {{ existingLoanCount }} {{ existingLoanCount === 1 ? 'loan' : 'loans' }} saved in this browser.
+              Choose whether to add these or replace your current list.
+            </template>
           </p>
 
           <ul class="import-loan-list" aria-label="Loans to import">
@@ -218,6 +231,7 @@ onBeforeUnmount(() => {
             ref="primaryActionRef"
             class="primary-button"
             type="button"
+            :disabled="wouldExceedLimitOnAdd"
             data-testid="import-confirm-add"
             @click="emit('confirm', 'add')"
           >
@@ -232,6 +246,7 @@ onBeforeUnmount(() => {
             Replace current loans ({{ existingLoanCount }})
           </button>
           <button
+            ref="cancelActionRef"
             class="text-button cancel-link"
             type="button"
             data-testid="import-cancel"
@@ -476,6 +491,11 @@ onBeforeUnmount(() => {
   border: 0;
   background: var(--highlight-background);
   color: var(--highlight-text);
+}
+
+.primary-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .cancel-link {

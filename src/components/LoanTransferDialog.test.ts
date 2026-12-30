@@ -153,4 +153,34 @@ describe('LoanTransferDialog', () => {
 
     wrapper.unmount()
   })
+
+  it('disables JSON download and surfaces an error if backup preparation fails, and ignores stale file reads after closing', async () => {
+    const tooManyLoans = Array.from({ length: 101 }, (_, i) => ({
+      ...sampleLoans[0]!,
+      id: `loan-${i}`,
+      name: `Loan ${i}`,
+    }))
+    const wrapper = mount(LoanTransferDialog, {
+      props: { open: true, loans: tooManyLoans },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="download-json-button"]').element.disabled).toBe(true)
+    expect(wrapper.get('[data-testid="backup-export-error"]').text()).toContain('100 loans')
+
+    // Start a delayed file read, then close the dialog before it resolves
+    let resolveText!: (value: string) => void
+    const delayedFile = new File(['{}'], 'slow.json', { type: 'application/json' })
+    delayedFile.text = () => new Promise<string>((resolve) => { resolveText = resolve })
+    const inputEl = wrapper.get<HTMLInputElement>('[data-testid="import-file-input"]').element
+    Object.defineProperty(inputEl, 'files', { configurable: true, value: [delayedFile] })
+    await wrapper.get('[data-testid="import-file-input"]').trigger('change')
+
+    await wrapper.setProps({ open: false })
+    resolveText(exportLoansToJson(sampleLoans))
+    await flushPromises()
+    expect(wrapper.emitted('importReady')).toBeUndefined()
+    wrapper.unmount()
+  })
 })

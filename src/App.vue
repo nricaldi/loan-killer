@@ -23,6 +23,7 @@ import {
   decodeSharePayload,
   extractSharePayloadFromHash,
   materializeImportedLoans,
+  MAX_TRANSFER_LOANS,
   SHARE_HASH_PREFIX,
 } from './storage/loanTransfer'
 
@@ -109,11 +110,13 @@ let transferTrigger: HTMLElement | null = null
 const importPreview = ref<{
   open: boolean
   source: 'link' | 'file' | 'paste'
+  fromHash: boolean
   loans: PortableLoan[] | null
   errorMessage: string | null
 }>({
   open: false,
   source: 'link',
+  fromHash: false,
   loans: null,
   errorMessage: null,
 })
@@ -188,6 +191,10 @@ async function closeEditor() {
   editingId.value = null
   editorInitialFocus.value = 'name'
   await nextTick()
+  if (extractSharePayloadFromHash(window.location.hash) !== null) {
+    void checkHashImport()
+    return
+  }
   if (tryFocusVisible(editorTrigger)) return
   const loansVisible = (overviewRef.value?.isDesktop ?? false) || activeTab.value === 'loans'
   if (closedLoanId && loansVisible) {
@@ -282,6 +289,10 @@ async function removeLoan(id: string) {
   recordPortfolioChange(`Removed ${removed?.name ?? 'loan'} from the plan.`)
   if (savedLoans.value.length === 0) activeTab.value = 'plan'
   await nextTick()
+  if (wasEditing && extractSharePayloadFromHash(window.location.hash) !== null) {
+    void checkHashImport()
+    return
+  }
   addButton.value?.focus()
 }
 
@@ -312,25 +323,29 @@ function clearImportHash() {
 }
 
 async function checkHashImport() {
-  const payload = extractSharePayloadFromHash(window.location.hash)
-  if (payload === null) return
   const seq = ++hashImportSeq
-  const decoded = await decodeSharePayload(payload)
-  if (seq !== hashImportSeq) return
+  const payload = extractSharePayloadFromHash(window.location.hash)
+  if (payload === null) {
+    if (importPreview.value.open && importPreview.value.fromHash) {
+      importPreview.value = { open: false, source: 'link', fromHash: false, loans: null, errorMessage: null }
+    }
+    return
+  }
+  if (editorOpen.value) return
 
-  if (editorOpen.value || transferOpen.value) {
-    editorOpen.value = false
-    editingId.value = null
-    editorInitialFocus.value = 'name'
+  const decoded = await decodeSharePayload(payload)
+  if (seq !== hashImportSeq || editorOpen.value) return
+
+  if (transferOpen.value) {
     transferOpen.value = false
     await nextTick()
-    if (seq !== hashImportSeq) return
+    if (seq !== hashImportSeq || editorOpen.value) return
   }
 
   transferTrigger = null
   importPreview.value = decoded.ok
-    ? { open: true, source: 'link', loans: decoded.loans, errorMessage: null }
-    : { open: true, source: 'link', loans: null, errorMessage: decoded.message }
+    ? { open: true, source: 'link', fromHash: true, loans: decoded.loans, errorMessage: null }
+    : { open: true, source: 'link', fromHash: true, loans: null, errorMessage: decoded.message }
 }
 
 function openTransferSheet(mode: 'share' | 'import', event: MouseEvent) {
@@ -352,15 +367,16 @@ async function handleTransferImportReady(payload: { source: 'link' | 'file' | 'p
   importPreview.value = {
     open: true,
     source: payload.source,
+    fromHash: false,
     loans: payload.loans,
     errorMessage: null,
   }
 }
 
 async function dismissImportPreview() {
-  const wasLink = importPreview.value.source === 'link'
-  importPreview.value = { open: false, source: 'link', loans: null, errorMessage: null }
-  if (wasLink) clearImportHash()
+  const wasFromHash = importPreview.value.fromHash
+  importPreview.value = { open: false, source: 'link', fromHash: false, loans: null, errorMessage: null }
+  if (wasFromHash) clearImportHash()
   await nextTick()
   if (tryFocusVisible(transferTrigger)) return
   addButton.value?.focus()
@@ -373,7 +389,10 @@ async function confirmImport(mode: 'replace' | 'add') {
     return
   }
   const wasEmpty = savedLoans.value.length === 0
-  const wasLink = importPreview.value.source === 'link'
+  if (mode === 'add' && !wasEmpty && savedLoans.value.length + incoming.length > MAX_TRANSFER_LOANS) {
+    return
+  }
+  const wasFromHash = importPreview.value.fromHash
   const records = materializeImportedLoans(incoming)
 
   if (mode === 'add' && !wasEmpty) {
@@ -390,8 +409,8 @@ async function confirmImport(mode: 'replace' | 'add') {
   }
 
   if (wasEmpty) activeTab.value = 'plan'
-  importPreview.value = { open: false, source: 'link', loans: null, errorMessage: null }
-  if (wasLink) clearImportHash()
+  importPreview.value = { open: false, source: 'link', fromHash: false, loans: null, errorMessage: null }
+  if (wasFromHash) clearImportHash()
   await nextTick()
   if (tryFocusVisible(transferTrigger)) return
   addButton.value?.focus()

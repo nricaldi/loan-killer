@@ -1,3 +1,4 @@
+import { deflateRawSync } from 'node:zlib'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { LoanRecord } from '../domain/portfolio'
 import {
@@ -190,28 +191,8 @@ describe('share link encoding and decoding', () => {
   })
 
   it('aborts decompression when a compressed share payload expands past the safety limit', async () => {
-    const hugeBytes = new Uint8Array(140_000).fill(65)
-    const stream = new CompressionStream('deflate-raw')
-    const writer = stream.writable.getWriter()
-    const reader = stream.readable.getReader()
-    const writePromise = writer.write(hugeBytes).then(() => writer.close())
-    const chunks: Uint8Array[] = []
-    let total = 0
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      chunks.push(value)
-      total += value.byteLength
-    }
-    await writePromise
-    const compressed = new Uint8Array(total)
-    let offset = 0
-    for (const chunk of chunks) {
-      compressed.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    const b64 = Buffer.from(compressed).toString('base64url')
-    const decoded = await decodeSharePayload(`v2z.${b64}`)
+    const compressed = deflateRawSync(Buffer.alloc(140_000, 65))
+    const decoded = await decodeSharePayload(`v2z.${compressed.toString('base64url')}`)
     expect(decoded.ok).toBe(false)
     if (!decoded.ok) expect(decoded.code).toBe('too-large')
   })
