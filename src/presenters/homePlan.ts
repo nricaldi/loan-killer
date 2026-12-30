@@ -8,7 +8,7 @@ import {
   type ManualStrategyComparisonExplanation,
 } from '../domain/recommendationExplanation'
 import { projectRecurringSummary, type RecurringPolicy } from '../domain/recurringPayments'
-import { formatDate, money } from '../format'
+import { dateDistance, formatDate, money } from '../format'
 import {
   computeDuplicateOrdinals,
   formatLoanName,
@@ -162,14 +162,31 @@ function baselineInterestForComparison(
 function formatHigherRateWhy(
   explanation: HigherRateComparisonExplanation,
   ordinals: Record<string, number>,
+  loanById: ReadonlyMap<string, LoanRecord>,
   baselineInterestCents: number | null,
   probeLabel: string,
 ): HomeWhyModel {
-  const winnerName = formatLoanName({ id: explanation.winner.loanId, name: explanation.winner.loanName }, ordinals)
-  const comparatorName = formatLoanName({ id: explanation.comparator.loanId, name: explanation.comparator.loanName }, ordinals)
+  const winnerName = formatLoanName({
+    id: explanation.winner.loanId,
+    name: loanById.get(explanation.winner.loanId)?.name ?? explanation.winner.loanName,
+  }, ordinals)
+  const comparatorName = formatLoanName({
+    id: explanation.comparator.loanId,
+    name: loanById.get(explanation.comparator.loanId)?.name ?? explanation.comparator.loanName,
+  }, ordinals)
+  const qualifiedPrefix = explanation.mode === 'combined' ? 'With your monthly plan, ' : ''
 
   let body: string
   switch (explanation.cueKind) {
+    case 'complete-over-incomplete':
+      body = `${qualifiedPrefix}putting ${probeLabel} toward ${winnerName} reaches a complete payoff estimate, while putting it toward ${comparatorName} (${explanation.comparator.annualRatePercent}%) does not.`
+      break
+    case 'meets-goal-date':
+      body = `${qualifiedPrefix}putting ${probeLabel} toward ${winnerName} reaches your ${formatDate(explanation.payoffBy!, true)} goal date, while putting it toward ${comparatorName} (${explanation.comparator.annualRatePercent}%) misses it.`
+      break
+    case 'same-interest-earlier-payoff':
+      body = `${qualifiedPrefix}putting ${probeLabel} toward ${winnerName} or ${comparatorName} costs the same in projected interest, but ${winnerName} finishes ${dateDistance(explanation.winner.optionPayoffDate!, explanation.comparator.optionPayoffDate!)} sooner.`
+      break
     case 'faster-baseline-payoff':
       body = `${comparatorName} has a higher rate (${explanation.comparator.annualRatePercent}%), but your ${money(explanation.comparator.monthlyPaymentCents)} monthly payment already pays it off in ${formatDate(explanation.comparator.baselinePayoffDate!, true)}. ${winnerName} keeps collecting interest until ${formatDate(explanation.winner.baselinePayoffDate!, true)}.`
       break
@@ -180,10 +197,10 @@ function formatHigherRateWhy(
       body = `${comparatorName} only has ${money(explanation.comparator.balanceCents)} left, so part of ${probeLabel} wouldn’t even be needed there. ${winnerName} puts more of your payment to work reducing interest.`
       break
     case 'exact-tie':
-      body = `Both ${winnerName} and ${comparatorName} save the exact same interest and reach the same payoff date with ${probeLabel} extra today, so either one works equally well.`
+      body = `${qualifiedPrefix}both ${winnerName} and ${comparatorName} save the exact same interest and reach the same payoff date with ${probeLabel} extra today, so either one works equally well.`
       break
     default:
-      body = `With ${probeLabel} extra today, putting it toward ${winnerName} (${explanation.winner.annualRatePercent}%) saves more total interest than ${comparatorName} (${explanation.comparator.annualRatePercent}%).`
+      body = `${qualifiedPrefix}with ${probeLabel} extra today, putting it toward ${winnerName} (${explanation.winner.annualRatePercent}%) saves more total interest than ${comparatorName} (${explanation.comparator.annualRatePercent}%).`
       break
   }
 
@@ -195,16 +212,28 @@ function formatHigherRateWhy(
   ) {
     const winnerSavingsCents = clampInterestSavingsCents(baselineInterestCents - explanation.winner.optionInterestCents)
     const comparatorSavingsCents = clampInterestSavingsCents(baselineInterestCents - explanation.comparator.optionInterestCents)
-    const diffCents = Math.max(0, winnerSavingsCents - comparatorSavingsCents)
+    const diffCents = winnerSavingsCents - comparatorSavingsCents
+    let summary: string
+    if (explanation.cueKind === 'same-interest-earlier-payoff' && explanation.winner.optionPayoffDate && explanation.comparator.optionPayoffDate) {
+      summary = `Same interest — ${winnerName} finishes ${dateDistance(explanation.winner.optionPayoffDate, explanation.comparator.optionPayoffDate)} sooner.`
+    } else if (explanation.cueKind === 'meets-goal-date' && explanation.payoffBy) {
+      summary = diffCents < 0
+        ? `Reaches your ${formatDate(explanation.payoffBy, true)} goal (${money(Math.abs(diffCents))} more interest than ${comparatorName}).`
+        : diffCents > 0
+          ? `Reaches your ${formatDate(explanation.payoffBy, true)} goal and saves another ${money(diffCents)}.`
+          : `Reaches your ${formatDate(explanation.payoffBy, true)} goal date.`
+    } else if (diffCents > 0) {
+      summary = `Choosing ${winnerName} saves another ${money(diffCents)}.`
+    } else {
+      summary = `Both loans save the exact same amount with ${probeLabel} extra.`
+    }
     comparison = {
       heading: `Example: with ${probeLabel} extra today`,
       winnerName,
       winnerSavingsCents,
       comparatorName,
       comparatorSavingsCents,
-      summary: diffCents > 0
-        ? `Choosing ${winnerName} saves another ${money(diffCents)}.`
-        : `Both loans save the exact same amount with ${probeLabel} extra.`,
+      summary,
     }
   }
 
@@ -230,9 +259,13 @@ export function buildExploreWhyModel(params: {
   }
   const amountCents = recommendation.result.request.oneTimeCents
   if (amountCents <= 0) return null
-  const baselineInterestCents = baselineInterestForComparison(includedLoans, baselinePortfolio, recommendation)
+  const loanById = new Map(includedLoans.map((loan) => [loan.id, loan]))
+  // Match Explore's PaymentActionCard baseline (minimums alone) so savings figures never diverge.
+  const baselineInterestCents = baselinePortfolio.projection.status === 'paid-off'
+    ? baselinePortfolio.projection.remainingInterestCents
+    : null
   const amountLabel = amountCents % 100 === 0 ? `$${(amountCents / 100).toLocaleString('en-US')}` : money(amountCents)
-  const model = formatHigherRateWhy(explanation, ordinals, baselineInterestCents, amountLabel)
+  const model = formatHigherRateWhy(explanation, ordinals, loanById, baselineInterestCents, amountLabel)
   if (!model.comparison) return model
   return {
     ...model,
@@ -456,7 +489,8 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
     }
   }
 
-  const winnerLoan = includedLoans.find((loan) => loan.id === recommendation.option.loanId) ?? includedLoans[0]!
+  const loanById = new Map(includedLoans.map((loan) => [loan.id, loan]))
+  const winnerLoan = loanById.get(recommendation.option.loanId) ?? includedLoans[0]!
   const winnerName = formatLoanName(winnerLoan, ordinals)
   const winnerBalanceCents = winnerLoan.principalCents + winnerLoan.accruedInterestCents
   const probeLabel = '$100'
@@ -472,13 +506,13 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
 
   if (explanation?.kind === 'manual-vs-auto') {
     const autoLoanId = recommendation.autoBenchmark?.option.loanId
-    const autoLoan = autoLoanId ? includedLoans.find((loan) => loan.id === autoLoanId) : undefined
+    const autoLoan = autoLoanId ? loanById.get(autoLoanId) : undefined
     const autoName = autoLoan ? formatLoanName(autoLoan, ordinals) : null
     why = formatManualWhy(explanation, winnerName, autoName, baselineInterestCents, probeLabel)
     footerLabel = `Why ${winnerName}?`
   } else if (isTrueTie) {
     const secondOpt = distinctTied[1]!
-    const secondLoan = includedLoans.find((loan) => loan.id === secondOpt.loanId)
+    const secondLoan = loanById.get(secondOpt.loanId)
     const secondName = secondLoan ? formatLoanName(secondLoan, ordinals) : secondOpt.loanName
     headline = distinctTied.length === 2
       ? `Either ${winnerName} or ${secondName} works`
@@ -504,12 +538,15 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
         : null,
     }
   } else if (explanation?.kind === 'lower-rate-beats-higher-rate') {
-    const comparatorName = formatLoanName({ id: explanation.comparator.loanId, name: explanation.comparator.loanName }, ordinals)
+    const comparatorName = formatLoanName({
+      id: explanation.comparator.loanId,
+      name: loanById.get(explanation.comparator.loanId)?.name ?? explanation.comparator.loanName,
+    }, ordinals)
     footerLabel = `Why ${winnerName} over ${comparatorName}?`
-    why = formatHigherRateWhy(explanation, ordinals, baselineInterestCents, probeLabel)
+    why = formatHigherRateWhy(explanation, ordinals, loanById, baselineInterestCents, probeLabel)
   } else {
     const runnerUp = findRunnerUpOption(recommendation)
-    const runnerUpLoan = runnerUp ? includedLoans.find((loan) => loan.id === runnerUp.loanId) : undefined
+    const runnerUpLoan = runnerUp ? loanById.get(runnerUp.loanId) : undefined
     const runnerUpName = runnerUpLoan ? formatLoanName(runnerUpLoan, ordinals) : (runnerUp?.loanName ?? null)
 
     let comparison: HomeWhyComparison | null = null
