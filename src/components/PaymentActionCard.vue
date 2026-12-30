@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { ActionCardModel } from '../presenters/actionPlan'
 import RepaymentBreakdownDialog from './RepaymentBreakdownDialog.vue'
+import SlotValue from './SlotValue.vue'
 
 const props = defineProps<{ model: ActionCardModel }>()
 const emit = defineEmits<{
@@ -63,7 +64,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 
       <div class="action-outcome-body" :class="{ 'has-stable-height': model.kind !== 'all-hidden' }">
         <h2 id="action-heading" tabindex="-1" class="action-headline">
-          {{ model.headline }}
+          <SlotValue :text="model.headline" />
         </h2>
 
         <p
@@ -83,7 +84,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
               :class="model.metrics.left.tone ? `tone-${model.metrics.left.tone}` : undefined"
               :data-testid="model.metrics.left.testId"
             >
-              {{ model.metrics.left.value }}
+              <SlotValue :text="model.metrics.left.value" />
             </span>
             <span v-if="model.metrics.left.caption" class="metric-caption">{{ model.metrics.left.caption }}</span>
           </div>
@@ -104,7 +105,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
                 :class="model.metrics.right.tone ? `tone-${model.metrics.right.tone}` : undefined"
                 :data-testid="model.metrics.right.testId"
               >
-                {{ model.metrics.right.value }}
+                <SlotValue :text="model.metrics.right.value" />
               </span>
               <span class="metric-caption breakdown-caption">
                 {{ model.metrics.right.caption ?? 'View breakdown' }} <span aria-hidden="true">›</span>
@@ -117,7 +118,7 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
                 :class="model.metrics.right.tone ? `tone-${model.metrics.right.tone}` : undefined"
                 :data-testid="model.metrics.right.testId"
               >
-                {{ model.metrics.right.value }}
+                <SlotValue :text="model.metrics.right.value" />
               </span>
               <span v-if="model.metrics.right.caption" class="metric-caption">{{ model.metrics.right.caption }}</span>
             </template>
@@ -160,11 +161,12 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
         v-else-if="model.footer.kind === 'view-plan'"
         class="footer-action-button"
         type="button"
+        :aria-haspopup="model.footer.openWhy ? 'dialog' : undefined"
         data-testid="action-plan-footer"
         @click="emit('viewPlan', Boolean(model.footer.openWhy))"
       >
         <span class="footer-primary">{{ model.footer.label }}</span>
-        <span class="footer-cta">{{ model.footer.actionText ?? 'Details' }} <span aria-hidden="true">↓</span></span>
+        <span class="footer-cta">{{ model.footer.actionText ?? 'Details' }} <span aria-hidden="true">{{ model.footer.openWhy ? '›' : '↓' }}</span></span>
       </button>
     </div>
   </section>
@@ -394,9 +396,8 @@ onBeforeUnmount(() => { clearTimeout(pulseTimer) })
 }
 
 .breakdown-caption {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
   font-weight: 600;
+  color: #d4d4d4;
 }
 
 .metric-breakdown-button:hover:not(:disabled) .breakdown-caption {

@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { usePaymentSimulator } from '../composables/usePaymentSimulator'
 import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
+import type { PlanPreferences } from '../domain/oneTimePayment'
 import type { LoanRecord, PortfolioProjection } from '../domain/portfolio'
 import type { CanonicalLoanAllocation } from '../presenters/actionPlan'
+import { buildExploreWhyModel } from '../presenters/homePlan'
+import HomeWhyDialog from './HomeWhyDialog.vue'
 import LoanTrajectory from './LoanTrajectory.vue'
 import PaymentActionCard from './PaymentActionCard.vue'
 import PaymentControls from './PaymentControls.vue'
@@ -21,6 +24,7 @@ const emit = defineEmits<{
   preview: [portfolio: PortfolioProjection | null, label: string]
   allocations: [items: CanonicalLoanAllocation[]]
   announcement: [text: string, suppressed: boolean]
+  preferences: [prefs: PlanPreferences]
   inspectLoan: [loanId: string]
   editLoan: [loanId: string, event: MouseEvent]
   reviewMinimums: []
@@ -30,6 +34,7 @@ const emit = defineEmits<{
 const controlsRef = ref<InstanceType<typeof PaymentControls> | null>(null)
 const instructionsRef = ref<InstanceType<typeof PaymentInstructionsCard> | null>(null)
 const trajectoryRef = ref<InstanceType<typeof LoanTrajectory> | null>(null)
+const whyOpen = ref(false)
 
 async function focusFirstError() {
   await nextTick()
@@ -90,6 +95,10 @@ watch(() => actionPlan.value.allocations, (value) => {
   emit('allocations', value)
 }, { immediate: true })
 
+watch(preferences, (value) => {
+  emit('preferences', value)
+}, { immediate: true })
+
 watch(() => [actionPlan.value.announcement, actionPlan.value.hero.kind, Boolean(actionPlan.value.hero.updating)] as const, ([text, kind, updating]) => {
   emit('announcement', text, kind === 'invalid' || updating)
 }, { immediate: true })
@@ -108,8 +117,30 @@ function focusRecommendation() {
   heading?.focus({ preventScroll: true })
 }
 
+const exploreWhy = computed(() => buildExploreWhyModel({
+  includedLoans: props.loans,
+  baselinePortfolio: baselinePortfolio.value,
+  recommendation: activeRecommendation.value,
+  ordinals: actionPlan.value.ordinals,
+  explanation: actionPlan.value.explanation,
+}))
+
+watch(exploreWhy, (next) => {
+  if (!next) whyOpen.value = false
+})
+
 function viewPaymentPlan(openWhy: boolean) {
+  if (openWhy && exploreWhy.value) {
+    whyOpen.value = true
+    return
+  }
   instructionsRef.value?.focusPlan({ openWhy })
+}
+
+async function closeWhy() {
+  whyOpen.value = false
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-testid="action-plan-footer"]')?.focus({ preventScroll: true })
 }
 
 function stopMotion() {
@@ -207,6 +238,12 @@ defineExpose({ stopMotion })
         @view-answer="focusRecommendation"
       />
     </details>
+
+    <HomeWhyDialog
+      :open="whyOpen"
+      :why="exploreWhy"
+      @close="closeWhy"
+    />
   </div>
 </template>
 

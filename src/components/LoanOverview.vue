@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
-export type WorkspaceTab = 'plan' | 'loans'
+export type PrimaryWorkspaceTab = 'home' | 'explore'
+export type WorkspaceTab = PrimaryWorkspaceTab | 'loans'
 
 const props = defineProps<{
   activeTab: WorkspaceTab
@@ -13,21 +14,32 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectTab: [tab: WorkspaceTab]
-  beforeLeavePlan: []
+  beforeLeaveExplore: []
   beforeLeaveLoans: []
 }>()
 
 const DESKTOP_QUERY = '(min-width: 64rem)'
 const isDesktop = ref(false)
-const planTabButton = ref<HTMLButtonElement | null>(null)
+const homeTabButton = ref<HTMLButtonElement | null>(null)
+const exploreTabButton = ref<HTMLButtonElement | null>(null)
 const loansTabButton = ref<HTMLButtonElement | null>(null)
-const planPanel = ref<HTMLElement | null>(null)
+const desktopHomeTabButton = ref<HTMLButtonElement | null>(null)
+const desktopExploreTabButton = ref<HTMLButtonElement | null>(null)
+const homePanel = ref<HTMLElement | null>(null)
+const explorePanel = ref<HTMLElement | null>(null)
 const loansPanel = ref<HTMLElement | null>(null)
-const rovingTab = ref<WorkspaceTab>(props.activeTab)
 
-const scrollPositions: Record<WorkspaceTab, number> = { plan: 0, loans: 0 }
-let planRevisionAtLeave = props.portfolioRevision
+const lastPrimaryTab = ref<PrimaryWorkspaceTab>(props.activeTab === 'explore' ? 'explore' : 'home')
+const rovingTab = ref<WorkspaceTab>(props.activeTab)
+const desktopRovingTab = ref<PrimaryWorkspaceTab>(lastPrimaryTab.value)
+
+const scrollPositions: Record<WorkspaceTab, number> = { home: 0, explore: 0, loans: 0 }
+let primaryRevisionAtLeave = props.portfolioRevision
 let mediaQuery: MediaQueryList | null = null
+
+const activePrimaryTab = computed<PrimaryWorkspaceTab>(() =>
+  props.activeTab === 'loans' ? lastPrimaryTab.value : props.activeTab,
+)
 
 const hasHidden = computed(() => props.includedLoanCount < props.totalLoanCount)
 const loansCountBadge = computed(() =>
@@ -45,6 +57,10 @@ const loansAccessibleContext = computed(() => {
 
 watch(() => props.activeTab, (tab) => {
   rovingTab.value = tab
+  if (tab === 'home' || tab === 'explore') {
+    lastPrimaryTab.value = tab
+    desktopRovingTab.value = tab
+  }
 })
 
 function safeScrollTo(top: number) {
@@ -55,26 +71,43 @@ function safeScrollIntoView(element: HTMLElement | null) {
   try { element?.scrollIntoView({ behavior: 'auto', block: 'start' }) } catch { /* Ignore unimplemented jsdom scrollIntoView. */ }
 }
 
-function scrollToActionCard() {
-  const card = document.querySelector<HTMLElement>('[data-testid="action-card"]')
-  const heading = document.getElementById('action-heading')
+function focusPrimaryHeading(tab: PrimaryWorkspaceTab) {
+  const headingId = tab === 'home' ? 'home-heading' : 'action-heading'
+  const cardSelector = tab === 'home' ? '[data-testid="home-hero-card"]' : '[data-testid="action-card"]'
+  const card = document.querySelector<HTMLElement>(cardSelector)
+  const heading = document.getElementById(headingId)
   safeScrollIntoView(card ?? heading)
   heading?.focus({ preventScroll: true })
 }
 
-async function switchTab(nextTab: WorkspaceTab, options: { restoreScroll?: boolean; focusPlanHeading?: boolean } = {}) {
-  const { restoreScroll = true, focusPlanHeading = false } = options
+async function switchTab(nextTab: WorkspaceTab, options: { restoreScroll?: boolean; focusPrimary?: boolean } = {}) {
+  const { restoreScroll = true, focusPrimary = false } = options
+
   if (isDesktop.value) {
-    if (nextTab === 'plan' && focusPlanHeading) {
-      await nextTick()
-      scrollToActionCard()
+    if (nextTab === 'loans') return
+    if (nextTab === activePrimaryTab.value) {
+      if (focusPrimary) {
+        await nextTick()
+        focusPrimaryHeading(nextTab)
+      }
+      return
+    }
+    if (activePrimaryTab.value === 'explore') {
+      emit('beforeLeaveExplore')
+    }
+    lastPrimaryTab.value = nextTab
+    desktopRovingTab.value = nextTab
+    emit('selectTab', nextTab)
+    await nextTick()
+    if (focusPrimary) {
+      focusPrimaryHeading(nextTab)
     }
     return
   }
 
   if (nextTab === props.activeTab) {
-    if (nextTab === 'plan') {
-      scrollToActionCard()
+    if (nextTab === 'home' || nextTab === 'explore') {
+      focusPrimaryHeading(nextTab)
     }
     return
   }
@@ -82,51 +115,91 @@ async function switchTab(nextTab: WorkspaceTab, options: { restoreScroll?: boole
   const leaving = props.activeTab
   scrollPositions[leaving] = window.scrollY || 0
 
-  if (leaving === 'plan') {
-    planRevisionAtLeave = props.portfolioRevision
-    emit('beforeLeavePlan')
+  if (leaving === 'explore') {
+    primaryRevisionAtLeave = props.portfolioRevision
+    emit('beforeLeaveExplore')
+  } else if (leaving === 'home') {
+    primaryRevisionAtLeave = props.portfolioRevision
   } else {
     emit('beforeLeaveLoans')
   }
 
   // Wait a microtask so any blur-commit triggered by beforeLeaveLoans updates portfolioRevision first.
   await nextTick()
-  const changedWhileOnLoans = leaving === 'loans' && props.portfolioRevision !== planRevisionAtLeave
+  const changedWhileOnLoans = leaving === 'loans' && props.portfolioRevision !== primaryRevisionAtLeave
 
+  if (nextTab === 'home' || nextTab === 'explore') {
+    lastPrimaryTab.value = nextTab
+    desktopRovingTab.value = nextTab
+  }
   emit('selectTab', nextTab)
   await nextTick()
 
   if (!restoreScroll) return
 
-  if (nextTab === 'plan') {
-    if (focusPlanHeading || changedWhileOnLoans) {
+  if (nextTab === 'home' || nextTab === 'explore') {
+    if (focusPrimary || changedWhileOnLoans) {
       safeScrollTo(0)
-      document.getElementById('action-heading')?.focus({ preventScroll: true })
+      document.getElementById(nextTab === 'home' ? 'home-heading' : 'action-heading')?.focus({ preventScroll: true })
     } else {
-      safeScrollTo(scrollPositions.plan)
+      safeScrollTo(scrollPositions[nextTab])
     }
   } else {
     safeScrollTo(scrollPositions.loans)
   }
 }
 
-function handleTabKeydown(event: KeyboardEvent) {
-  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+const MOBILE_TAB_ORDER: readonly WorkspaceTab[] = ['home', 'explore', 'loans']
+
+function focusMobileTabButton(tab: WorkspaceTab) {
+  if (tab === 'home') homeTabButton.value?.focus()
+  else if (tab === 'explore') exploreTabButton.value?.focus()
+  else loansTabButton.value?.focus()
+}
+
+function handleMobileTabKeydown(event: KeyboardEvent) {
+  const currentIdx = MOBILE_TAB_ORDER.indexOf(rovingTab.value)
+  if (event.key === 'ArrowRight') {
     event.preventDefault()
-    const next: WorkspaceTab = rovingTab.value === 'plan' ? 'loans' : 'plan'
+    const next = MOBILE_TAB_ORDER[(currentIdx + 1) % MOBILE_TAB_ORDER.length]!
     rovingTab.value = next
-    ;(next === 'plan' ? planTabButton.value : loansTabButton.value)?.focus()
+    focusMobileTabButton(next)
+  } else if (event.key === 'ArrowLeft') {
+    event.preventDefault()
+    const next = MOBILE_TAB_ORDER[(currentIdx - 1 + MOBILE_TAB_ORDER.length) % MOBILE_TAB_ORDER.length]!
+    rovingTab.value = next
+    focusMobileTabButton(next)
   } else if (event.key === 'Home') {
     event.preventDefault()
-    rovingTab.value = 'plan'
-    planTabButton.value?.focus()
+    rovingTab.value = 'home'
+    focusMobileTabButton('home')
   } else if (event.key === 'End') {
     event.preventDefault()
     rovingTab.value = 'loans'
-    loansTabButton.value?.focus()
+    focusMobileTabButton('loans')
   } else if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
     void switchTab(rovingTab.value)
+  }
+}
+
+function handleDesktopTabKeydown(event: KeyboardEvent) {
+  if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+    event.preventDefault()
+    const next: PrimaryWorkspaceTab = desktopRovingTab.value === 'home' ? 'explore' : 'home'
+    desktopRovingTab.value = next
+    ;(next === 'home' ? desktopHomeTabButton.value : desktopExploreTabButton.value)?.focus()
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    desktopRovingTab.value = 'home'
+    desktopHomeTabButton.value?.focus()
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    desktopRovingTab.value = 'explore'
+    desktopExploreTabButton.value?.focus()
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    void switchTab(desktopRovingTab.value)
   }
 }
 
@@ -158,13 +231,18 @@ async function navigateToMinimums(firstWarningLoanId: string | null) {
   heading?.focus({ preventScroll: true })
 }
 
+async function navigateToExplore() {
+  await switchTab('explore', { restoreScroll: true, focusPrimary: true })
+}
+
 async function navigateToPlanTop() {
-  if (!isDesktop.value && props.activeTab !== 'plan') {
-    await switchTab('plan', { restoreScroll: true, focusPlanHeading: true })
+  const target = activePrimaryTab.value
+  if (!isDesktop.value && props.activeTab !== target) {
+    await switchTab(target, { restoreScroll: true, focusPrimary: true })
     return
   }
   await nextTick()
-  scrollToActionCard()
+  focusPrimaryHeading(target)
 }
 
 function handleMediaChange(event: MediaQueryListEvent) {
@@ -174,27 +252,36 @@ function handleMediaChange(event: MediaQueryListEvent) {
   if (wasDesktop === nextDesktop) return
 
   if (!wasDesktop && nextDesktop) {
-    // Widening mobile -> desktop: if focus was on a disappearing tab button, move it to that section's heading.
-    const focusedPlanTab = active === planTabButton.value
+    const focusedHomeTab = active === homeTabButton.value
+    const focusedExploreTab = active === exploreTabButton.value
     const focusedLoansTab = active === loansTabButton.value
     isDesktop.value = true
-    if (focusedPlanTab || focusedLoansTab) {
+    if (props.activeTab === 'loans') {
+      emit('selectTab', lastPrimaryTab.value)
+    }
+    if (focusedLoansTab) {
       void nextTick(() => {
-        document.getElementById(focusedLoansTab ? 'loans-heading' : 'action-heading')?.focus({ preventScroll: true })
+        document.getElementById('loans-heading')?.focus({ preventScroll: true })
+      })
+    } else if (focusedHomeTab || focusedExploreTab) {
+      void nextTick(() => {
+        ;(focusedExploreTab ? desktopExploreTabButton.value : desktopHomeTabButton.value)?.focus({ preventScroll: true })
       })
     }
     return
   }
 
-  // Narrowing desktop -> mobile: keep whichever panel currently contains keyboard focus, and clean up the hidden panel.
-  let targetTab: WorkspaceTab = props.activeTab
+  // Narrowing desktop -> mobile: keep whichever panel currently contains keyboard focus, and clean up hidden panels.
+  let targetTab: WorkspaceTab = activePrimaryTab.value
   if (active && loansPanel.value?.contains(active)) {
     targetTab = 'loans'
-  } else if (active && planPanel.value?.contains(active)) {
-    targetTab = 'plan'
+  } else if (active && explorePanel.value?.contains(active)) {
+    targetTab = 'explore'
+  } else if (active && homePanel.value?.contains(active)) {
+    targetTab = 'home'
   }
-  if (targetTab === 'loans') emit('beforeLeavePlan')
-  else emit('beforeLeaveLoans')
+  if (targetTab !== 'explore' && activePrimaryTab.value === 'explore') emit('beforeLeaveExplore')
+  if (targetTab !== 'loans') emit('beforeLeaveLoans')
   if (targetTab !== props.activeTab) emit('selectTab', targetTab)
   isDesktop.value = false
 }
@@ -215,6 +302,7 @@ onBeforeUnmount(() => {
 defineExpose({
   navigateToLoan,
   navigateToMinimums,
+  navigateToExplore,
   navigateToPlanTop,
   isDesktop,
 })
@@ -223,19 +311,32 @@ defineExpose({
 <template>
   <div class="overview" :class="{ desktop: isDesktop }">
     <div v-if="!isDesktop" class="mobile-tabs-bar">
-      <div class="segmented-tabs" role="tablist" aria-label="Workspace sections" @keydown="handleTabKeydown">
+      <div class="segmented-tabs cols-3" role="tablist" aria-label="Workspace sections" @keydown="handleMobileTabKeydown">
         <button
-          id="tab-plan"
-          ref="planTabButton"
+          id="tab-home"
+          ref="homeTabButton"
           class="segmented-tab"
           type="button"
           role="tab"
-          :aria-selected="activeTab === 'plan'"
-          aria-controls="panel-plan"
-          :tabindex="rovingTab === 'plan' ? 0 : -1"
-          @click="switchTab('plan')"
+          :aria-selected="activeTab === 'home'"
+          aria-controls="panel-home"
+          :tabindex="rovingTab === 'home' ? 0 : -1"
+          @click="switchTab('home')"
         >
-          Plan
+          Home
+        </button>
+        <button
+          id="tab-explore"
+          ref="exploreTabButton"
+          class="segmented-tab"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'explore'"
+          aria-controls="panel-explore"
+          :tabindex="rovingTab === 'explore' ? 0 : -1"
+          @click="switchTab('explore')"
+        >
+          Explore
         </button>
         <button
           id="tab-loans"
@@ -257,15 +358,57 @@ defineExpose({
     </div>
 
     <div class="overview-columns">
-      <div
-        id="panel-plan"
-        ref="planPanel"
-        class="plan-column"
-        :role="isDesktop ? undefined : 'tabpanel'"
-        :aria-labelledby="isDesktop ? undefined : 'tab-plan'"
-        :hidden="!isDesktop && activeTab !== 'plan'"
-      >
-        <slot name="plan" />
+      <div class="plan-column">
+        <div v-if="isDesktop" class="desktop-tabs-bar">
+          <div class="segmented-tabs cols-2" role="tablist" aria-label="Planning views" @keydown="handleDesktopTabKeydown">
+            <button
+              id="desktop-tab-home"
+              ref="desktopHomeTabButton"
+              class="segmented-tab"
+              type="button"
+              role="tab"
+              :aria-selected="activePrimaryTab === 'home'"
+              aria-controls="panel-home"
+              :tabindex="desktopRovingTab === 'home' ? 0 : -1"
+              @click="switchTab('home')"
+            >
+              Home
+            </button>
+            <button
+              id="desktop-tab-explore"
+              ref="desktopExploreTabButton"
+              class="segmented-tab"
+              type="button"
+              role="tab"
+              :aria-selected="activePrimaryTab === 'explore'"
+              aria-controls="panel-explore"
+              :tabindex="desktopRovingTab === 'explore' ? 0 : -1"
+              @click="switchTab('explore')"
+            >
+              Explore
+            </button>
+          </div>
+        </div>
+
+        <div
+          id="panel-home"
+          ref="homePanel"
+          role="tabpanel"
+          :aria-labelledby="isDesktop ? 'desktop-tab-home' : 'tab-home'"
+          :hidden="isDesktop ? activePrimaryTab !== 'home' : activeTab !== 'home'"
+        >
+          <slot name="home" />
+        </div>
+
+        <div
+          id="panel-explore"
+          ref="explorePanel"
+          role="tabpanel"
+          :aria-labelledby="isDesktop ? 'desktop-tab-explore' : 'tab-explore'"
+          :hidden="isDesktop ? activePrimaryTab !== 'explore' : activeTab !== 'explore'"
+        >
+          <slot name="explore" />
+        </div>
       </div>
 
       <div
@@ -283,7 +426,7 @@ defineExpose({
           type="button"
           @click="navigateToPlanTop"
         >
-          Back to plan ↑
+          Back to top ↑
         </button>
       </div>
     </div>
@@ -303,33 +446,44 @@ defineExpose({
   z-index: 10;
   background: var(--background);
   padding: 0 0 var(--space-3);
-  margin-inline: -2px;
-  padding-inline: 2px;
+}
+
+.desktop-tabs-bar {
+  margin-bottom: var(--space-4);
+  max-width: 16rem;
 }
 
 .segmented-tabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
+  gap: var(--space-1);
+  padding: var(--space-1);
   min-height: var(--size-touch-target);
   border-radius: var(--radius-md);
   background: #e6e6e6;
+}
+
+.segmented-tabs.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.segmented-tabs.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .segmented-tab {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-1);
   min-height: 2.25rem;
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-2);
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--font-sm);
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .segmented-tab[aria-selected='true'] {
@@ -345,8 +499,8 @@ defineExpose({
 }
 
 .tab-warn-dot {
-  width: 7px;
-  height: 7px;
+  width: 0.4375rem;
+  height: 0.4375rem;
   border-radius: var(--radius-full);
   background: var(--danger);
   flex-shrink: 0;
