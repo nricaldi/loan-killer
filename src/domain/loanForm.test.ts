@@ -109,7 +109,10 @@ describe('createExampleLoans', () => {
 
       const projection = projectLoan(loan)
       expect(projection.status).toBe('paid-off')
-      if (projection.status === 'paid-off') payoffDates.add(projection.payoffDate)
+      if (projection.status === 'paid-off') {
+        expect(projection.paymentCount).toBeLessThanOrEqual(120)
+        payoffDates.add(projection.payoffDate)
+      }
     }
 
     expect(payoffDates.size).toBe(4)

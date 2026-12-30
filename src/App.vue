@@ -222,10 +222,10 @@ function recordPortfolioChange(message: string) {
   if (message) lastAction.value = message
 }
 
-async function saveLoan(loan: Loan, fromExample: boolean, addAnother = false) {
+async function saveLoan(loan: Loan, addAnother = false) {
   const wasEmpty = savedLoans.value.length === 0
   const isNew = !editingLoan.value
-  const record: LoanRecord = { ...loan, id: editingId.value ?? crypto.randomUUID(), fromExample }
+  const record: LoanRecord = { ...loan, id: editingId.value ?? crypto.randomUUID(), fromExample: false }
   setLoans(isNew ? [...savedLoans.value, record] : savedLoans.value.map((item) => item.id === record.id ? record : item))
   recordPortfolioChange(`${isNew ? 'Added' : 'Updated'} ${record.name}.`)
   if (wasEmpty) activeTab.value = 'home'
@@ -255,8 +255,11 @@ async function loadExample() {
     id: crypto.randomUUID(),
     fromExample: true,
   }))
-  setLoans([...savedLoans.value, ...records])
-  recordPortfolioChange(`Added ${records.length} example loans.`)
+  const nextLoans = [...savedLoans.value, ...records]
+  setLoans(nextLoans)
+  recordPortfolioChange(wasEmpty
+    ? `Added ${records.length} example loans.`
+    : `Added ${records.length} example loans (${nextLoans.length} total).`)
   if (wasEmpty) activeTab.value = 'home'
   if (editorOpen.value) await closeEditor()
 }

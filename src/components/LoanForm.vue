@@ -23,7 +23,7 @@ const props = defineProps<{
   isHidden?: boolean
 }>()
 const emit = defineEmits<{
-  submit: [loan: Loan, fromExample: boolean, addAnother: boolean]
+  submit: [loan: Loan, addAnother: boolean]
   example: []
   cancel: []
   toggleHidden: []
@@ -75,7 +75,6 @@ const balancesConfirmed = ref(false)
 const confirmingRemoval = ref(false)
 const form = ref<HTMLFormElement | null>(null)
 const savedSnapshot = ref<string | null>(props.initialLoan ? JSON.stringify(values) : null)
-const exampleLoaded = ref(props.fromExample ?? false)
 
 // Keep untouched nextPaymentDate fresh if the editor stays open across midnight.
 watch(effectiveToday, (nextToday) => {
@@ -264,9 +263,8 @@ async function submit(addAnother = false) {
     }
   }
 
-  const isExample = props.initialLoan ? false : exampleLoaded.value
   if (addAnother && !props.initialLoan) {
-    emit('submit', loanToSave, isExample, true)
+    emit('submit', loanToSave, true)
     Object.assign(values, emptyValues(submitToday))
     errors.value = {}
     timingOpen.value = false
@@ -275,7 +273,6 @@ async function submit(addAnother = false) {
     useClampedDay.value = false
     balancesConfirmed.value = false
     savedSnapshot.value = null
-    exampleLoaded.value = false
     await nextTick()
     form.value?.querySelector<HTMLInputElement>('#loan-name')?.focus()
     return
@@ -283,7 +280,7 @@ async function submit(addAnother = false) {
   savedSnapshot.value = JSON.stringify(values)
   balancesConfirmed.value = false
   useClampedDay.value = false
-  emit('submit', loanToSave, isExample, false)
+  emit('submit', loanToSave, false)
 }
 
 async function openRemovalConfirmation() {
@@ -303,7 +300,7 @@ async function cancelRemoval() {
   <section class="panel loan-panel" aria-labelledby="loan-details-heading">
     <div class="panel-heading">
       <div>
-        <h2 id="loan-details-heading">{{ initialLoan ? 'Edit loan' : 'Add a loan' }} <small v-if="exampleLoaded">Example</small></h2>
+        <h2 id="loan-details-heading">{{ initialLoan ? 'Edit loan' : 'Add a loan' }} <small v-if="fromExample">Example</small></h2>
       </div>
     </div>
     <button v-if="!initialLoan" class="example-button" type="button" @click="emit('example')">Try example loans <span aria-hidden="true">↗</span></button>
