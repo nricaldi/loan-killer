@@ -942,7 +942,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           appliedMonthlyCount: appliedMonthlyEvents.length,
           appliedMonthlyCents,
           hasRollover: hasAnyRolloverTransfer,
-          includedLoanCount: includedCount,
         })
         interestSpeech = `${money(savedInterestCents)} interest saved.`
         timeSpeech = `${timeText}.`
@@ -969,7 +968,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         breakdown = buildRepaymentBreakdown({
           portfolio: plan.portfolio,
           projection,
-          includedLoanCount: includedCount,
         })
         interestSpeech = `${money(projection.futureInterestCents)} future interest.`
         notes.push('Minimum payments don’t produce a complete payoff estimate, so savings aren’t available.')
@@ -1118,7 +1116,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     ? buildRepaymentBreakdown({
         portfolio: baselinePortfolio,
         projection: baselineProjection,
-        includedLoanCount: includedCount,
       })
     : undefined
 

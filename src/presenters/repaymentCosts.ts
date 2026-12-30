@@ -19,7 +19,6 @@ export interface BuildRepaymentBreakdownInput {
   readonly appliedMonthlyCount?: number
   readonly appliedMonthlyCents?: number
   readonly hasRollover?: boolean
-  readonly includedLoanCount?: number
 }
 
 function formatExtraAmount(cents: number): string {
@@ -51,14 +50,12 @@ export function formatBreakdownSavingsSummary(params: {
   appliedMonthlyCount?: number
   appliedMonthlyCents?: number
   hasRollover?: boolean
-  includedLoanCount?: number
 }): string | undefined {
   if (params.savingsCents <= 0) return undefined
 
   const appliedOneTimeCents = params.appliedOneTimeCents ?? 0
   const appliedMonthlyCount = params.appliedMonthlyCount ?? 0
   const appliedMonthlyCents = params.appliedMonthlyCents ?? 0
-  const minimumWord = params.includedLoanCount === 1 ? 'minimum' : 'minimums'
   const savedText = money(params.savingsCents)
 
   const paymentParts: string[] = []
@@ -77,9 +74,9 @@ export function formatBreakdownSavingsSummary(params: {
 
   if (paymentParts.length === 0) {
     if (params.hasRollover) {
-      return `Rolling freed minimums forward saves ${savedText} versus only paying the ${minimumWord}.`
+      return `Rolling freed minimums forward saves you ${savedText}.`
     }
-    return `This plan saves ${savedText} versus only paying the ${minimumWord}.`
+    return `This plan saves you ${savedText}.`
   }
 
   const actionText = params.hasRollover
@@ -90,7 +87,7 @@ export function formatBreakdownSavingsSummary(params: {
         ? `Paying ${paymentParts[0]}`
         : `Paying ${paymentParts[0]} and ${paymentParts[1]}`)
 
-  return `${actionText} saves ${savedText} versus only paying the ${minimumWord}.`
+  return `${actionText} saves you ${savedText}.`
 }
 
 export function buildRepaymentBreakdown(input: BuildRepaymentBreakdownInput): RepaymentBreakdownModel {
@@ -103,7 +100,6 @@ export function buildRepaymentBreakdown(input: BuildRepaymentBreakdownInput): Re
         appliedMonthlyCount: input.appliedMonthlyCount,
         appliedMonthlyCents: input.appliedMonthlyCents,
         hasRollover: input.hasRollover,
-        includedLoanCount: input.includedLoanCount ?? portfolio.loans.length,
       })
     : undefined
 

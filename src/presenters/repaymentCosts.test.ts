@@ -63,40 +63,34 @@ describe('repaymentCosts', () => {
       savingsCents: 612_040,
       appliedMonthlyCount: 12,
       appliedMonthlyCents: 10_000,
-      includedLoanCount: 2,
-    })).toBe('Paying an extra $100 a month saves $6,120.40 versus only paying the minimums.')
+    })).toBe('Paying an extra $100 a month saves you $6,120.40.')
 
     expect(formatBreakdownSavingsSummary({
       savingsCents: 31_240,
       appliedOneTimeCents: 15_050,
-      includedLoanCount: 1,
-    })).toBe('Paying an extra $150.50 today saves $312.40 versus only paying the minimum.')
+    })).toBe('Paying an extra $150.50 today saves you $312.40.')
 
     expect(formatBreakdownSavingsSummary({
       savingsCents: 641_020,
       appliedOneTimeCents: 15_000,
       appliedMonthlyCount: 12,
       appliedMonthlyCents: 10_000,
-      includedLoanCount: 2,
-    })).toBe('Paying an extra $150 today and $100 a month saves $6,410.20 versus only paying the minimums.')
+    })).toBe('Paying an extra $150 today and $100 a month saves you $6,410.20.')
 
     expect(formatBreakdownSavingsSummary({
       savingsCents: 191_009,
       appliedOneTimeCents: 500,
       hasRollover: true,
-      includedLoanCount: 2,
-    })).toBe('Paying an extra $5 today and rolling freed minimums forward saves $1,910.09 versus only paying the minimums.')
+    })).toBe('Paying an extra $5 today and rolling freed minimums forward saves you $1,910.09.')
 
     expect(formatBreakdownSavingsSummary({
       savingsCents: 184_000,
       hasRollover: true,
-      includedLoanCount: 2,
-    })).toBe('Rolling freed minimums forward saves $1,840.00 versus only paying the minimums.')
+    })).toBe('Rolling freed minimums forward saves you $1,840.00.')
 
     expect(formatBreakdownSavingsSummary({
       savingsCents: 0,
       appliedOneTimeCents: 1,
-      includedLoanCount: 1,
     })).toBeUndefined()
   })
 })

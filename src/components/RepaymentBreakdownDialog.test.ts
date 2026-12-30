@@ -40,7 +40,7 @@ describe('RepaymentBreakdownDialog', () => {
           amountOwedCents: 2_492_500,
           futureInterestCents: 1_031_918,
           totalToRepayCents: 3_524_418,
-          savingsSummary: 'Paying an extra $100 a month saves $6,120.40 versus only paying the minimums.',
+          savingsSummary: 'Paying an extra $100 a month saves you $6,120.40.',
         },
       },
     })
@@ -49,7 +49,7 @@ describe('RepaymentBreakdownDialog', () => {
     expect(wrapper.find('[data-testid="breakdown-accrued"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="breakdown-owed"]').text()).toBe('$24,925.00')
     expect(wrapper.get('[data-testid="breakdown-savings"]').text()).toBe(
-      'Paying an extra $100 a month saves $6,120.40 versus only paying the minimums.',
+      'Paying an extra $100 a month saves you $6,120.40.',
     )
 
     await wrapper.get('[data-testid="breakdown-close"]').trigger('click')

@@ -466,7 +466,7 @@ describe('actionPlan presenter', () => {
       activeRecommendation: recUnusedMonthly,
       selected: 'combined',
     }))
-    expect(outUnusedMonthly.hero.breakdown?.savingsSummary).toMatch(/^Paying an extra \$100 today saves /)
+    expect(outUnusedMonthly.hero.breakdown?.savingsSummary).toMatch(/^Paying an extra \$100 today saves you /)
     expect(outUnusedMonthly.hero.breakdown?.savingsSummary).not.toContain('a month')
 
     // Single partial monthly extra payment: describes the actual partial payment, not a recurring monthly budget
@@ -489,7 +489,7 @@ describe('actionPlan presenter', () => {
       activeRecommendation: recPartialMonthly,
       selected: 'monthly',
     }))
-    expect(outPartialMonthly.hero.breakdown?.savingsSummary).toMatch(/^Paying an extra \$41\.73 saves /)
+    expect(outPartialMonthly.hero.breakdown?.savingsSummary).toMatch(/^Paying an extra \$41\.73 saves you /)
     expect(outPartialMonthly.hero.breakdown?.savingsSummary).not.toContain('a month')
 
     // Mixed one-time + rollover: attributes savings to both today's payment and rolling freed minimums forward
@@ -523,6 +523,6 @@ describe('actionPlan presenter', () => {
       activeRecommendation: recMixedRollover,
       selected: 'one-time',
     }))
-    expect(outMixedRollover.hero.breakdown?.savingsSummary).toContain('Paying an extra $5 today and rolling freed minimums forward saves ')
+    expect(outMixedRollover.hero.breakdown?.savingsSummary).toContain('Paying an extra $5 today and rolling freed minimums forward saves you ')
   })
 })
