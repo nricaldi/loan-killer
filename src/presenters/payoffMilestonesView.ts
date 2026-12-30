@@ -157,21 +157,12 @@ export function buildPayoffMilestonesView(input: BuildPayoffMilestonesInput): Pa
         : `${milestone.remainingLoans} ${milestone.remainingLoans === 1 ? 'loan' : 'loans'} remaining`
     }
 
-    // Timing comparison: only show when unambiguous (single loan with known baseline date,
-    // or final debt-free milestone comparing against complete baseline payoff).
+    // Timing comparison: show individual loan-specific timing changes only; the final
+    // portfolio-wide timing change already lives in the top outcome card.
     let timingText: string | null = null
     let timingTone: MilestoneRowView['timingTone'] = null
 
-    if (isFinal && baselinePortfolio.projection.status === 'paid-off') {
-      const baseDate = baselinePortfolio.projection.payoffDate
-      if (milestone.date < baseDate) {
-        timingText = `${compactDistance(milestone.date, baseDate)} sooner`
-        timingTone = 'sooner'
-      } else if (milestone.date > baseDate) {
-        timingText = `${compactDistance(milestone.date, baseDate)} later`
-        timingTone = 'later'
-      }
-    } else if (milestone.loans.length === 1) {
+    if (!isFinal && milestone.loans.length === 1) {
       const onlyLoan = milestone.loans[0]!
       if (onlyLoan.baselinePayoffDate && onlyLoan.daysSaved !== null) {
         if (onlyLoan.daysSaved > 0) {
