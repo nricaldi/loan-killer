@@ -32,7 +32,7 @@ export interface HomeMetricCell {
 }
 
 export interface HomeHeroFooter {
-  readonly kind: 'why' | 'review-loan' | 'review-minimums' | 'include-all' | 'none'
+  readonly kind: 'why' | 'review-loan' | 'review-minimums' | 'include-all' | 'placeholder' | 'none'
   readonly label: string
   readonly loanId?: string
   readonly warningCount?: number
@@ -49,7 +49,6 @@ export interface HomeHeroModel {
     readonly totalToRepay: HomeMetricCell
   }
   readonly breakdown?: RepaymentBreakdownModel
-  readonly sameDayNotice?: string
   readonly staleNotice?: StaleBalanceNotice
   readonly footer: HomeHeroFooter
 }
@@ -82,6 +81,7 @@ export interface HomeWhyModel {
   readonly body: string
   readonly comparison: HomeWhyComparison | null
   readonly split?: HomeWhySplit
+  readonly sameDayNotes?: readonly string[]
 }
 
 export interface HomePlanModel {
@@ -102,6 +102,12 @@ export interface HomePlanInput {
   readonly isUpdating?: boolean
   readonly preferences: PlanPreferences
   readonly freshness?: PortfolioFreshnessSummary | null
+}
+
+interface ComparisonBaseline {
+  readonly remainingInterestCents: number | null
+  readonly payoffDate: string | null
+  readonly isRolloverBaseline: boolean
 }
 
 export function formatHomeCashLabel(cents: number): string {
@@ -128,11 +134,11 @@ function buildStaleNotice(
   }
 }
 
-function buildSameDayNotice(
+function buildSameDayNotes(
   recommendation: PaymentRecommendation,
   loanById: ReadonlyMap<string, LoanRecord>,
   ordinals: Record<string, number>,
-): string | undefined {
+): string[] {
   const notices: string[] = []
   for (const item of recommendation.sameDayScheduledPayments) {
     if (item.clearedByOneTime || item.scheduledPaidCents <= 0) continue
@@ -146,7 +152,7 @@ function buildSameDayNotice(
       notices.push(`Your scheduled ${money(item.monthlyPaymentCents)} payment for ${name} is also due today.`)
     }
   }
-  return notices.length > 0 ? notices[0] : undefined
+  return notices
 }
 
 function compareOptionRank(left: RecommendedOption, right: RecommendedOption): number {
@@ -186,30 +192,37 @@ function findDistinctTiedOptions(recommendation: PaymentRecommendation): Recomme
   return [...byLoan.values()]
 }
 
-function baselineInterestForComparison(
-  includedLoans: readonly LoanRecord[],
-  baselinePortfolio: PortfolioProjection,
+// Compare Home's extra cash against a zero-cash plan with the same rollover setting
+// so rollover savings are never misattributed to a small lump-sum payment.
+function baselineForHomeCash(
   recommendation: PaymentRecommendation,
-  useMinimumBaselineDirectly = false,
-): number | null {
-  const recBaselineProj = recommendation.result.oneTime.baseline.projection
-  if (useMinimumBaselineDirectly) {
-    return recBaselineProj.status === 'paid-off' ? recBaselineProj.remainingInterestCents : null
+): ComparisonBaseline {
+  const recBaseline = recommendation.result.oneTime.baseline
+  const recBaselineProj = recBaseline.projection
+  const baselineLoans = recBaseline.loans.map((entry) => entry.loan)
+
+  if (recommendation.preferences.rollFreedMinimums && baselineLoans.length >= 2) {
+    const policy: RecurringPolicy = recommendation.option.recurringPolicy ?? { kind: recommendation.option.strategy }
+    const rolloverBaseline = projectRecurringSummary(baselineLoans, {
+      extraMonthlyCents: 0,
+      extraPayments: [],
+      policy,
+      rollFreedMinimums: true,
+    })
+    if (rolloverBaseline) {
+      return {
+        remainingInterestCents: rolloverBaseline.remainingInterestCents,
+        payoffDate: rolloverBaseline.payoffDate,
+        isRolloverBaseline: true,
+      }
+    }
   }
-  if (baselinePortfolio.projection.status !== 'paid-off') return null
-  if (!recommendation.preferences.rollFreedMinimums || includedLoans.length < 2) {
-    return recBaselineProj.status === 'paid-off'
-      ? recBaselineProj.remainingInterestCents
-      : baselinePortfolio.projection.remainingInterestCents
+
+  return {
+    remainingInterestCents: recBaselineProj.status === 'paid-off' ? recBaselineProj.remainingInterestCents : null,
+    payoffDate: recBaselineProj.status === 'paid-off' ? recBaselineProj.payoffDate : null,
+    isRolloverBaseline: false,
   }
-  const policy: RecurringPolicy = recommendation.option.recurringPolicy ?? { kind: recommendation.option.strategy }
-  const rolloverBaseline = projectRecurringSummary(includedLoans, {
-    extraMonthlyCents: 0,
-    extraPayments: [],
-    policy,
-    rollFreedMinimums: true,
-  })
-  return rolloverBaseline?.remainingInterestCents ?? baselinePortfolio.projection.remainingInterestCents
 }
 
 function formatHigherRateWhy(
@@ -244,9 +257,15 @@ function formatHigherRateWhy(
     case 'faster-baseline-payoff':
       body = `${comparatorName} has a higher rate (${explanation.comparator.annualRatePercent}%), but your ${money(explanation.comparator.monthlyPaymentCents)} monthly payment already pays it off in ${formatDate(explanation.comparator.baselinePayoffDate!, true)}. ${winnerName} keeps collecting interest until ${formatDate(explanation.winner.baselinePayoffDate!, true)}.`
       break
-    case 'unpaid-interest-first':
-      body = `${comparatorName} has ${money(explanation.comparator.accruedInterestCents)} of unpaid interest sitting on it right now. A ${amountLabel} payment would only cover that unpaid interest without lowering the loan balance—so ${winnerName} lowers your balance right away and saves more.`
+    case 'unpaid-interest-first': {
+      const interestCoveredCents = explanation.comparator.oneTimeEffect?.interestPaidCents
+        ?? explanation.comparator.accruedInterestCents
+      const winnerPrincipalCents = explanation.winner.oneTimeEffect?.principalPaidCents ?? 0
+      body = winnerPrincipalCents > 0
+        ? `Putting ${amountLabel} on ${comparatorName} would only cover ${money(interestCoveredCents)} of unpaid interest due today without lowering its balance. Putting it on ${winnerName} lowers your balance by ${money(winnerPrincipalCents)} right away and saves more.`
+        : `Putting ${amountLabel} on ${comparatorName} would only cover ${money(interestCoveredCents)} of unpaid interest due today without lowering its balance—so ${winnerName} lowers your balance right away and saves more.`
       break
+    }
     case 'more-unused-cash':
       body = `${comparatorName} only has ${money(explanation.comparator.balanceCents)} left, so part of ${amountLabel} wouldn’t even be needed there. ${winnerName} puts more of your payment to work reducing interest.`
       break
@@ -372,8 +391,8 @@ function formatManualWhy(
 
 function buildComparativeWhy(params: {
   includedLoans: readonly LoanRecord[]
-  baselinePortfolio: PortfolioProjection
   recommendation: PaymentRecommendation
+  comparisonBaseline: ComparisonBaseline
   ordinals: Record<string, number>
   loanById: ReadonlyMap<string, LoanRecord>
   winnerLoan: LoanRecord
@@ -381,11 +400,12 @@ function buildComparativeWhy(params: {
   preferences: PlanPreferences
   amountCents: number
   isActiveCash: boolean
+  sameDayNotes?: readonly string[]
 }): { why: HomeWhyModel; footerLabel: string; isTrueTie: boolean; secondTieName: string | null } {
   const {
     includedLoans,
-    baselinePortfolio,
     recommendation,
+    comparisonBaseline,
     ordinals,
     loanById,
     winnerLoan,
@@ -393,29 +413,27 @@ function buildComparativeWhy(params: {
     preferences,
     amountCents,
     isActiveCash,
+    sameDayNotes,
   } = params
 
   const amountLabel = formatHomeCashLabel(amountCents)
+  const rolloverSuffix = comparisonBaseline.isRolloverBaseline ? ' (vs. rollover plan)' : ''
   const comparisonHeading = isActiveCash
-    ? `With ${amountLabel} extra today`
-    : `Example: with ${amountLabel} extra today`
-  // For active cash, compare against the recommendation's minimum-payment baseline so hero, breakdown, and Why agree.
-  const baselineInterestCents = baselineInterestForComparison(
-    includedLoans,
-    baselinePortfolio,
-    recommendation,
-    isActiveCash,
-  )
+    ? `With ${amountLabel} extra today${rolloverSuffix}`
+    : `Example: with ${amountLabel} extra today${rolloverSuffix}`
+  const baselineInterestCents = comparisonBaseline.remainingInterestCents
   const explanation = explainRecommendationChoice(recommendation, 'one-time')
   const distinctTied = recommendation.tied ? findDistinctTiedOptions(recommendation) : []
   const isTrueTie = preferences.strategy.kind === 'auto' && distinctTied.length >= 2
+  const attachNotes = (model: HomeWhyModel): HomeWhyModel =>
+    sameDayNotes && sameDayNotes.length > 0 ? { ...model, sameDayNotes } : model
 
   if (explanation?.kind === 'manual-vs-auto') {
     const autoLoanId = recommendation.autoBenchmark?.option.loanId
     const autoLoan = autoLoanId ? loanById.get(autoLoanId) : undefined
     const autoName = autoLoan ? formatLoanName(autoLoan, ordinals) : null
     return {
-      why: formatManualWhy(explanation, winnerName, autoName, baselineInterestCents, comparisonHeading),
+      why: attachNotes(formatManualWhy(explanation, winnerName, autoName, baselineInterestCents, comparisonHeading)),
       footerLabel: `Why ${winnerName}?`,
       isTrueTie: false,
       secondTieName: null,
@@ -430,7 +448,7 @@ function buildComparativeWhy(params: {
       ? clampInterestSavingsCents(baselineInterestCents - recommendation.option.interestCents)
       : null
     return {
-      why: {
+      why: attachNotes({
         title: 'Why either loan works',
         body: `With ${amountLabel} extra today, putting it toward ${winnerName} or ${secondName} saves the exact same interest and reaches the same payoff date.`,
         comparison: winnerSavingsCents !== null
@@ -443,7 +461,7 @@ function buildComparativeWhy(params: {
               summary: 'Both loans save the exact same amount.',
             }
           : null,
-      },
+      }),
       footerLabel: 'Why either loan works',
       isTrueTie: true,
       secondTieName: secondName,
@@ -456,7 +474,7 @@ function buildComparativeWhy(params: {
       name: loanById.get(explanation.comparator.loanId)?.name ?? explanation.comparator.loanName,
     }, ordinals)
     return {
-      why: formatHigherRateWhy(explanation, ordinals, loanById, baselineInterestCents, amountLabel, comparisonHeading),
+      why: attachNotes(formatHigherRateWhy(explanation, ordinals, loanById, baselineInterestCents, amountLabel, comparisonHeading)),
       footerLabel: `Why ${winnerName} over ${comparatorName}?`,
       isTrueTie: false,
       secondTieName: null,
@@ -490,14 +508,16 @@ function buildComparativeWhy(params: {
   }
 
   const isHighestRate = includedLoans.every((loan) => winnerLoan.annualRatePercent >= loan.annualRatePercent)
+  const primaryAlloc = recommendation.oneTimePlan.allocations.find((a) => a.loanId === winnerLoan.id)
   const clearedUnpaidInterest = isActiveCash
-    && winnerLoan.accruedInterestCents > 0
-    && amountCents > winnerLoan.accruedInterestCents
+    && primaryAlloc !== undefined
+    && primaryAlloc.interestPaidCents > 0
+    && primaryAlloc.principalPaidCents > 0
     && runnerUpName !== null
 
   let body: string
   if (clearedUnpaidInterest) {
-    body = `${winnerName} has ${money(winnerLoan.accruedInterestCents)} of unpaid interest sitting on it first. At ${amountLabel}, your payment clears that unpaid interest and lowers its ${winnerLoan.annualRatePercent}% balance—saving more overall than ${runnerUpName}.`
+    body = `${winnerName} has ${money(primaryAlloc.interestPaidCents)} of unpaid interest due today. At ${amountLabel}, your payment clears that unpaid interest and lowers its ${winnerLoan.annualRatePercent}% balance by ${money(primaryAlloc.principalPaidCents)}—saving more overall than ${runnerUpName}.`
   } else if (isHighestRate) {
     body = `${winnerName} has your highest interest rate (${winnerLoan.annualRatePercent}%) and stays open on minimum payments, so every extra dollar reduces the most future interest.`
   } else {
@@ -505,11 +525,11 @@ function buildComparativeWhy(params: {
   }
 
   return {
-    why: {
+    why: attachNotes({
       title: isActiveCash ? `Why ${winnerName} for ${amountLabel}?` : `Why ${winnerName} first?`,
       body,
       comparison,
-    },
+    }),
     footerLabel: `Why ${winnerName}?`,
     isTrueTie: false,
     secondTieName: null,
@@ -601,8 +621,7 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
     const amountCents = recommendation.result.request.oneTimeCents
     const amountLabel = formatHomeCashLabel(amountCents)
     const { oneTimePlan } = recommendation
-    const recBaseline = recommendation.result.oneTime.baseline
-    const recBaselineProj = recBaseline.projection
+    const comparisonBaseline = baselineForHomeCash(recommendation)
     const planPortfolio = recScenario.portfolio
     const planProj = planPortfolio.projection
     const debtFreeLabel = hasHidden ? 'Paid off' : 'Debt-free'
@@ -618,16 +637,16 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
         paidOff: alloc.paidOff,
       }))
 
-    // Case A: Full payoff today via entered cash
+    // Case A: Full payoff today via entered cash (both 1 loan and 2+ loans get the payoff sheet)
     if (oneTimePlan.allPaidOffToday && splitItems.length > 0) {
       const totalNeeded = oneTimePlan.totalAppliedCents
       const leftoverCents = Math.max(0, amountCents - totalNeeded)
-      const savedInterestCents = recBaselineProj.status === 'paid-off' && planProj.status === 'paid-off'
-        ? clampInterestSavingsCents(recBaselineProj.remainingInterestCents - planProj.remainingInterestCents)
+      const savedInterestCents = comparisonBaseline.remainingInterestCents !== null && planProj.status === 'paid-off'
+        ? clampInterestSavingsCents(comparisonBaseline.remainingInterestCents - planProj.remainingInterestCents)
         : null
-      const timeSooner = recBaselineProj.status === 'paid-off' && planProj.status === 'paid-off'
-        && planProj.payoffDate < recBaselineProj.payoffDate
-        ? `${dateDistance(planProj.payoffDate, recBaselineProj.payoffDate)} sooner`
+      const timeSooner = comparisonBaseline.payoffDate && planProj.status === 'paid-off'
+        && planProj.payoffDate < comparisonBaseline.payoffDate
+        ? `${dateDistance(planProj.payoffDate, comparisonBaseline.payoffDate)} sooner`
         : describeLoanScope(includedCount, hasHidden)
       const breakdown = planProj.status === 'paid-off'
         ? buildRepaymentBreakdown({
@@ -640,27 +659,31 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
       const headline = splitItems.length === 1
         ? `Pay ${money(totalNeeded)} to pay off ${splitItems[0]!.loanName} today`
         : `Pay ${money(totalNeeded)} to pay off ${describeLoanScope(includedCount, hasHidden)} today`
-      const subline = leftoverCents > 0
-        ? `${money(leftoverCents)} left over · Confirm exact payoff with your servicer`
-        : 'Confirm exact payoff with your servicer before paying'
+      const subline = savedInterestCents !== null && savedInterestCents > 0
+        ? (leftoverCents > 0
+            ? `Saves ${money(savedInterestCents)} in interest · ${money(leftoverCents)} left over`
+            : `Saves ${money(savedInterestCents)} in interest`)
+        : (leftoverCents > 0
+            ? `${money(leftoverCents)} left over · Confirm payoff with servicer`
+            : 'Confirm exact payoff with your servicer before paying')
 
-      const splitWhy: HomeWhyModel | null = splitItems.length >= 2
-        ? {
-            title: `Pay off ${describeLoanScope(includedCount, hasHidden)} today`,
-            body: leftoverCents > 0
-              ? `Your ${amountLabel} covers every included loan today with ${money(leftoverCents)} left over. Confirm exact payoff quotes with your servicer before paying.`
-              : `Your ${amountLabel} covers every included loan today. Confirm exact payoff quotes with your servicer before paying.`,
-            comparison: null,
-            split: {
-              heading: `Exact payoff breakdown (${money(totalNeeded)})`,
-              items: splitItems,
-              leftoverCents,
-              summary: savedInterestCents && savedInterestCents > 0
-                ? `Saves ${money(savedInterestCents)} in future interest overall.`
-                : undefined,
-            },
-          }
-        : null
+      const payoffWhy: HomeWhyModel = {
+        title: splitItems.length === 1
+          ? `Pay off ${splitItems[0]!.loanName} today`
+          : `Pay off ${describeLoanScope(includedCount, hasHidden)} today`,
+        body: leftoverCents > 0
+          ? `Your ${amountLabel} covers ${describeLoanScope(includedCount, hasHidden)} today with ${money(leftoverCents)} left over. Confirm exact payoff quotes with your servicer before paying.`
+          : `Your ${amountLabel} covers ${describeLoanScope(includedCount, hasHidden)} today. Confirm exact payoff quotes with your servicer before paying.`,
+        comparison: null,
+        split: {
+          heading: `Exact payoff breakdown (${money(totalNeeded)})`,
+          items: splitItems,
+          leftoverCents,
+          summary: savedInterestCents !== null && savedInterestCents > 0
+            ? `Saves ${money(savedInterestCents)} in future interest${comparisonBaseline.isRolloverBaseline ? ' vs. your rollover plan' : ' overall'}.`
+            : undefined,
+        },
+      }
 
       return {
         hero: {
@@ -685,11 +708,12 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
           },
           breakdown,
           staleNotice: buildStaleNotice(freshness, true),
-          footer: splitWhy
-            ? { kind: 'why', label: `How to split ${money(totalNeeded)}` }
-            : { kind: 'review-loan', label: `Review ${splitItems[0]!.loanName}`, loanId: splitItems[0]!.loanId },
+          footer: {
+            kind: 'why',
+            label: splitItems.length === 1 ? 'Payoff details today' : `How to split ${money(totalNeeded)}`,
+          },
         },
-        why: splitWhy,
+        why: payoffWhy,
         ordinals,
       }
     }
@@ -717,13 +741,13 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
     }
 
     // Case C: Active paid-off plan (single loan OR multi-loan spillover)
-    const savedInterestCents = recBaselineProj.status === 'paid-off'
-      ? clampInterestSavingsCents(recBaselineProj.remainingInterestCents - planProj.remainingInterestCents)
+    const savedInterestCents = comparisonBaseline.remainingInterestCents !== null
+      ? clampInterestSavingsCents(comparisonBaseline.remainingInterestCents - planProj.remainingInterestCents)
       : null
-    const isEarlier = recBaselineProj.status === 'paid-off' && planProj.payoffDate < recBaselineProj.payoffDate
+    const isEarlier = comparisonBaseline.payoffDate !== null && planProj.payoffDate < comparisonBaseline.payoffDate
     const debtFreeCaption = isEarlier
-      ? `${dateDistance(planProj.payoffDate, recBaselineProj.payoffDate)} sooner`
-      : recBaselineProj.status === 'paid-off'
+      ? `${dateDistance(planProj.payoffDate, comparisonBaseline.payoffDate!)} sooner`
+      : comparisonBaseline.payoffDate !== null
         ? 'Same payoff date'
         : `With ${amountLabel} today`
     const breakdown = buildRepaymentBreakdown({
@@ -746,17 +770,20 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
         caption: 'View breakdown',
       },
     }
-    const sameDayNotice = buildSameDayNotice(recommendation, loanById, ordinals)
+    const sameDayNotes = buildSameDayNotes(recommendation, loanById, ordinals)
 
     // Multi-loan spillover (2+ destinations)
     if (splitItems.length >= 2) {
       const first = splitItems[0]!
       const second = splitItems[1]!
       const headline = `Split ${amountLabel} across ${splitItems.length} loans`
-      const firstSuffix = first.paidOff ? ' (paid off)' : ''
-      const subline = splitItems.length === 2
-        ? `${first.loanName} ${money(first.amountCents)}${firstSuffix} · ${second.loanName} ${money(second.amountCents)}`
-        : `${first.loanName} ${money(first.amountCents)}${firstSuffix} + ${splitItems.length - 1} more`
+      const subline = savedInterestCents !== null && savedInterestCents > 0
+        ? (first.paidOff
+            ? `Saves ${money(savedInterestCents)} in interest · Pays off ${first.loanName}`
+            : `Saves ${money(savedInterestCents)} in interest`)
+        : (splitItems.length === 2
+            ? `${first.loanName} ${money(first.amountCents)}${first.paidOff ? ' (paid off)' : ''} · ${second.loanName} ${money(second.amountCents)}`
+            : `${first.loanName} ${money(first.amountCents)} + ${splitItems.length - 1} more`)
       const leftoverCents = oneTimePlan.unusedCents
       const splitBody = splitItems.length === 2 && first.paidOff
         ? `${first.loanName} only needs ${money(first.amountCents)} to pay off completely today. Putting the remaining ${money(second.amountCents)} on ${second.loanName} reduces its ongoing interest right away.`
@@ -769,10 +796,11 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
           heading: `Exact split for ${amountLabel} today`,
           items: splitItems,
           leftoverCents,
-          summary: savedInterestCents && savedInterestCents > 0
-            ? `Saves ${money(savedInterestCents)} in interest overall.`
+          summary: savedInterestCents !== null && savedInterestCents > 0
+            ? `Saves ${money(savedInterestCents)} in interest${comparisonBaseline.isRolloverBaseline ? ' vs. your rollover plan' : ' overall'}.`
             : undefined,
         },
+        sameDayNotes: sameDayNotes.length > 0 ? sameDayNotes : undefined,
       }
 
       return {
@@ -781,10 +809,9 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
           updating: isUpdating,
           headline,
           subline,
-          sublineTone: 'neutral',
+          sublineTone: savedInterestCents !== null && savedInterestCents > 0 ? 'savings' : 'neutral',
           metrics: activeMetrics,
           breakdown,
-          sameDayNotice,
           staleNotice: buildStaleNotice(freshness, false),
           footer: { kind: 'why', label: `How to split ${amountLabel}` },
         },
@@ -811,6 +838,14 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
       : 'neutral'
 
     if (includedCount === 1) {
+      const soloSameDayWhy: HomeWhyModel | null = sameDayNotes.length > 0
+        ? {
+            title: `Payment details for ${winnerName}`,
+            body: `Send ${amountLabel} extra toward ${winnerName} today.`,
+            comparison: null,
+            sameDayNotes,
+          }
+        : null
       return {
         hero: {
           kind: 'active',
@@ -820,19 +855,20 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
           sublineTone,
           metrics: activeMetrics,
           breakdown,
-          sameDayNotice,
           staleNotice: buildStaleNotice(freshness, false),
-          footer: { kind: 'review-loan', label: `Review ${winnerName}`, loanId: winnerLoan.id },
+          footer: soloSameDayWhy
+            ? { kind: 'why', label: 'Payment details today' }
+            : { kind: 'review-loan', label: `Review ${winnerName}`, loanId: winnerLoan.id },
         },
-        why: null,
+        why: soloSameDayWhy,
         ordinals,
       }
     }
 
     const { why, footerLabel } = buildComparativeWhy({
       includedLoans,
-      baselinePortfolio,
       recommendation,
+      comparisonBaseline,
       ordinals,
       loanById,
       winnerLoan,
@@ -840,6 +876,7 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
       preferences,
       amountCents,
       isActiveCash: true,
+      sameDayNotes,
     })
 
     return {
@@ -851,7 +888,6 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
         sublineTone,
         metrics: activeMetrics,
         breakdown,
-        sameDayNotice,
         staleNotice: buildStaleNotice(freshness, false),
         footer: { kind: 'why', label: footerLabel },
       },
@@ -943,7 +979,7 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
     }
   }
 
-  // 2+ loans while initial calculation settles
+  // 2+ loans while initial calculation settles (reserve footer height so Quick Cash never jumps)
   if (!recommendation) {
     return {
       hero: {
@@ -954,7 +990,7 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
         metrics: baseMetrics,
         breakdown,
         staleNotice: buildStaleNotice(freshness, false),
-        footer: { kind: 'none', label: '' },
+        footer: { kind: 'placeholder', label: 'Checking best loan…' },
       },
       why: null,
       ordinals,
@@ -964,10 +1000,11 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
   const winnerLoan = loanById.get(recommendation.option.loanId) ?? includedLoans[0]!
   const winnerName = formatLoanName(winnerLoan, ordinals)
   const winnerBalanceCents = winnerLoan.principalCents + winnerLoan.accruedInterestCents
+  const comparisonBaseline = baselineForHomeCash(recommendation)
   const { why, footerLabel, isTrueTie, secondTieName } = buildComparativeWhy({
     includedLoans,
-    baselinePortfolio,
     recommendation,
+    comparisonBaseline,
     ordinals,
     loanById,
     winnerLoan,

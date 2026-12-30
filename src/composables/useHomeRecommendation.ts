@@ -108,18 +108,8 @@ export function useHomeRecommendation(
       nextScheduleMode.value = 'immediate'
       const contextKey = buildContextKey(loans, date, prefs)
 
-      if (!inputValid) {
-        comparison.cancel()
-        if (contextKey !== settledContextKey) {
-          recommendation.value = null
-          settledWasActive.value = false
-          settledContextKey = ''
-        }
-        isUpdating.value = false
-        return
-      }
-
-      const isActiveCash = cashCents > 0
+      // Invalid input restores idle guidance rather than leaving a stale active cash instruction actionable.
+      const isActiveCash = inputValid && cashCents > 0
       const targetAmountCents = isActiveCash ? cashCents : IDLE_HOME_PROBE_CENTS
 
       const canRun = isActiveCash
@@ -147,6 +137,12 @@ export function useHomeRecommendation(
         settledContextKey = contextKey
         isUpdating.value = false
         return
+      }
+
+      if (contextKey !== settledContextKey) {
+        recommendation.value = null
+        settledWasActive.value = false
+        settledContextKey = ''
       }
 
       isUpdating.value = true

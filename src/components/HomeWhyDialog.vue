@@ -149,6 +149,10 @@ onBeforeUnmount(() => {
           </div>
           <p class="why-compare-summary">{{ why.comparison.summary }}</p>
         </div>
+
+        <ul v-if="why.sameDayNotes?.length" class="why-sameday-list" data-testid="home-why-sameday-notes">
+          <li v-for="note in why.sameDayNotes" :key="note">{{ note }}</li>
+        </ul>
       </div>
     </div>
   </dialog>
@@ -275,6 +279,17 @@ onBeforeUnmount(() => {
 .why-paid-tag {
   color: var(--savings-text);
   font-weight: 650;
+}
+
+.why-sameday-list {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
 }
 
 .why-compare-summary {

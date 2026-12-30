@@ -151,10 +151,16 @@ describe('HomeOverview', () => {
     })
     expect(wrapper.get<HTMLInputElement>('[data-testid="home-cash-input"]').element.value).toBe('')
 
-    // Typing invalid input shows inline alert without crashing; Clear resets cleanly
+    // Entering invalid text after a valid $300 restores idle guidance and shows inline alert
+    await wrapper.get('[data-testid="home-cash-chip-300"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.get('#home-heading').text()).toBe('Send $300 to Loan X')
+    })
     await wrapper.get('[data-testid="home-cash-input"]').setValue('abc')
     expect(wrapper.get('[data-testid="home-cash-error"]').text()).toContain('Enter a dollar amount')
-    expect(wrapper.get('#home-heading').text()).toBe('Focus on Loan X first')
+    await vi.waitFor(() => {
+      expect(wrapper.get('#home-heading').text()).toBe('Focus on Loan X first')
+    })
     await wrapper.get('[data-testid="home-cash-clear"]').trigger('click')
     expect(wrapper.find('[data-testid="home-cash-error"]').exists()).toBe(false)
 
@@ -204,7 +210,8 @@ describe('HomeOverview', () => {
     await vi.waitFor(() => {
       expect(splitWrapper.get('#home-heading').text()).toBe('Split $300 across 2 loans')
     })
-    expect(splitWrapper.get('[data-testid="home-hero-subline"]').text()).toBe('Loan A $78.42 (paid off) · Loan B $221.58')
+    expect(splitWrapper.get('[data-testid="home-hero-subline"]').text()).toContain('Saves')
+    expect(splitWrapper.get('[data-testid="home-hero-subline"]').text()).toContain('Pays off Loan A')
     await splitWrapper.get('[data-testid="home-hero-footer"]').trigger('click')
     await flushPromises()
     expect(splitWrapper.get('[data-testid="home-why-split"]').text()).toContain('Loan A · Pays it off')

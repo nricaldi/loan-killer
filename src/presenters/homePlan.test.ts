@@ -302,7 +302,9 @@ describe('buildHomePlan', () => {
 
     expect(plan.hero.kind).toBe('active')
     expect(plan.hero.headline).toBe('Split $300 across 2 loans')
-    expect(plan.hero.subline).toBe('Loan A $78.42 (paid off) · Loan B $221.58')
+    expect(plan.hero.subline).toContain('Saves')
+    expect(plan.hero.subline).toContain('Pays off Loan A')
+    expect(plan.hero.sublineTone).toBe('savings')
     expect(plan.hero.footer).toEqual({ kind: 'why', label: 'How to split $300' })
     expect(plan.why?.split?.items).toEqual([
       { loanId: 'a', loanName: 'Loan A', amountCents: 7_842, paidOff: true },
@@ -311,7 +313,91 @@ describe('buildHomePlan', () => {
     expect(plan.why?.split?.summary).toContain('Saves')
   })
 
-  it('handles active full payoff today with leftover cash and single-loan active cash', () => {
+  it('compares active lump-sum savings against the rollover-only plan when rollover is enabled', () => {
+    const loans = [
+      makeLoan({ id: 'x', name: 'Loan X', principalCents: 350_000, annualRatePercent: 6.1, monthlyPaymentCents: 5_000 }),
+      makeLoan({ id: 'y', name: 'Loan Y', principalCents: 400_000, annualRatePercent: 6.8, monthlyPaymentCents: 30_000 }),
+    ]
+    const rolloverPrefs = { ...DEFAULT_PLAN_PREFERENCES, rollFreedMinimums: true }
+    const baseline = projectPortfolio(loans)!
+    const rec = recommendPayments(loans, {
+      oneTimeCents: 100,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: rolloverPrefs,
+    }).plans['one-time']!
+
+    const plan = buildHomePlan({
+      allSortedLoans: loans,
+      includedLoans: loans,
+      baselinePortfolio: baseline,
+      warningLoanCount: 0,
+      recommendation: rec,
+      activeAmountCents: 100,
+      payoffTodayTotalCents: 750_000,
+      preferences: rolloverPrefs,
+    })
+
+    // Must not credit the $1 lump sum with ~$528 of rollover savings
+    expect(plan.hero.subline).toBe('Saves $0.11 in interest')
+    expect(plan.hero.breakdown?.savingsSummary).toContain('$0.11')
+    expect(plan.why?.comparison?.heading).toContain('vs. rollover plan')
+    expect(plan.why?.comparison?.winnerSavingsCents).toBe(11)
+  })
+
+  it('uses payment-date unpaid interest in crossover copy and lists all same-day scheduled payments in the Why sheet', () => {
+    const crossoverLoans = [
+      makeLoan({ id: 'x', name: 'Loan X', principalCents: 350_000, annualRatePercent: 6.1, monthlyPaymentCents: 8_500 }),
+      makeLoan({ id: 'y', name: 'Loan Y', principalCents: 400_000, accruedInterestCents: 10_000, annualRatePercent: 6.8, monthlyPaymentCents: 11_000 }),
+    ]
+    const laterDate = '2025-01-15'
+    const rec300Later = recommendPayments(crossoverLoans, {
+      oneTimeCents: 30_000,
+      extraMonthlyCents: 0,
+      date: laterDate,
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    }).plans['one-time']!
+
+    const laterPlan = buildHomePlan({
+      allSortedLoans: crossoverLoans,
+      includedLoans: crossoverLoans,
+      baselinePortfolio: projectPortfolio(crossoverLoans),
+      warningLoanCount: 0,
+      recommendation: rec300Later,
+      activeAmountCents: 30_000,
+      payoffTodayTotalCents: 760_000,
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    })
+    // Two weeks of interest on $4,000 @ 6.8% is $10.43 -> $110.43 unpaid interest due today
+    expect(laterPlan.why?.body).toContain('$110.43')
+    expect(laterPlan.why?.body).toContain('$189.57')
+
+    const dueTodayLoans = [
+      makeLoan({ id: 'x', name: 'Loan X', principalCents: 350_000, annualRatePercent: 6.1, monthlyPaymentCents: 5_000, nextPaymentDate: '2025-01-01' }),
+      makeLoan({ id: 'y', name: 'Loan Y', principalCents: 400_000, annualRatePercent: 6.8, monthlyPaymentCents: 30_000, nextPaymentDate: '2025-01-01' }),
+    ]
+    const recDueToday = recommendPayments(dueTodayLoans, {
+      oneTimeCents: 30_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    }).plans['one-time']!
+    const duePlan = buildHomePlan({
+      allSortedLoans: dueTodayLoans,
+      includedLoans: dueTodayLoans,
+      baselinePortfolio: projectPortfolio(dueTodayLoans),
+      warningLoanCount: 0,
+      recommendation: recDueToday,
+      activeAmountCents: 30_000,
+      payoffTodayTotalCents: 750_000,
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    })
+    expect(duePlan.why?.sameDayNotes).toHaveLength(2)
+    expect(duePlan.why?.sameDayNotes?.join(' ')).toContain('Loan X')
+    expect(duePlan.why?.sameDayNotes?.join(' ')).toContain('Loan Y')
+  })
+
+  it('handles active full payoff today with leftover cash (both multi-loan and single-loan sheet) and single-loan active cash', () => {
     const loans = [
       makeLoan({ id: 'a', name: 'Loan A', principalCents: 10_000, annualRatePercent: 6.0, monthlyPaymentCents: 5_000 }),
       makeLoan({ id: 'b', name: 'Loan B', principalCents: 15_000, annualRatePercent: 5.0, monthlyPaymentCents: 5_000 }),
@@ -337,9 +423,33 @@ describe('buildHomePlan', () => {
 
     expect(fullPayoffPlan.hero.kind).toBe('payoff-today')
     expect(fullPayoffPlan.hero.headline).toBe('Pay $250.00 to pay off both loans today')
+    expect(fullPayoffPlan.hero.subline).toContain('Saves')
     expect(fullPayoffPlan.hero.subline).toContain('$50.00 left over')
     expect(fullPayoffPlan.hero.metrics?.debtFree.value).toBe('Today')
     expect(fullPayoffPlan.why?.split?.leftoverCents).toBe(5_000)
+
+    // Single-loan full payoff also provides payoff sheet with leftover cash and servicer reminder
+    const soloFull = [makeLoan({ id: 'solo', name: 'Solo Loan', principalCents: 20_000, annualRatePercent: 6.0, monthlyPaymentCents: 5_000 })]
+    const soloFullRec = recommendPayments(soloFull, {
+      oneTimeCents: 30_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    }).plans['one-time']!
+    const soloFullPlan = buildHomePlan({
+      allSortedLoans: soloFull,
+      includedLoans: soloFull,
+      baselinePortfolio: projectPortfolio(soloFull),
+      warningLoanCount: 0,
+      recommendation: soloFullRec,
+      activeAmountCents: 30_000,
+      payoffTodayTotalCents: 20_000,
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    })
+    expect(soloFullPlan.hero.kind).toBe('payoff-today')
+    expect(soloFullPlan.hero.footer).toEqual({ kind: 'why', label: 'Payoff details today' })
+    expect(soloFullPlan.why?.split?.leftoverCents).toBe(10_000)
+    expect(soloFullPlan.why?.body).toContain('servicer')
 
     const solo = [makeLoan({ id: 'solo', name: 'Solo Loan', principalCents: 200_000, annualRatePercent: 6.0, monthlyPaymentCents: 5_000 })]
     const soloRec = recommendPayments(solo, {

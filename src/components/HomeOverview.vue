@@ -45,12 +45,12 @@ const {
 const whyOpen = ref(false)
 let whyTrigger: HTMLElement | null = null
 
-watch(() => Boolean(homePlan.value.why), (hasWhy) => {
-  if (!hasWhy) whyOpen.value = false
+watch(() => [Boolean(homePlan.value.why), Boolean(homePlan.value.hero.updating)] as const, ([hasWhy, updating]) => {
+  if (!hasWhy || updating) whyOpen.value = false
 })
 
 function openWhy(trigger: HTMLElement | null) {
-  if (!homePlan.value.why) return
+  if (!homePlan.value.why || homePlan.value.hero.updating) return
   whyTrigger = trigger
   whyOpen.value = true
 }

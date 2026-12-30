@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   modelValue: string
   activeCents: number
   error: string | null
-  disabled?: boolean
-}>(), {
-  disabled: false,
-})
+}>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: string]
@@ -48,7 +45,6 @@ function handleInput(event: Event) {
         autocomplete="off"
         placeholder="Enter amount"
         :value="modelValue"
-        :disabled="disabled"
         :aria-invalid="error ? 'true' : 'false'"
         :aria-describedby="error ? 'home-cash-error' : undefined"
         data-testid="home-cash-input"
@@ -58,7 +54,7 @@ function handleInput(event: Event) {
         type="button"
         class="clear-cash-button"
         :class="{ 'is-hidden': !hasText }"
-        :disabled="!hasText || disabled"
+        :disabled="!hasText"
         :tabindex="hasText ? 0 : -1"
         aria-label="Clear extra cash amount"
         data-testid="home-cash-clear"
@@ -80,7 +76,6 @@ function handleInput(event: Event) {
         class="preset-chip"
         :class="{ 'is-active': !error && activeCents === preset.cents }"
         :aria-pressed="!error && activeCents === preset.cents"
-        :disabled="disabled"
         :data-testid="`home-cash-chip-${preset.cents / 100}`"
         @click="emit('toggleChip', preset.cents)"
       >

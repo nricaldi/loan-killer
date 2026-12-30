@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import type { HomeHeroModel } from '../presenters/homePlan'
 import RepaymentBreakdownDialog from './RepaymentBreakdownDialog.vue'
 import SlotValue from './SlotValue.vue'
@@ -19,14 +19,19 @@ const breakdownOpen = ref(false)
 const breakdownTriggerRef = ref<HTMLButtonElement | null>(null)
 const footerTriggerRef = ref<HTMLButtonElement | null>(null)
 
-watch(() => Boolean(props.model.breakdown), (hasBreakdown) => {
-  if (!hasBreakdown) {
+// Baseline breakdown stays live during initial idle probe; active scenario breakdown pauses while a new amount settles.
+const scenarioActionsDisabled = computed(() =>
+  Boolean(props.model.updating) && (props.model.kind === 'active' || props.model.kind === 'payoff-today'),
+)
+
+watch(() => [Boolean(props.model.breakdown), scenarioActionsDisabled.value] as const, ([hasBreakdown, disabled]) => {
+  if (!hasBreakdown || disabled) {
     breakdownOpen.value = false
   }
 })
 
 function openBreakdown() {
-  if (!props.model.breakdown) return
+  if (!props.model.breakdown || scenarioActionsDisabled.value) return
   breakdownOpen.value = true
 }
 
@@ -102,6 +107,7 @@ function handleFooterClick() {
             ref="breakdownTriggerRef"
             type="button"
             class="metric-breakdown-button"
+            :disabled="scenarioActionsDisabled"
             aria-haspopup="dialog"
             data-testid="home-breakdown-trigger"
             @click="openBreakdown"
@@ -126,10 +132,15 @@ function handleFooterClick() {
     </div>
 
     <div v-if="model.footer.kind !== 'none'" class="home-hero-footer">
+      <div v-if="model.footer.kind === 'placeholder'" class="footer-placeholder" aria-hidden="true">
+        {{ model.footer.label }}
+      </div>
       <button
+        v-else
         ref="footerTriggerRef"
         class="footer-action-button"
         type="button"
+        :disabled="Boolean(model.updating) && model.footer.kind === 'why'"
         :aria-haspopup="model.footer.kind === 'why' ? 'dialog' : undefined"
         data-testid="home-hero-footer"
         @click="handleFooterClick"
@@ -139,10 +150,6 @@ function handleFooterClick() {
       </button>
     </div>
   </section>
-
-  <p v-if="model.kind !== 'empty' && model.sameDayNotice" class="same-day-notice-row" data-testid="home-same-day-notice">
-    {{ model.sameDayNotice }}
-  </p>
 
   <p v-if="model.kind !== 'empty' && model.staleNotice" class="stale-notice-row" data-testid="home-stale-notice">
     <span>{{ model.staleNotice.text }}</span>
@@ -204,6 +211,17 @@ function handleFooterClick() {
   letter-spacing: -0.025em;
   color: var(--highlight-text);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kind-unavailable .home-hero-headline,
+.kind-incomplete .home-hero-headline,
+.kind-all-hidden .home-hero-headline {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
   overflow-wrap: break-word;
 }
 
@@ -345,8 +363,23 @@ function handleFooterClick() {
   text-align: left;
 }
 
-.footer-action-button:hover {
+.footer-action-button:hover:not(:disabled) {
   background: var(--surface-muted);
+}
+
+.footer-action-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.footer-placeholder {
+  min-height: var(--size-touch-target);
+  padding: var(--space-2) var(--space-4);
+  display: flex;
+  align-items: center;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--text-muted);
 }
 
 .footer-primary {
@@ -362,13 +395,6 @@ function handleFooterClick() {
   color: var(--text-secondary);
   font-weight: 600;
   line-height: 1;
-}
-
-.same-day-notice-row {
-  margin: var(--space-2) 0 0;
-  font-size: var(--font-xs);
-  color: var(--text-secondary);
-  line-height: 1.4;
 }
 
 .stale-notice-row {
