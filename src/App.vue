@@ -155,6 +155,7 @@ const {
   goalMonth,
   displayedGoalMonth,
   noGoalPayoffMonth,
+  noGoalPending,
   fullPayoff,
   planIsActive,
   actionPlan,
@@ -619,7 +620,7 @@ async function confirmImport(mode: 'replace' | 'add') {
                 :goal-max-months="goalMaxMonths"
                 :goal-busy="goalBusy"
                 :goal-status="goalStatus"
-                :goal-disabled="!sortedLoans.length || Boolean(unavailable)"
+                :goal-disabled="!sortedLoans.length || Boolean(unavailable) || noGoalPending"
                 :has-full-payoff-quote="hasFullPayoffQuote"
                 :full-payoff-total-cents="fullPayoff?.totalCents ?? null"
                 :errors="errors"
