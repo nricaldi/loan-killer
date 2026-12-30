@@ -23,10 +23,10 @@ function makeLoan(overrides: Partial<LoanRecord> & { id: string; name: string })
 }
 
 describe('buildPlanWhyModel', () => {
-  it('explains highest-rate Auto winner with runner-up comparison for both one-time and monthly plans', () => {
-    const high = makeLoan({ id: 'h', name: 'Direct Loan 01', principalCents: 1_240_000, annualRatePercent: 6.8, monthlyPaymentCents: 14_500 })
-    const low = makeLoan({ id: 'l', name: 'Direct Loan 02', principalCents: 680_000, annualRatePercent: 5.5, monthlyPaymentCents: 8_000 })
-    const loans = [high, low]
+  it('explains highest-rate Auto winner with runner-up comparison even when lower-rate loan sorts first by ID (S8)', () => {
+    const lowFirstById = makeLoan({ id: 'a-low', name: 'Direct Loan 02', principalCents: 680_000, annualRatePercent: 5.5, monthlyPaymentCents: 8_000 })
+    const highSecondById = makeLoan({ id: 'b-high', name: 'Direct Loan 01', principalCents: 1_240_000, annualRatePercent: 6.8, monthlyPaymentCents: 14_500 })
+    const loans = [lowFirstById, highSecondById]
     const baseline = projectPortfolio(loans)!
 
     const monthlyRec = recommendPayments(loans, {

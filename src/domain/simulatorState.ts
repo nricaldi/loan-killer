@@ -975,19 +975,23 @@ export function reduceSimulator(
 
     case 'GoalCleared': {
       const wasGoalBusy = state.goalSearch.status === 'searching'
+      const hadGoalError = state.goalSearch.status === 'failed'
       const hadGoal = state.goalMonth !== ''
         || state.acceptedGoal !== null
         || state.mode.kind === 'full-payoff-goal'
 
-      if (!hadGoal && !wasGoalBusy) {
+      if (!hadGoal && !wasGoalBusy && !hadGoalError) {
         return { state, effects: [] }
       }
 
       const canceled = cancelGoalState(state, true)
       const effects: SimulatorEffect[] = [...canceled.effects]
 
-      // If only a pending goal search was running over manual amounts, restore those manual amounts untouched.
+      // If no goal was accepted, only clear the pending/failed search while preserving manual amounts.
       if (!hadGoal) {
+        if (!wasGoalBusy) {
+          return { state: canceled.state, effects }
+        }
         const restored = restoreComparisonAfterGoalAbort(canceled.state, context)
         return { state: restored.state, effects: [...effects, ...restored.effects] }
       }

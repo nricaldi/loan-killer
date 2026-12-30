@@ -2,11 +2,11 @@ import { computed, shallowRef, watch } from 'vue'
 import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import { today } from '../domain/dates'
 import { oneTimePaymentAvailability, type PlanPreferences } from '../domain/oneTimePayment'
-import { effectivePreferences } from '../domain/paymentRecommendations'
+import { effectivePreferences, recommendPayments } from '../domain/paymentRecommendations'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
 import { paymentWarning } from '../domain/paymentWarning'
 import { projectPortfolio, type LoanRecord, type PortfolioProjection } from '../domain/portfolio'
-import { projectRecurringSummary, type RecurringExtraEvent, type RecurringPolicy } from '../domain/recurringPayments'
+import type { RecurringExtraEvent } from '../domain/recurringPayments'
 import {
   createSimulatorState,
   disabledCents,
@@ -223,25 +223,24 @@ export function usePaymentSimulator(
   )
   const noGoalPayoffMonth = computed(() => {
     const currentLoans = loans()
+    if (!currentLoans.length) return ''
     const oneTimeCents = enteredOneTimeCents.value ?? 0
-    if (oneTimeCents > 0) {
-      const oneTimeScenario = activeRecommendation.value?.result.scenarios.find(s => s.id === 'one-time')
-      if (oneTimeScenario?.portfolio.projection.status === 'paid-off') {
-        return oneTimeScenario.portfolio.projection.payoffDate.slice(0, 7)
-      }
-    }
     const effPrefs = effectivePreferences(state.value.preferences, currentLoans)
-    if (effPrefs.rollFreedMinimums && currentLoans.length >= 2) {
-      const policy: RecurringPolicy = activeRecommendation.value?.option.recurringPolicy
-        ?? (effPrefs.strategy.kind === 'auto' ? { kind: 'highest-rate' } : effPrefs.strategy)
-      const rolloverOnly = projectRecurringSummary(currentLoans, {
-        extraMonthlyCents: 0,
-        extraPayments: [],
-        policy,
-        rollFreedMinimums: true,
-      })
-      if (rolloverOnly?.status === 'paid-off' && rolloverOnly.payoffDate) {
-        return rolloverOnly.payoffDate.slice(0, 7)
+    const needsNoGoalRec = oneTimeCents > 0 || (effPrefs.rollFreedMinimums && currentLoans.length >= 2)
+    if (needsNoGoalRec && !unavailable.value) {
+      try {
+        const rec = recommendPayments(currentLoans, {
+          date: state.value.paymentDate,
+          oneTimeCents,
+          extraMonthlyCents: 0,
+          preferences: effPrefs,
+        })
+        const plan = oneTimeCents > 0 ? rec.plans['one-time'] : rec.plans.monthly
+        if (plan?.option.payoffDate) {
+          return plan.option.payoffDate.slice(0, 7)
+        }
+      } catch {
+        // Fall through to baseline projection if one-time payment is unavailable.
       }
     }
     const baseline = baselinePortfolio.value?.projection

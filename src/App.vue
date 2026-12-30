@@ -168,8 +168,24 @@ const hasActiveVisualPlan = computed(() => Boolean(activePortfolio.value) && (pl
 const nextScheduledPayment = computed<{ date: string; amountCents: number } | null>(() => {
   const active = activePortfolio.value ?? baselinePortfolio.value
   if (!active || active.projection.status !== 'paid-off') return null
-  const next = active.projection.schedule.find(p => p.date > active.balanceDate)
-  return next ? { date: next.date, amountCents: next.paymentCents } : null
+  let earliestDate: string | null = null
+  for (const { projection } of active.loans) {
+    for (const entry of projection.schedule) {
+      if (entry.kind === 'extra') continue
+      if (earliestDate === null || entry.date < earliestDate) earliestDate = entry.date
+      break
+    }
+  }
+  if (!earliestDate) return null
+  let amountCents = 0
+  for (const { projection } of active.loans) {
+    for (const entry of projection.schedule) {
+      if (entry.kind === 'extra') continue
+      if (entry.date === earliestDate) amountCents += entry.paymentCents
+      else if (entry.date > earliestDate) break
+    }
+  }
+  return amountCents > 0 ? { date: earliestDate, amountCents } : null
 })
 
 const planWhy = computed(() => buildPlanWhyModel({

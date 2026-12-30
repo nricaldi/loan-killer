@@ -911,11 +911,17 @@ describe('simulatorState reducer', () => {
     expect(clearedFull.state.cards.find(c => c.kind === 'one-time')?.amount).toBe('200')
     expect(clearedFull.state.cards.find(c => c.kind === 'monthly')?.amount).toBe('0')
 
-    // GoalCleared without an active goal preserves manual monthly amounts (S2)
+    // GoalCleared without an active goal preserves manual monthly amounts and clears failed goal errors (S2, S7)
     t = step(clearedFull.state, { type: 'AmountEdited', cardId: 2, value: '75', source: 'nudge' }, loans)
     state = settleComparison(t.state, t.effects, loans)
     const noopClear = step(state, { type: 'GoalCleared' }, loans)
     expect(noopClear.state.cards.find(c => c.kind === 'monthly')?.amount).toBe('75')
     expect(noopClear.effects).toEqual([])
+
+    const failed = step(state, { type: 'GoalError', message: 'Try a later month.' }, loans)
+    expect(selectGoalStatus(failed.state)).toBe('Try a later month.')
+    const clearedErr = step(failed.state, { type: 'GoalCleared' }, loans)
+    expect(selectGoalStatus(clearedErr.state)).toBe('')
+    expect(clearedErr.state.cards.find(c => c.kind === 'monthly')?.amount).toBe('75')
   })
 })

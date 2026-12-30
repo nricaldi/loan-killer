@@ -97,13 +97,19 @@ function findRunnerUpOption(
     .filter((option) => option.interestCents !== null && option.allocationHash !== recommendation.option.allocationHash)
     .sort(compareOptionRank)
 
+  const winnerPolicyKind = recommendation.option.recurringPolicy?.kind
   for (const candidate of candidates) {
     const targetId = optionTargetLoanId(candidate, isMonthlyOnly)
     if (targetId && targetId !== winnerLoanId) {
       return { option: candidate, comparatorLoanId: targetId, comparatorLabel: null }
     }
-    if (isMonthlyOnly && candidate.recurringPolicy?.kind === 'smallest-balance') {
-      return { option: candidate, comparatorLoanId: null, comparatorLabel: 'Smallest balance first' }
+    if (isMonthlyOnly && candidate.recurringPolicy?.kind && candidate.recurringPolicy.kind !== winnerPolicyKind) {
+      if (candidate.recurringPolicy.kind === 'smallest-balance') {
+        return { option: candidate, comparatorLoanId: null, comparatorLabel: 'Smallest balance first' }
+      }
+      if (candidate.recurringPolicy.kind === 'highest-rate') {
+        return { option: candidate, comparatorLoanId: null, comparatorLabel: 'Highest rate first' }
+      }
     }
   }
   return null
@@ -337,8 +343,12 @@ export function buildPlanWhyModel(params: {
     )
   }
 
-  const winnerLoan = loanById.get(recommendation.option.loanId)
-    ?? (recommendation.firstMonthlyPayments[0] ? loanById.get(recommendation.firstMonthlyPayments[0].loanId) : undefined)
+  const isMonthlyOnly = oneTimeCents === 0 && monthlyCents > 0
+  const monthlyTargetId = recommendation.firstMonthlyPayments[0]?.loanId
+    ?? (recommendation.option.recurringPolicy?.kind === 'target-loan' ? recommendation.option.recurringPolicy.loanId : undefined)
+  const winnerLoan = (isMonthlyOnly && monthlyTargetId ? loanById.get(monthlyTargetId) : undefined)
+    ?? loanById.get(recommendation.option.loanId)
+    ?? (monthlyTargetId ? loanById.get(monthlyTargetId) : undefined)
     ?? includedLoans[0]!
   const winnerName = formatLoanName(winnerLoan, ordinals)
   const comparisonHeading = oneTimeCents > 0 && monthlyCents > 0
@@ -351,7 +361,11 @@ export function buildPlanWhyModel(params: {
 
   // 3. Manual strategy vs Auto
   if (explanation?.kind === 'manual-vs-auto') {
-    const autoLoanId = recommendation.autoBenchmark?.option.loanId
+    const autoOpt = recommendation.autoBenchmark?.option
+    const autoLoanId = isMonthlyOnly
+      ? (recommendation.autoBenchmark?.firstMonthlyPayments[0]?.loanId
+          ?? (autoOpt?.recurringPolicy?.kind === 'target-loan' ? autoOpt.recurringPolicy.loanId : autoOpt?.loanId))
+      : autoOpt?.loanId
     const autoLoan = autoLoanId ? loanById.get(autoLoanId) : undefined
     const autoName = autoLoan ? formatLoanName(autoLoan, ordinals) : null
     return attachNotes(
@@ -369,7 +383,6 @@ export function buildPlanWhyModel(params: {
   }
 
   // 5. Standard Auto winner (highest rate or single loan)
-  const isMonthlyOnly = oneTimeCents === 0 && monthlyCents > 0
   const runnerUpMatch = findRunnerUpOption(recommendation, winnerLoan.id, isMonthlyOnly)
   const runnerUp = runnerUpMatch?.option ?? null
   const runnerUpLoan = runnerUpMatch?.comparatorLoanId ? loanById.get(runnerUpMatch.comparatorLoanId) : undefined
