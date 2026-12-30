@@ -319,6 +319,143 @@ function formatHigherRateWhy(
   }
 }
 
+export function buildPlanWhyModel(params: {
+  includedLoans: readonly LoanRecord[]
+  baselinePortfolio: PortfolioProjection | null
+  recommendation: PaymentRecommendation | null
+  ordinals: Record<string, number>
+  explanation: ReturnType<typeof explainRecommendationChoice>
+}): HomeWhyModel | null {
+  const { includedLoans, baselinePortfolio, recommendation, ordinals, explanation } = params
+  if (!baselinePortfolio || !recommendation || includedLoans.length === 0) {
+    return null
+  }
+
+  const loanById = new Map(includedLoans.map((loan) => [loan.id, loan]))
+  const recBaselineProj = recommendation.result.oneTime.baseline.projection
+  const baselineInterestCents = recBaselineProj.status === 'paid-off'
+    ? recBaselineProj.remainingInterestCents
+    : null
+  const oneTimeCents = recommendation.result.request.oneTimeCents
+  const monthlyCents = recommendation.result.request.extraMonthlyCents
+  const rollFreed = recommendation.preferences.rollFreedMinimums
+  const sameDayNotes = buildSameDayNotes(recommendation, loanById, ordinals)
+  const attachNotes = (model: HomeWhyModel): HomeWhyModel =>
+    sameDayNotes.length > 0 ? { ...model, sameDayNotes } : model
+
+  // 1. Multi-loan one-time spillover or full payoff today
+  const oneTimeAllocs = recommendation.oneTimePlan.allocations
+  if (oneTimeCents > 0 && (recommendation.oneTimePlan.allPaidOffToday || oneTimeAllocs.length > 1)) {
+    const items = oneTimeAllocs.map((alloc) => ({
+      loanId: alloc.loanId,
+      loanName: formatLoanName({ id: alloc.loanId, name: loanById.get(alloc.loanId)?.name ?? alloc.loanName }, ordinals),
+      amountCents: alloc.appliedCents,
+      paidOff: alloc.paidOff,
+    }))
+    const leftoverCents = recommendation.oneTimePlan.unusedCents
+    return attachNotes({
+      title: recommendation.oneTimePlan.allPaidOffToday ? 'Pays off all loans today' : 'How your payment splits',
+      body: recommendation.oneTimePlan.allPaidOffToday
+        ? `Your ${formatHomeCashLabel(oneTimeCents)} payment covers every remaining balance today so no future interest accrues.`
+        : `Your ${formatHomeCashLabel(oneTimeCents)} payment pays off your top priority loan and sends the remainder to the next best loan automatically.`,
+      comparison: null,
+      split: {
+        heading: 'Today’s payment breakdown',
+        items,
+        leftoverCents,
+      },
+    })
+  }
+
+  // 2. Counter-intuitive lower-rate-beats-higher-rate explanation
+  if (explanation?.kind === 'lower-rate-beats-higher-rate') {
+    const amountLabel = oneTimeCents > 0
+      ? formatHomeCashLabel(oneTimeCents)
+      : `${formatHomeCashLabel(monthlyCents)}/mo`
+    const heading = oneTimeCents > 0 && monthlyCents > 0
+      ? 'With your current plan'
+      : oneTimeCents > 0
+        ? `With ${formatHomeCashLabel(oneTimeCents)} extra today`
+        : `With +${formatHomeCashLabel(monthlyCents)}/mo extra`
+    return attachNotes(
+      formatHigherRateWhy(explanation, ordinals, loanById, baselineInterestCents, amountLabel, heading),
+    )
+  }
+
+  const winnerLoan = loanById.get(recommendation.option.loanId)
+    ?? (recommendation.firstMonthlyPayments[0] ? loanById.get(recommendation.firstMonthlyPayments[0].loanId) : undefined)
+    ?? includedLoans[0]!
+  const winnerName = formatLoanName(winnerLoan, ordinals)
+  const comparisonHeading = oneTimeCents > 0 && monthlyCents > 0
+    ? 'With your current plan'
+    : oneTimeCents > 0
+      ? `With ${formatHomeCashLabel(oneTimeCents)} extra today`
+      : monthlyCents > 0
+        ? `With +${formatHomeCashLabel(monthlyCents)}/mo extra`
+        : 'With rollover enabled'
+
+  // 3. Manual strategy vs Auto
+  if (explanation?.kind === 'manual-vs-auto') {
+    const autoLoanId = recommendation.autoBenchmark?.option.loanId
+    const autoLoan = autoLoanId ? loanById.get(autoLoanId) : undefined
+    const autoName = autoLoan ? formatLoanName(autoLoan, ordinals) : null
+    const manual = formatManualWhy(explanation, winnerName, autoName, baselineInterestCents, comparisonHeading)
+    return attachNotes({
+      ...manual,
+      body: manual.body.replaceAll(' in Explore', ' in Strategy'),
+    })
+  }
+
+  // 4. Rollover-only (no extra cash or monthly extra)
+  if (oneTimeCents === 0 && monthlyCents === 0 && rollFreed) {
+    return attachNotes({
+      title: 'How rollover works',
+      body: 'You keep paying your same monthly total as each loan finishes, automatically redirecting freed minimums toward your remaining loans to cut total interest.',
+      comparison: null,
+    })
+  }
+
+  // 5. Standard Auto winner (highest rate or single loan)
+  const runnerUp = findRunnerUpOption(recommendation)
+  const runnerUpLoan = runnerUp ? loanById.get(runnerUp.loanId) : undefined
+  const runnerUpName = runnerUpLoan ? formatLoanName(runnerUpLoan, ordinals) : (runnerUp?.loanName ?? null)
+
+  let comparison: HomeWhyComparison | null = null
+  if (
+    baselineInterestCents !== null
+    && recommendation.option.interestCents !== null
+    && runnerUp?.interestCents != null
+    && runnerUpName
+  ) {
+    const winnerSavingsCents = clampInterestSavingsCents(baselineInterestCents - recommendation.option.interestCents)
+    const runnerUpSavingsCents = clampInterestSavingsCents(baselineInterestCents - runnerUp.interestCents)
+    const diffCents = Math.max(0, winnerSavingsCents - runnerUpSavingsCents)
+    comparison = {
+      heading: comparisonHeading,
+      winnerName,
+      winnerSavingsCents,
+      comparatorName: runnerUpName,
+      comparatorSavingsCents: runnerUpSavingsCents,
+      summary: diffCents > 0
+        ? `Choosing ${winnerName} saves another ${money(diffCents)}.`
+        : 'Both loans save the exact same amount with this plan.',
+    }
+  }
+
+  const isHighestRate = includedLoans.every((loan) => winnerLoan.annualRatePercent >= loan.annualRatePercent)
+  const body = includedLoans.length === 1
+    ? `Every extra dollar reduces ${winnerName}’s ${winnerLoan.annualRatePercent}% balance right away, cutting future daily interest and finishing sooner.`
+    : isHighestRate
+      ? `${winnerName} has your highest interest rate (${winnerLoan.annualRatePercent}%) and stays open on minimum payments, so every extra dollar reduces the most future interest.`
+      : `Putting extra money toward ${winnerName} (${winnerLoan.annualRatePercent}%) saves the most total interest across your loans.`
+
+  return attachNotes({
+    title: `Why ${winnerName}?`,
+    body,
+    comparison,
+  })
+}
+
 export function buildExploreWhyModel(params: {
   includedLoans: readonly LoanRecord[]
   baselinePortfolio: PortfolioProjection | null

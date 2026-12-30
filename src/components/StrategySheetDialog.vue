@@ -199,8 +199,8 @@ onBeforeUnmount(() => {
             <label class="strategy-option-label">
               <input v-model="draftKind" type="radio" name="plan-strategy" value="auto" />
               <span class="option-copy">
-                <span class="option-title">Auto</span>
-                <span class="option-desc">Compare plans to find the lowest projected interest.</span>
+                <span class="option-title">Auto (Recommended)</span>
+                <span class="option-desc">Automatically picks the loan that saves the most interest.</span>
               </span>
             </label>
           </div>

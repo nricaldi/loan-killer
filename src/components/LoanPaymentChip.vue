@@ -10,7 +10,7 @@ import type { CanonicalLoanAllocation } from '../presenters/actionPlan'
 const props = defineProps<{
   loan: LoanRecord
   projection?: Projection
-  hidden?: boolean
+  hasActivePlan?: boolean
   ordinal?: number
   highlighted?: boolean
   isTarget?: boolean
@@ -29,7 +29,10 @@ const statusSummary = computed(() => {
     return resolvedProjection.value.status === 'insufficient-payment' ? 'Minimum won’t pay off' : 'Over 100 yrs'
   }
   if (resolvedProjection.value.status === 'paid-off') {
-    return `Ends ${formatDate(resolvedProjection.value.payoffDate, true)} at min`
+    const endDate = resolvedProjection.value.payoffDate <= props.loan.balanceDate
+      ? 'Today'
+      : formatDate(resolvedProjection.value.payoffDate, true)
+    return props.hasActivePlan ? `Ends ${endDate}` : `Ends ${endDate} at min`
   }
   return ''
 })
@@ -37,7 +40,10 @@ const statusSummary = computed(() => {
 const accessibleStatusSummary = computed(() => {
   if (minimumWarning.value) return statusSummary.value
   if (resolvedProjection.value.status === 'paid-off') {
-    return `Ends ${formatDate(resolvedProjection.value.payoffDate, true)} at minimum`
+    const endDate = resolvedProjection.value.payoffDate <= props.loan.balanceDate
+      ? 'Today'
+      : formatDate(resolvedProjection.value.payoffDate, true)
+    return props.hasActivePlan ? `Ends ${endDate}` : `Ends ${endDate} at minimum`
   }
   return null
 })
@@ -50,7 +56,6 @@ const freshnessBadge = computed(() => {
 const accessibleLabel = computed(() => {
   const parts = [
     `Edit ${formattedName.value}`,
-    props.hidden ? 'Excluded from plan' : null,
     `${money(balanceCents.value)} balance`,
     `${props.loan.annualRatePercent}% APR`,
     `${money(props.loan.monthlyPaymentCents)} per month minimum`,
@@ -67,7 +72,7 @@ const accessibleLabel = computed(() => {
   <button
     type="button"
     class="loan-chip"
-    :class="{ hidden, 'is-target': isTarget, highlighted, 'has-warning': !!minimumWarning }"
+    :class="{ 'is-target': isTarget, highlighted, 'has-warning': !!minimumWarning }"
     :data-chip-id="loan.id"
     :data-loan-heading="loan.id"
     :aria-label="accessibleLabel"
@@ -76,7 +81,6 @@ const accessibleLabel = computed(() => {
     <span class="chip-row-top">
       <span class="chip-title">
         <span class="loan-name">{{ loan.name }}<span v-if="ordinal" class="loan-ordinal"> #{{ ordinal }}</span></span>
-        <span v-if="hidden" class="hidden-badge">Excluded</span>
       </span>
       <span class="chip-balance"><strong>{{ money(balanceCents) }}</strong></span>
     </span>

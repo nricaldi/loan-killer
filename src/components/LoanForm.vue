@@ -20,13 +20,11 @@ const props = defineProps<{
   fromExample?: boolean
   currentDate?: string
   freshness?: LoanFreshness | null
-  isHidden?: boolean
 }>()
 const emit = defineEmits<{
   submit: [loan: Loan, addAnother: boolean]
   example: []
   cancel: []
-  toggleHidden: []
   remove: []
 }>()
 
@@ -540,17 +538,8 @@ async function cancelRemoval() {
         <button class="text-button" type="button" @click="emit('cancel')">Cancel</button>
       </div>
 
-      <div v-if="initialLoan" class="loan-management">
+      <div v-if="initialLoan && !confirmingRemoval" class="loan-management">
         <button
-          class="manage-button"
-          type="button"
-          data-testid="toggle-loan-hidden"
-          @click="emit('toggleHidden')"
-        >
-          {{ isHidden ? 'Include in plan' : 'Exclude from plan' }}
-        </button>
-        <button
-          v-if="!confirmingRemoval"
           class="manage-button danger"
           type="button"
           data-testid="request-remove-loan"
