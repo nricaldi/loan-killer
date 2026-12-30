@@ -1,22 +1,26 @@
-import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
+import { parseMoney } from '../domain/loanForm'
 import { oneTimePaymentAvailability, type PlanPreferences } from '../domain/oneTimePayment'
 import { effectivePreferences, type PaymentRecommendation } from '../domain/paymentRecommendations'
 import { payoffToday } from '../domain/payoffToday'
-import { loanTermsKey, projectPortfolio, type LoanRecord } from '../domain/portfolio'
 import { paymentWarning } from '../domain/paymentWarning'
+import { loanTermsKey, projectPortfolio, type LoanRecord } from '../domain/portfolio'
 import { buildHomePlan, IDLE_HOME_PROBE_CENTS } from '../presenters/homePlan'
-import { usePaymentComparison } from './usePaymentComparison'
+import { usePaymentComparison, type ComparisonScheduleMode } from './usePaymentComparison'
+
+const MAX_CACHE_ENTRIES = 16
 
 function buildCacheKey(
   loans: readonly LoanRecord[],
   date: string,
+  amountCents: number,
   preferences: PlanPreferences,
 ): string {
   const strat = preferences.strategy.kind === 'target-loan'
     ? `target:${preferences.strategy.loanId}`
     : preferences.strategy.kind
-  return `${date}#${strat}#${preferences.rollFreedMinimums ? 1 : 0}#${loanTermsKey(loans)}`
+  return `${date}#${amountCents}#${strat}#${preferences.rollFreedMinimums ? 1 : 0}#${loanTermsKey(loans)}`
 }
 
 export interface UseHomeRecommendationOptions {
@@ -32,9 +36,26 @@ export function useHomeRecommendation(
 ) {
   const comparison = usePaymentComparison()
   const recommendation = shallowRef<PaymentRecommendation | null>(null)
+  const settledWasActive = shallowRef(false)
   const isUpdating = shallowRef(false)
-  let lastKey = ''
-  let lastCachedRecommendation: PaymentRecommendation | null = null
+  const cashInput = ref('')
+  const nextScheduleMode = ref<ComparisonScheduleMode>('immediate')
+  const cache = new Map<string, PaymentRecommendation>()
+
+  const parsedInput = computed(() => {
+    const trimmed = cashInput.value.trim()
+    if (!trimmed) {
+      return { valid: true, cents: 0, error: null as string | null }
+    }
+    const cents = parseMoney(trimmed)
+    if (cents === null) {
+      return { valid: false, cents: 0, error: 'Enter a dollar amount between $0 and $10,000,000.' }
+    }
+    return { valid: true, cents, error: null as string | null }
+  })
+
+  const inputError = computed(() => parsedInput.value.error)
+  const enteredCents = computed(() => (parsedInput.value.valid ? parsedInput.value.cents : 0))
 
   const baselinePortfolio = computed(() => projectPortfolio(includedLoans()))
   const warningLoanCount = computed(() =>
@@ -58,27 +79,60 @@ export function useHomeRecommendation(
 
   const effectivePrefs = computed(() => effectivePreferences(preferences(), includedLoans()))
 
-  watch(
-    () => [includedLoans(), currentDate(), effectivePrefs.value, baselinePortfolio.value, unavailableMessage.value, payoffTodayTotalCents.value] as const,
-    ([loans, date, prefs, baseline, unavailable, payoffCents]) => {
-      const canProbe = loans.length >= 2
-        && baseline?.projection.status === 'paid-off'
-        && !unavailable
-        && (payoffCents === null || payoffCents > IDLE_HOME_PROBE_CENTS)
+  function setCached(key: string, value: PaymentRecommendation) {
+    if (cache.has(key)) cache.delete(key)
+    cache.set(key, value)
+    if (cache.size > MAX_CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value
+      if (oldest !== undefined) cache.delete(oldest)
+    }
+  }
 
-      if (!canProbe) {
+  watch(
+    () => [
+      includedLoans(),
+      currentDate(),
+      effectivePrefs.value,
+      baselinePortfolio.value,
+      unavailableMessage.value,
+      payoffTodayTotalCents.value,
+      parsedInput.value.valid,
+      enteredCents.value,
+    ] as const,
+    ([loans, date, prefs, baseline, unavailable, payoffCents, inputValid, cashCents]) => {
+      const mode = nextScheduleMode.value
+      nextScheduleMode.value = 'immediate'
+
+      if (!inputValid) {
         comparison.cancel()
-        recommendation.value = null
         isUpdating.value = false
-        lastKey = ''
-        lastCachedRecommendation = null
         return
       }
 
-      const key = buildCacheKey(loans, date, prefs)
-      if (key === lastKey && lastCachedRecommendation) {
+      const isActiveCash = cashCents > 0
+      const targetAmountCents = isActiveCash ? cashCents : IDLE_HOME_PROBE_CENTS
+
+      const canRun = isActiveCash
+        ? loans.length >= 1 && !unavailable
+        : loans.length >= 2
+          && baseline?.projection.status === 'paid-off'
+          && !unavailable
+          && (payoffCents === null || payoffCents > IDLE_HOME_PROBE_CENTS)
+
+      if (!canRun) {
         comparison.cancel()
-        recommendation.value = lastCachedRecommendation
+        recommendation.value = null
+        settledWasActive.value = false
+        isUpdating.value = false
+        return
+      }
+
+      const key = buildCacheKey(loans, date, targetAmountCents, prefs)
+      const cached = cache.get(key)
+      if (cached) {
+        comparison.cancel()
+        recommendation.value = cached
+        settledWasActive.value = isActiveCash
         isUpdating.value = false
         return
       }
@@ -87,30 +141,55 @@ export function useHomeRecommendation(
       comparison.schedule({
         loans: [...loans],
         request: {
-          oneTimeCents: IDLE_HOME_PROBE_CENTS,
+          oneTimeCents: targetAmountCents,
           extraMonthlyCents: 0,
           date,
           preferences: prefs,
         },
         onSuccess: (recommendations) => {
           const next = recommendations.plans['one-time'] ?? null
-          lastKey = key
-          lastCachedRecommendation = next
+          if (next) setCached(key, next)
           recommendation.value = next
+          settledWasActive.value = isActiveCash && next !== null
           isUpdating.value = false
         },
         onError: () => {
           recommendation.value = null
+          settledWasActive.value = false
           isUpdating.value = false
         },
-      }, 'immediate')
+      }, mode)
     },
     { immediate: true },
   )
 
+  function setCashInput(value: string, mode: ComparisonScheduleMode = 'debounced') {
+    nextScheduleMode.value = mode
+    cashInput.value = value
+  }
+
+  function toggleChip(amountCents: number) {
+    if (enteredCents.value === amountCents && parsedInput.value.valid) {
+      clearCash()
+      return
+    }
+    const dollars = amountCents % 100 === 0 ? String(amountCents / 100) : (amountCents / 100).toFixed(2)
+    setCashInput(dollars, 'immediate')
+  }
+
+  function clearCash() {
+    setCashInput('', 'immediate')
+  }
+
   onBeforeUnmount(() => {
     comparison.dispose()
   })
+
+  const displayedActiveAmountCents = computed(() =>
+    settledWasActive.value && recommendation.value
+      ? recommendation.value.result.request.oneTimeCents
+      : 0,
+  )
 
   const homePlan = computed(() => buildHomePlan({
     allSortedLoans: allLoans(),
@@ -118,6 +197,7 @@ export function useHomeRecommendation(
     baselinePortfolio: baselinePortfolio.value,
     warningLoanCount: warningLoanCount.value,
     recommendation: recommendation.value,
+    activeAmountCents: displayedActiveAmountCents.value,
     payoffTodayTotalCents: payoffTodayTotalCents.value,
     unavailableMessage: unavailableMessage.value,
     isUpdating: isUpdating.value,
@@ -129,5 +209,11 @@ export function useHomeRecommendation(
     homePlan,
     baselinePortfolio,
     isUpdating,
+    cashInput,
+    enteredCents,
+    inputError,
+    setCashInput,
+    toggleChip,
+    clearCash,
   }
 }

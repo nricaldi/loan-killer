@@ -204,4 +204,163 @@ describe('buildHomePlan', () => {
     expect(incompletePlan.hero.footer.kind).toBe('review-minimums')
     expect(incompletePlan.why).toBeNull()
   })
+
+  it('builds active $300 A2-1 hero with exact savings, earlier payoff date, and updated Why comparison', () => {
+    const loans = [
+      makeLoan({ id: 'x', name: 'Loan X', principalCents: 350_000, annualRatePercent: 6.1, monthlyPaymentCents: 5_000 }),
+      makeLoan({ id: 'y', name: 'Loan Y', principalCents: 400_000, annualRatePercent: 6.8, monthlyPaymentCents: 30_000 }),
+    ]
+    const baseline = projectPortfolio(loans)!
+    const rec = recommendPayments(loans, {
+      oneTimeCents: 30_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    }).plans['one-time']!
+
+    const plan = buildHomePlan({
+      allSortedLoans: loans,
+      includedLoans: loans,
+      baselinePortfolio: baseline,
+      warningLoanCount: 0,
+      recommendation: rec,
+      activeAmountCents: 30_000,
+      payoffTodayTotalCents: 750_000,
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    })
+
+    expect(plan.hero.kind).toBe('active')
+    expect(plan.hero.headline).toBe('Send $300 to Loan X')
+    expect(plan.hero.subline).toBe('Saves $156.20 in interest')
+    expect(plan.hero.sublineTone).toBe('savings')
+    expect(plan.hero.metrics?.debtFree.value).toBe('Jul 2031')
+    expect(plan.hero.metrics?.debtFree.caption).toContain('sooner')
+    expect(plan.hero.metrics?.debtFree.captionTone).toBe('savings')
+    expect(plan.hero.metrics?.totalToRepay.caption).toBe('View breakdown')
+    expect(plan.hero.breakdown?.savingsSummary).toContain('$156.20')
+    expect(plan.why?.comparison?.heading).toBe('With $300 extra today')
+    expect(plan.why?.comparison?.winnerSavingsCents).toBe(15_620)
+    expect(plan.why?.comparison?.comparatorSavingsCents).toBe(2_427)
+  })
+
+  it('flips from Loan X at $100 to Loan Y at $300 in the unpaid-interest crossover with plain English copy', () => {
+    const loans = [
+      makeLoan({ id: 'x', name: 'Loan X', principalCents: 350_000, annualRatePercent: 6.1, monthlyPaymentCents: 8_500 }),
+      makeLoan({ id: 'y', name: 'Loan Y', principalCents: 400_000, accruedInterestCents: 10_000, annualRatePercent: 6.8, monthlyPaymentCents: 11_000 }),
+    ]
+    const baseline = projectPortfolio(loans)!
+    const rec300 = recommendPayments(loans, {
+      oneTimeCents: 30_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    }).plans['one-time']!
+
+    const plan = buildHomePlan({
+      allSortedLoans: loans,
+      includedLoans: loans,
+      baselinePortfolio: baseline,
+      warningLoanCount: 0,
+      recommendation: rec300,
+      activeAmountCents: 30_000,
+      payoffTodayTotalCents: 760_000,
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    })
+
+    expect(plan.hero.headline).toBe('Send $300 to Loan Y')
+    expect(plan.hero.subline).toBe('Saves $76.80 in interest')
+    expect(plan.why?.body).toContain('unpaid interest')
+    expect(plan.why?.body.toLowerCase()).not.toContain('accrued')
+    expect(plan.why?.comparison?.winnerName).toBe('Loan Y')
+    expect(plan.why?.comparison?.winnerSavingsCents).toBe(7_680)
+    expect(plan.why?.comparison?.comparatorSavingsCents).toBe(7_616)
+  })
+
+  it('builds ordered 2-loan spillover instructions and split sheet when $300 pays off Loan A and spills into Loan B', () => {
+    const loans = [
+      makeLoan({ id: 'a', name: 'Loan A', principalCents: 7_842, annualRatePercent: 18.0, monthlyPaymentCents: 300 }),
+      makeLoan({ id: 'b', name: 'Loan B', principalCents: 540_000, annualRatePercent: 5.0, monthlyPaymentCents: 10_000 }),
+    ]
+    const baseline = projectPortfolio(loans)!
+    const rec = recommendPayments(loans, {
+      oneTimeCents: 30_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    }).plans['one-time']!
+
+    const plan = buildHomePlan({
+      allSortedLoans: loans,
+      includedLoans: loans,
+      baselinePortfolio: baseline,
+      warningLoanCount: 0,
+      recommendation: rec,
+      activeAmountCents: 30_000,
+      payoffTodayTotalCents: 547_842,
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    })
+
+    expect(plan.hero.kind).toBe('active')
+    expect(plan.hero.headline).toBe('Split $300 across 2 loans')
+    expect(plan.hero.subline).toBe('Loan A $78.42 (paid off) · Loan B $221.58')
+    expect(plan.hero.footer).toEqual({ kind: 'why', label: 'How to split $300' })
+    expect(plan.why?.split?.items).toEqual([
+      { loanId: 'a', loanName: 'Loan A', amountCents: 7_842, paidOff: true },
+      { loanId: 'b', loanName: 'Loan B', amountCents: 22_158, paidOff: false },
+    ])
+    expect(plan.why?.split?.summary).toContain('Saves')
+  })
+
+  it('handles active full payoff today with leftover cash and single-loan active cash', () => {
+    const loans = [
+      makeLoan({ id: 'a', name: 'Loan A', principalCents: 10_000, annualRatePercent: 6.0, monthlyPaymentCents: 5_000 }),
+      makeLoan({ id: 'b', name: 'Loan B', principalCents: 15_000, annualRatePercent: 5.0, monthlyPaymentCents: 5_000 }),
+    ]
+    const baseline = projectPortfolio(loans)!
+    const rec = recommendPayments(loans, {
+      oneTimeCents: 30_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    }).plans['one-time']!
+
+    const fullPayoffPlan = buildHomePlan({
+      allSortedLoans: loans,
+      includedLoans: loans,
+      baselinePortfolio: baseline,
+      warningLoanCount: 0,
+      recommendation: rec,
+      activeAmountCents: 30_000,
+      payoffTodayTotalCents: 25_000,
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    })
+
+    expect(fullPayoffPlan.hero.kind).toBe('payoff-today')
+    expect(fullPayoffPlan.hero.headline).toBe('Pay $250.00 to pay off both loans today')
+    expect(fullPayoffPlan.hero.subline).toContain('$50.00 left over')
+    expect(fullPayoffPlan.hero.metrics?.debtFree.value).toBe('Today')
+    expect(fullPayoffPlan.why?.split?.leftoverCents).toBe(5_000)
+
+    const solo = [makeLoan({ id: 'solo', name: 'Solo Loan', principalCents: 200_000, annualRatePercent: 6.0, monthlyPaymentCents: 5_000 })]
+    const soloRec = recommendPayments(solo, {
+      oneTimeCents: 30_000,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    }).plans['one-time']!
+    const soloPlan = buildHomePlan({
+      allSortedLoans: solo,
+      includedLoans: solo,
+      baselinePortfolio: projectPortfolio(solo),
+      warningLoanCount: 0,
+      recommendation: soloRec,
+      activeAmountCents: 30_000,
+      payoffTodayTotalCents: 200_000,
+      preferences: DEFAULT_PLAN_PREFERENCES,
+    })
+    expect(soloPlan.hero.kind).toBe('active')
+    expect(soloPlan.hero.headline).toBe('Send $300 to Solo Loan')
+    expect(soloPlan.hero.subline).toContain('Saves')
+    expect(soloPlan.why).toBeNull()
+  })
 })
