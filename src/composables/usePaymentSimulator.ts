@@ -2,7 +2,7 @@ import { computed, shallowRef, watch } from 'vue'
 import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import { today } from '../domain/dates'
 import { oneTimePaymentAvailability, type PlanPreferences } from '../domain/oneTimePayment'
-import { effectivePreferences, recommendPayments } from '../domain/paymentRecommendations'
+import { effectivePreferences } from '../domain/paymentRecommendations'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
 import { paymentWarning } from '../domain/paymentWarning'
 import { projectPortfolio, type LoanRecord, type PortfolioProjection } from '../domain/portfolio'
@@ -13,7 +13,9 @@ import {
   effectiveCents,
   goalAnchorDate,
   isPlanActive,
+  loanTermsKey,
   monthDistance,
+  preferencesEqual,
   reduceSimulator,
   selectActiveRecommendation,
   selectCanReset,
@@ -55,7 +57,9 @@ export function usePaymentSimulator(
 ) {
   const state = shallowRef<SimulatorState>(createSimulatorState(loans(), today()))
   const comparison = usePaymentComparison()
+  const noGoalComparison = usePaymentComparison()
   const payoffGoal = usePayoffGoal()
+  const noGoalResult = shallowRef<{ key: string; month: string } | null>(null)
 
   function runEffects(effects: readonly SimulatorEffect[]) {
     for (const effect of effects) {
@@ -221,26 +225,86 @@ export function usePaymentSimulator(
   const displayedGoalMonth = computed(() =>
     state.value.goalMonth || (actualPayoff.value?.status === 'paid-off' ? actualPayoff.value.payoffDate.slice(0, 7) : ''),
   )
-  const noGoalPayoffMonth = computed(() => {
+  const noGoalQuery = computed(() => {
     const currentLoans = loans()
-    if (!currentLoans.length) return ''
+    if (!currentLoans.length || unavailable.value) return null
     const oneTimeCents = enteredOneTimeCents.value ?? 0
     const effPrefs = effectivePreferences(state.value.preferences, currentLoans)
     const needsNoGoalRec = oneTimeCents > 0 || (effPrefs.rollFreedMinimums && currentLoans.length >= 2)
-    if (needsNoGoalRec && !unavailable.value) {
-      try {
-        const rec = recommendPayments(currentLoans, {
-          date: state.value.paymentDate,
-          oneTimeCents,
+    if (!needsNoGoalRec) return null
+    const strategyKey = effPrefs.strategy.kind === 'target-loan'
+      ? `target-loan:${effPrefs.strategy.loanId}`
+      : effPrefs.strategy.kind
+    return {
+      key: `${loanTermsKey(currentLoans)}|${state.value.paymentDate}|${oneTimeCents}|${strategyKey}|${effPrefs.rollFreedMinimums ? 1 : 0}`,
+      loans: currentLoans,
+      oneTimeCents,
+      date: state.value.paymentDate,
+      preferences: effPrefs,
+    }
+  })
+
+  watch(
+    [noGoalQuery, activeRecommendation, () => state.value.isDragging] as const,
+    ([query, activeRec, isDragging]) => {
+      if (!query) {
+        noGoalComparison.cancel()
+        noGoalResult.value = null
+        return
+      }
+      if (noGoalResult.value?.key === query.key) {
+        noGoalComparison.cancel()
+        return
+      }
+      // Reuse already-settled zero-monthly recommendation when it matches this query with no goal deadline.
+      if (
+        activeRec
+        && !activeRec.payoffBy
+        && activeRec.result.request.extraMonthlyCents === 0
+        && activeRec.result.request.oneTimeCents === query.oneTimeCents
+        && activeRec.result.request.date === query.date
+        && preferencesEqual(activeRec.preferences, query.preferences)
+      ) {
+        noGoalComparison.cancel()
+        noGoalResult.value = { key: query.key, month: activeRec.option.payoffDate?.slice(0, 7) ?? '' }
+        return
+      }
+      const queryKey = query.key
+      const hasOneTime = query.oneTimeCents > 0
+      noGoalComparison.schedule({
+        loans: query.loans.map(loan => ({ ...loan })),
+        request: {
+          oneTimeCents: query.oneTimeCents,
           extraMonthlyCents: 0,
-          preferences: effPrefs,
-        })
-        const plan = oneTimeCents > 0 ? rec.plans['one-time'] : rec.plans.monthly
-        if (plan?.option.payoffDate) {
-          return plan.option.payoffDate.slice(0, 7)
+          date: query.date,
+          rollFreedMinimums: query.preferences.rollFreedMinimums,
+          preferences: query.preferences,
+        },
+        onSuccess: (recs) => {
+          if (noGoalQuery.value?.key !== queryKey) return
+          const plan = hasOneTime ? recs.plans['one-time'] : recs.plans.monthly
+          noGoalResult.value = { key: queryKey, month: plan?.option.payoffDate?.slice(0, 7) ?? '' }
+        },
+        onError: () => {
+          if (noGoalQuery.value?.key !== queryKey) return
+          noGoalResult.value = null
+        },
+      }, isDragging ? 'deferred' : 'immediate')
+    },
+    { immediate: true },
+  )
+
+  const noGoalPayoffMonth = computed(() => {
+    const query = noGoalQuery.value
+    if (query) {
+      if (noGoalResult.value?.key === query.key && noGoalResult.value.month) {
+        return noGoalResult.value.month
+      }
+      if (query.oneTimeCents > 0) {
+        const oneTimeScenario = activeRecommendation.value?.result.scenarios.find(s => s.id === 'one-time')
+        if (oneTimeScenario?.portfolio.projection.status === 'paid-off') {
+          return oneTimeScenario.portfolio.projection.payoffDate.slice(0, 7)
         }
-      } catch {
-        // Fall through to baseline projection if one-time payment is unavailable.
       }
     }
     const baseline = baselinePortfolio.value?.projection
@@ -297,10 +361,12 @@ export function usePaymentSimulator(
 
   function flushComparison() {
     dispatch({ type: 'ComparisonFlushed' })
+    noGoalComparison.flush()
   }
 
   function stopMotion() {
     dispatch({ type: 'StopMotion' })
+    noGoalComparison.flush()
   }
 
   function submit() {
@@ -330,6 +396,7 @@ export function usePaymentSimulator(
   function dispose() {
     payoffGoal.dispose()
     comparison.dispose()
+    noGoalComparison.dispose()
   }
 
   return {
