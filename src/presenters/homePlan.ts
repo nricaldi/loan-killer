@@ -185,7 +185,7 @@ function formatHigherRateWhy(
       body = `${qualifiedPrefix}putting ${probeLabel} toward ${winnerName} reaches your ${formatDate(explanation.payoffBy!, true)} goal date, while putting it toward ${comparatorName} (${explanation.comparator.annualRatePercent}%) misses it.`
       break
     case 'same-interest-earlier-payoff':
-      body = `${qualifiedPrefix}putting ${probeLabel} toward ${winnerName} or ${comparatorName} costs the same in projected interest, but ${winnerName} finishes ${dateDistance(explanation.winner.optionPayoffDate!, explanation.comparator.optionPayoffDate!)} sooner.`
+      body = `${qualifiedPrefix}putting ${probeLabel} toward ${winnerName} or ${comparatorName} costs the same in projected interest, but choosing ${winnerName} makes your overall plan finish ${dateDistance(explanation.winner.optionPayoffDate!, explanation.comparator.optionPayoffDate!)} sooner.`
       break
     case 'faster-baseline-payoff':
       body = `${comparatorName} has a higher rate (${explanation.comparator.annualRatePercent}%), but your ${money(explanation.comparator.monthlyPaymentCents)} monthly payment already pays it off in ${formatDate(explanation.comparator.baselinePayoffDate!, true)}. ${winnerName} keeps collecting interest until ${formatDate(explanation.winner.baselinePayoffDate!, true)}.`
@@ -215,7 +215,7 @@ function formatHigherRateWhy(
     const diffCents = winnerSavingsCents - comparatorSavingsCents
     let summary: string
     if (explanation.cueKind === 'same-interest-earlier-payoff' && explanation.winner.optionPayoffDate && explanation.comparator.optionPayoffDate) {
-      summary = `Same interest — ${winnerName} finishes ${dateDistance(explanation.winner.optionPayoffDate, explanation.comparator.optionPayoffDate)} sooner.`
+      summary = `Same interest — choosing ${winnerName} finishes your overall plan ${dateDistance(explanation.winner.optionPayoffDate, explanation.comparator.optionPayoffDate)} sooner.`
     } else if (explanation.cueKind === 'meets-goal-date' && explanation.payoffBy) {
       summary = diffCents < 0
         ? `Reaches your ${formatDate(explanation.payoffBy, true)} goal (${money(Math.abs(diffCents))} more interest than ${comparatorName}).`
@@ -260,9 +260,10 @@ export function buildExploreWhyModel(params: {
   const amountCents = recommendation.result.request.oneTimeCents
   if (amountCents <= 0) return null
   const loanById = new Map(includedLoans.map((loan) => [loan.id, loan]))
-  // Match Explore's PaymentActionCard baseline (minimums alone) so savings figures never diverge.
-  const baselineInterestCents = baselinePortfolio.projection.status === 'paid-off'
-    ? baselinePortfolio.projection.remainingInterestCents
+  // Match Explore's PaymentActionCard baseline (the recommendation's own minimums baseline) so savings never diverge mid-recalculation.
+  const recBaselineProj = recommendation.result.oneTime.baseline.projection
+  const baselineInterestCents = recBaselineProj.status === 'paid-off'
+    ? recBaselineProj.remainingInterestCents
     : null
   const amountLabel = amountCents % 100 === 0 ? `$${(amountCents / 100).toLocaleString('en-US')}` : money(amountCents)
   const model = formatHigherRateWhy(explanation, ordinals, loanById, baselineInterestCents, amountLabel)
