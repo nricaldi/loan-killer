@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { projectPortfolio, type LoanRecord } from '../domain/portfolio'
 import {
   buildRepaymentBreakdown,
-  clampInterestSavingsCents,
   formatBreakdownSavingsSummary,
   toPlanFutureInterestCents,
 } from './repaymentCosts'
@@ -59,41 +58,44 @@ describe('repaymentCosts', () => {
     expect(toPlanFutureInterestCents(null, 9_500)).toBeNull()
   })
 
-  it('clamps negative rounding artifacts to zero', () => {
-    expect(clampInterestSavingsCents(-1)).toBe(0)
-    expect(clampInterestSavingsCents(0)).toBe(0)
-    expect(clampInterestSavingsCents(612_040)).toBe(612_040)
-  })
-
-  it('formats plain-English savings summaries for monthly, one-time, combined, rollover, and single-loan plans', () => {
+  it('formats plain-English savings summaries for monthly, partial, one-time, combined, and rollover plans', () => {
     expect(formatBreakdownSavingsSummary({
       savingsCents: 612_040,
-      extraMonthlyCents: 10_000,
+      appliedMonthlyCount: 12,
+      appliedMonthlyCents: 10_000,
       includedLoanCount: 2,
     })).toBe('Paying an extra $100 a month saves $6,120.40 versus only paying the minimums.')
 
     expect(formatBreakdownSavingsSummary({
       savingsCents: 31_240,
-      oneTimeCents: 15_050,
+      appliedOneTimeCents: 15_050,
       includedLoanCount: 1,
     })).toBe('Paying an extra $150.50 today saves $312.40 versus only paying the minimum.')
 
     expect(formatBreakdownSavingsSummary({
       savingsCents: 641_020,
-      oneTimeCents: 15_000,
-      extraMonthlyCents: 10_000,
+      appliedOneTimeCents: 15_000,
+      appliedMonthlyCount: 12,
+      appliedMonthlyCents: 10_000,
       includedLoanCount: 2,
     })).toBe('Paying an extra $150 today and $100 a month saves $6,410.20 versus only paying the minimums.')
 
     expect(formatBreakdownSavingsSummary({
+      savingsCents: 191_009,
+      appliedOneTimeCents: 500,
+      hasRollover: true,
+      includedLoanCount: 2,
+    })).toBe('Paying an extra $5 today and rolling freed minimums forward saves $1,910.09 versus only paying the minimums.')
+
+    expect(formatBreakdownSavingsSummary({
       savingsCents: 184_000,
-      isPureRollover: true,
+      hasRollover: true,
       includedLoanCount: 2,
     })).toBe('Rolling freed minimums forward saves $1,840.00 versus only paying the minimums.')
 
     expect(formatBreakdownSavingsSummary({
-      savingsCents: -1,
-      oneTimeCents: 1,
+      savingsCents: 0,
+      appliedOneTimeCents: 1,
       includedLoanCount: 1,
     })).toBeUndefined()
   })

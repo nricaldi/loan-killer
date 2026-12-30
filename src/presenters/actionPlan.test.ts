@@ -444,4 +444,85 @@ describe('actionPlan presenter', () => {
     expect(outSplit.announcement).toContain('to Loan A')
     expect(outSplit.announcement).toContain('to Loan B')
   })
+
+  it('matches breakdown savings copy to actual applied payments and rollover transfers', () => {
+    // Combined plan where monthly extra is not needed after today's payment: omits monthly extra
+    const shortLoan: LoanRecord = {
+      ...loanA,
+      principalCents: 34_000,
+      accruedInterestCents: 0,
+      annualRatePercent: 6,
+      monthlyPaymentCents: 30_000,
+    }
+    const recUnusedMonthly = recommendPayments([shortLoan], {
+      oneTimeCents: 10_000,
+      extraMonthlyCents: 10_000,
+      date: '2025-01-01',
+      rollFreedMinimums: false,
+    }).plans.combined!
+    const outUnusedMonthly = buildActionPlan(baseInput({
+      allSortedLoans: [shortLoan],
+      includedLoans: [shortLoan],
+      activeRecommendation: recUnusedMonthly,
+      selected: 'combined',
+    }))
+    expect(outUnusedMonthly.hero.breakdown?.savingsSummary).toMatch(/^Paying an extra \$100 today saves /)
+    expect(outUnusedMonthly.hero.breakdown?.savingsSummary).not.toContain('a month')
+
+    // Single partial monthly extra payment: describes the actual partial payment, not a recurring monthly budget
+    const partialLoan: LoanRecord = {
+      ...loanA,
+      principalCents: 34_000,
+      accruedInterestCents: 0,
+      annualRatePercent: 6,
+      monthlyPaymentCents: 30_000,
+    }
+    const recPartialMonthly = recommendPayments([partialLoan], {
+      oneTimeCents: 0,
+      extraMonthlyCents: 10_000,
+      date: '2025-01-01',
+      rollFreedMinimums: false,
+    }).plans.monthly!
+    const outPartialMonthly = buildActionPlan(baseInput({
+      allSortedLoans: [partialLoan],
+      includedLoans: [partialLoan],
+      activeRecommendation: recPartialMonthly,
+      selected: 'monthly',
+    }))
+    expect(outPartialMonthly.hero.breakdown?.savingsSummary).toMatch(/^Paying an extra \$41\.73 saves /)
+    expect(outPartialMonthly.hero.breakdown?.savingsSummary).not.toContain('a month')
+
+    // Mixed one-time + rollover: attributes savings to both today's payment and rolling freed minimums forward
+    const fastLoan: LoanRecord = {
+      ...loanA,
+      id: 'fast',
+      name: 'Fast Loan',
+      principalCents: 60_000,
+      accruedInterestCents: 0,
+      annualRatePercent: 5,
+      monthlyPaymentCents: 30_000,
+    }
+    const slowLoan: LoanRecord = {
+      ...loanB,
+      id: 'slow',
+      name: 'Slow Loan',
+      principalCents: 1_000_000,
+      accruedInterestCents: 0,
+      annualRatePercent: 7,
+      monthlyPaymentCents: 15_000,
+    }
+    const recMixedRollover = recommendPayments([fastLoan, slowLoan], {
+      oneTimeCents: 500,
+      extraMonthlyCents: 0,
+      date: '2025-01-01',
+      preferences: { strategy: { kind: 'auto' }, rollFreedMinimums: true },
+    }).plans['one-time']!
+    const outMixedRollover = buildActionPlan(baseInput({
+      allSortedLoans: [fastLoan, slowLoan],
+      includedLoans: [fastLoan, slowLoan],
+      activeRecommendation: recMixedRollover,
+      selected: 'one-time',
+    }))
+    expect(outMixedRollover.hero.breakdown?.savingsSummary).toContain('Paying an extra $5 today and rolling freed minimums forward saves ')
+  })
 })

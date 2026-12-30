@@ -15,9 +15,10 @@ export interface BuildRepaymentBreakdownInput {
   readonly portfolio: PortfolioProjection
   readonly projection: PaidOffProjection
   readonly savingsCents?: number | null
-  readonly oneTimeCents?: number
-  readonly extraMonthlyCents?: number
-  readonly isPureRollover?: boolean
+  readonly appliedOneTimeCents?: number
+  readonly appliedMonthlyCount?: number
+  readonly appliedMonthlyCents?: number
+  readonly hasRollover?: boolean
   readonly includedLoanCount?: number
 }
 
@@ -46,31 +47,50 @@ export function toPlanFutureInterestCents(
 
 export function formatBreakdownSavingsSummary(params: {
   savingsCents: number
-  oneTimeCents?: number
-  extraMonthlyCents?: number
-  isPureRollover?: boolean
+  appliedOneTimeCents?: number
+  appliedMonthlyCount?: number
+  appliedMonthlyCents?: number
+  hasRollover?: boolean
   includedLoanCount?: number
 }): string | undefined {
-  const saved = clampInterestSavingsCents(params.savingsCents)
-  if (saved <= 0) return undefined
+  if (params.savingsCents <= 0) return undefined
 
-  const oneTimeCents = params.oneTimeCents ?? 0
-  const extraMonthlyCents = params.extraMonthlyCents ?? 0
+  const appliedOneTimeCents = params.appliedOneTimeCents ?? 0
+  const appliedMonthlyCount = params.appliedMonthlyCount ?? 0
+  const appliedMonthlyCents = params.appliedMonthlyCents ?? 0
   const minimumWord = params.includedLoanCount === 1 ? 'minimum' : 'minimums'
+  const savedText = money(params.savingsCents)
 
-  if (oneTimeCents > 0 && extraMonthlyCents > 0) {
-    return `Paying an extra ${formatExtraAmount(oneTimeCents)} today and ${formatExtraAmount(extraMonthlyCents)} a month saves ${money(saved)} versus only paying the ${minimumWord}.`
+  const paymentParts: string[] = []
+  if (appliedOneTimeCents > 0) {
+    paymentParts.push(`an extra ${formatExtraAmount(appliedOneTimeCents)} today`)
   }
-  if (extraMonthlyCents > 0) {
-    return `Paying an extra ${formatExtraAmount(extraMonthlyCents)} a month saves ${money(saved)} versus only paying the ${minimumWord}.`
+  if (appliedMonthlyCount === 1 && appliedMonthlyCents > 0) {
+    paymentParts.push(paymentParts.length === 0
+      ? `an extra ${formatExtraAmount(appliedMonthlyCents)}`
+      : `a ${formatExtraAmount(appliedMonthlyCents)} extra payment`)
+  } else if (appliedMonthlyCount > 1 && appliedMonthlyCents > 0) {
+    paymentParts.push(paymentParts.length === 0
+      ? `an extra ${formatExtraAmount(appliedMonthlyCents)} a month`
+      : `${formatExtraAmount(appliedMonthlyCents)} a month`)
   }
-  if (oneTimeCents > 0) {
-    return `Paying an extra ${formatExtraAmount(oneTimeCents)} today saves ${money(saved)} versus only paying the ${minimumWord}.`
+
+  if (paymentParts.length === 0) {
+    if (params.hasRollover) {
+      return `Rolling freed minimums forward saves ${savedText} versus only paying the ${minimumWord}.`
+    }
+    return `This plan saves ${savedText} versus only paying the ${minimumWord}.`
   }
-  if (params.isPureRollover) {
-    return `Rolling freed minimums forward saves ${money(saved)} versus only paying the ${minimumWord}.`
-  }
-  return `This plan saves ${money(saved)} versus only paying the ${minimumWord}.`
+
+  const actionText = params.hasRollover
+    ? (paymentParts.length === 1
+        ? `Paying ${paymentParts[0]} and rolling freed minimums forward`
+        : `Paying ${paymentParts[0]}, ${paymentParts[1]}, and rolling freed minimums forward`)
+    : (paymentParts.length === 1
+        ? `Paying ${paymentParts[0]}`
+        : `Paying ${paymentParts[0]} and ${paymentParts[1]}`)
+
+  return `${actionText} saves ${savedText} versus only paying the ${minimumWord}.`
 }
 
 export function buildRepaymentBreakdown(input: BuildRepaymentBreakdownInput): RepaymentBreakdownModel {
@@ -79,9 +99,10 @@ export function buildRepaymentBreakdown(input: BuildRepaymentBreakdownInput): Re
   const savingsSummary = input.savingsCents != null
     ? formatBreakdownSavingsSummary({
         savingsCents: input.savingsCents,
-        oneTimeCents: input.oneTimeCents,
-        extraMonthlyCents: input.extraMonthlyCents,
-        isPureRollover: input.isPureRollover,
+        appliedOneTimeCents: input.appliedOneTimeCents,
+        appliedMonthlyCount: input.appliedMonthlyCount,
+        appliedMonthlyCents: input.appliedMonthlyCents,
+        hasRollover: input.hasRollover,
         includedLoanCount: input.includedLoanCount ?? portfolio.loans.length,
       })
     : undefined

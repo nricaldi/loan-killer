@@ -926,13 +926,22 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
             testId: 'action-total-payments',
           },
         }
+        const appliedMonthlyEvents = includesMonthly
+          ? recurringExtraEvents.filter((event) => event.appliedMonthlyExtraCents > 0)
+          : []
+        const appliedMonthlyCents = appliedMonthlyEvents.length === 1
+          ? appliedMonthlyEvents[0]!.appliedMonthlyExtraCents
+          : appliedMonthlyEvents.length > 1
+            ? Math.max(...appliedMonthlyEvents.map((event) => event.appliedMonthlyExtraCents))
+            : 0
         breakdown = buildRepaymentBreakdown({
           portfolio: plan.portfolio,
           projection,
           savingsCents: savedInterestCents,
-          oneTimeCents: includesOneTime ? result.request.oneTimeCents : 0,
-          extraMonthlyCents: monthlyExtraCents,
-          isPureRollover,
+          appliedOneTimeCents: includesOneTime ? oneTimePlan.totalAppliedCents : 0,
+          appliedMonthlyCount: appliedMonthlyEvents.length,
+          appliedMonthlyCents,
+          hasRollover: hasAnyRolloverTransfer,
           includedLoanCount: includedCount,
         })
         interestSpeech = `${money(savedInterestCents)} interest saved.`
