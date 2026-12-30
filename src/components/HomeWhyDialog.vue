@@ -115,6 +115,28 @@ onBeforeUnmount(() => {
       <div class="why-dialog-body">
         <p class="why-body-text">{{ why.body }}</p>
 
+        <div v-if="why.split" class="why-compare-box" data-testid="home-why-split">
+          <p class="why-compare-heading">{{ why.split.heading }}</p>
+          <ol class="why-split-list">
+            <li
+              v-for="(item, index) in why.split.items"
+              :key="item.loanId"
+              class="why-compare-row"
+              :class="{ 'is-winner': item.paidOff }"
+            >
+              <span>
+                {{ index + 1 }}. {{ item.loanName }}<span v-if="item.paidOff" class="why-paid-tag"> · Pays it off</span>
+              </span>
+              <strong>{{ money(item.amountCents) }}</strong>
+            </li>
+            <li v-if="why.split.leftoverCents > 0" class="why-compare-row">
+              <span>Left over</span>
+              <strong>{{ money(why.split.leftoverCents) }}</strong>
+            </li>
+          </ol>
+          <p v-if="why.split.summary" class="why-compare-summary">{{ why.split.summary }}</p>
+        </div>
+
         <div v-if="why.comparison" class="why-compare-box" data-testid="home-why-comparison">
           <p class="why-compare-heading">{{ why.comparison.heading }}</p>
           <div class="why-compare-row is-winner">
@@ -239,6 +261,20 @@ onBeforeUnmount(() => {
 
 .why-compare-row.is-winner strong {
   color: var(--savings-text);
+}
+
+.why-split-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.why-paid-tag {
+  color: var(--savings-text);
+  font-weight: 650;
 }
 
 .why-compare-summary {

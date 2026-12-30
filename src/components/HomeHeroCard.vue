@@ -87,7 +87,13 @@ function handleFooterClick() {
           >
             <SlotValue :text="model.metrics.debtFree.value" />
           </span>
-          <span class="metric-caption">{{ model.metrics.debtFree.caption }}</span>
+          <span
+            class="metric-caption"
+            :class="model.metrics.debtFree.captionTone ? `tone-${model.metrics.debtFree.captionTone}` : undefined"
+            data-testid="home-debt-free-caption"
+          >
+            {{ model.metrics.debtFree.caption }}
+          </span>
         </div>
 
         <div class="metric-cell">
@@ -133,6 +139,10 @@ function handleFooterClick() {
       </button>
     </div>
   </section>
+
+  <p v-if="model.kind !== 'empty' && model.sameDayNotice" class="same-day-notice-row" data-testid="home-same-day-notice">
+    {{ model.sameDayNotice }}
+  </p>
 
   <p v-if="model.kind !== 'empty' && model.staleNotice" class="stale-notice-row" data-testid="home-stale-notice">
     <span>{{ model.staleNotice.text }}</span>
@@ -182,6 +192,7 @@ function handleFooterClick() {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  min-height: 3.5rem;
   min-width: 0;
 }
 
@@ -202,6 +213,16 @@ function handleFooterClick() {
   line-height: 1.4;
   color: var(--highlight-muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kind-unavailable .home-hero-subline,
+.kind-incomplete .home-hero-subline {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .home-hero-subline.tone-savings {
@@ -264,6 +285,14 @@ function handleFooterClick() {
   font-size: var(--font-xs);
   line-height: 1.3;
   color: var(--highlight-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.metric-caption.tone-savings {
+  color: var(--savings-on-dark);
+  font-weight: 600;
 }
 
 .metric-breakdown-button {
@@ -333,6 +362,13 @@ function handleFooterClick() {
   color: var(--text-secondary);
   font-weight: 600;
   line-height: 1;
+}
+
+.same-day-notice-row {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-xs);
+  color: var(--text-secondary);
+  line-height: 1.4;
 }
 
 .stale-notice-row {

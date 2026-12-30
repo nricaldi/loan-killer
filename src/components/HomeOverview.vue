@@ -5,6 +5,7 @@ import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import type { PlanPreferences } from '../domain/oneTimePayment'
 import type { LoanRecord } from '../domain/portfolio'
 import HomeHeroCard from './HomeHeroCard.vue'
+import HomeQuickCashCard from './HomeQuickCashCard.vue'
 import HomeWhyDialog from './HomeWhyDialog.vue'
 
 const props = withDefaults(defineProps<{
@@ -25,7 +26,15 @@ const emit = defineEmits<{
   includeAll: []
 }>()
 
-const { homePlan } = useHomeRecommendation(
+const {
+  homePlan,
+  cashInput,
+  enteredCents,
+  inputError,
+  setCashInput,
+  toggleChip,
+  clearCash,
+} = useHomeRecommendation(
   () => props.loans,
   () => props.allLoans ?? props.loans,
   () => props.currentDate,
@@ -61,6 +70,16 @@ async function closeWhy() {
       @inspect-loan="emit('inspectLoan', $event)"
       @review-minimums="emit('reviewMinimums')"
       @include-all="emit('includeAll')"
+    />
+
+    <HomeQuickCashCard
+      v-if="homePlan.hero.kind !== 'empty' && homePlan.hero.kind !== 'all-hidden' && homePlan.hero.kind !== 'unavailable'"
+      :model-value="cashInput"
+      :active-cents="enteredCents"
+      :error="inputError"
+      @update:model-value="setCashInput($event, 'debounced')"
+      @toggle-chip="toggleChip"
+      @clear="clearCash"
     />
 
     <button

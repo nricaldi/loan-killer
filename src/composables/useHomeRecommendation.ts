@@ -11,16 +11,19 @@ import { usePaymentComparison, type ComparisonScheduleMode } from './usePaymentC
 
 const MAX_CACHE_ENTRIES = 16
 
-function buildCacheKey(
+function buildContextKey(
   loans: readonly LoanRecord[],
   date: string,
-  amountCents: number,
   preferences: PlanPreferences,
 ): string {
   const strat = preferences.strategy.kind === 'target-loan'
     ? `target:${preferences.strategy.loanId}`
     : preferences.strategy.kind
-  return `${date}#${amountCents}#${strat}#${preferences.rollFreedMinimums ? 1 : 0}#${loanTermsKey(loans)}`
+  return `${date}#${strat}#${preferences.rollFreedMinimums ? 1 : 0}#${loanTermsKey(loans)}`
+}
+
+function buildCacheKey(contextKey: string, amountCents: number): string {
+  return `${amountCents}#${contextKey}`
 }
 
 export interface UseHomeRecommendationOptions {
@@ -41,6 +44,7 @@ export function useHomeRecommendation(
   const cashInput = ref('')
   const nextScheduleMode = ref<ComparisonScheduleMode>('immediate')
   const cache = new Map<string, PaymentRecommendation>()
+  let settledContextKey = ''
 
   const parsedInput = computed(() => {
     const trimmed = cashInput.value.trim()
@@ -102,9 +106,15 @@ export function useHomeRecommendation(
     ([loans, date, prefs, baseline, unavailable, payoffCents, inputValid, cashCents]) => {
       const mode = nextScheduleMode.value
       nextScheduleMode.value = 'immediate'
+      const contextKey = buildContextKey(loans, date, prefs)
 
       if (!inputValid) {
         comparison.cancel()
+        if (contextKey !== settledContextKey) {
+          recommendation.value = null
+          settledWasActive.value = false
+          settledContextKey = ''
+        }
         isUpdating.value = false
         return
       }
@@ -123,16 +133,18 @@ export function useHomeRecommendation(
         comparison.cancel()
         recommendation.value = null
         settledWasActive.value = false
+        settledContextKey = ''
         isUpdating.value = false
         return
       }
 
-      const key = buildCacheKey(loans, date, targetAmountCents, prefs)
+      const key = buildCacheKey(contextKey, targetAmountCents)
       const cached = cache.get(key)
       if (cached) {
         comparison.cancel()
         recommendation.value = cached
         settledWasActive.value = isActiveCash
+        settledContextKey = contextKey
         isUpdating.value = false
         return
       }
@@ -151,11 +163,13 @@ export function useHomeRecommendation(
           if (next) setCached(key, next)
           recommendation.value = next
           settledWasActive.value = isActiveCash && next !== null
+          settledContextKey = next ? contextKey : ''
           isUpdating.value = false
         },
         onError: () => {
           recommendation.value = null
           settledWasActive.value = false
+          settledContextKey = ''
           isUpdating.value = false
         },
       }, mode)
