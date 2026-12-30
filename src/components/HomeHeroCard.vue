@@ -277,6 +277,10 @@ function handleFooterClick() {
 }
 
 @container plan (max-width: 19rem) {
+  .home-hero-top.has-stable-height {
+    min-height: 17.5rem;
+  }
+
   .home-hero-metrics {
     grid-template-columns: minmax(0, 1fr);
   }

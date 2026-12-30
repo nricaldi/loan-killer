@@ -193,10 +193,12 @@ onBeforeUnmount(() => {
 
 .why-dialog-head h3 {
   margin: 0;
+  min-width: 0;
   font-size: 1.0625rem;
   line-height: 1.25;
   font-weight: 700;
   letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
 }
 
 .dialog-close {
@@ -228,6 +230,7 @@ onBeforeUnmount(() => {
   font-size: var(--font-sm);
   line-height: 1.5;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .why-compare-box {
@@ -256,6 +259,11 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
   font-size: var(--font-sm);
   color: var(--text);
+}
+
+.why-compare-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .why-compare-row strong {
