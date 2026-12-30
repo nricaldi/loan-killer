@@ -838,14 +838,15 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
       : 'neutral'
 
     if (includedCount === 1) {
-      const soloSameDayWhy: HomeWhyModel | null = sameDayNotes.length > 0
-        ? {
-            title: `Payment details for ${winnerName}`,
-            body: `Send ${amountLabel} extra toward ${winnerName} today.`,
-            comparison: null,
-            sameDayNotes,
-          }
-        : null
+      const soloDetailsBody = savedInterestCents !== null && savedInterestCents > 0
+        ? `Send ${amountLabel} extra toward ${winnerName} today to save ${money(savedInterestCents)} in interest compared with minimum payments.`
+        : `Send ${amountLabel} extra toward ${winnerName} today.`
+      const soloWhy: HomeWhyModel = {
+        title: `Payment details for ${winnerName}`,
+        body: soloDetailsBody,
+        comparison: null,
+        sameDayNotes: sameDayNotes.length > 0 ? sameDayNotes : undefined,
+      }
       return {
         hero: {
           kind: 'active',
@@ -856,11 +857,9 @@ export function buildHomePlan(input: HomePlanInput): HomePlanModel {
           metrics: activeMetrics,
           breakdown,
           staleNotice: buildStaleNotice(freshness, false),
-          footer: soloSameDayWhy
-            ? { kind: 'why', label: 'Payment details today' }
-            : { kind: 'review-loan', label: `Review ${winnerName}`, loanId: winnerLoan.id },
+          footer: { kind: 'why', label: 'Payment details today' },
         },
-        why: soloSameDayWhy,
+        why: soloWhy,
         ordinals,
       }
     }

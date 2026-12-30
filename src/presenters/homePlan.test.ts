@@ -471,6 +471,7 @@ describe('buildHomePlan', () => {
     expect(soloPlan.hero.kind).toBe('active')
     expect(soloPlan.hero.headline).toBe('Send $300 to Solo Loan')
     expect(soloPlan.hero.subline).toContain('Saves')
-    expect(soloPlan.why).toBeNull()
+    expect(soloPlan.hero.footer).toEqual({ kind: 'why', label: 'Payment details today' })
+    expect(soloPlan.why?.body).toContain('Send $300 extra toward Solo Loan today')
   })
 })

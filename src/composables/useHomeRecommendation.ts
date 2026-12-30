@@ -104,13 +104,14 @@ export function useHomeRecommendation(
       enteredCents.value,
     ] as const,
     ([loans, date, prefs, baseline, unavailable, payoffCents, inputValid, cashCents]) => {
-      const mode = nextScheduleMode.value
+      const requestedMode = nextScheduleMode.value
       nextScheduleMode.value = 'immediate'
       const contextKey = buildContextKey(loans, date, prefs)
 
-      // Invalid input restores idle guidance rather than leaving a stale active cash instruction actionable.
+      // Invalid input immediately leaves active cash mode so a stale "Send $X" instruction never stays visible.
       const isActiveCash = inputValid && cashCents > 0
       const targetAmountCents = isActiveCash ? cashCents : IDLE_HOME_PROBE_CENTS
+      const mode: ComparisonScheduleMode = inputValid ? requestedMode : 'immediate'
 
       const canRun = isActiveCash
         ? loans.length >= 1 && !unavailable
@@ -139,7 +140,7 @@ export function useHomeRecommendation(
         return
       }
 
-      if (contextKey !== settledContextKey) {
+      if (!inputValid || contextKey !== settledContextKey) {
         recommendation.value = null
         settledWasActive.value = false
         settledContextKey = ''

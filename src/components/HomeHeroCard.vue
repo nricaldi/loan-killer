@@ -68,9 +68,12 @@ function handleFooterClick() {
     aria-labelledby="home-heading"
     data-testid="home-hero-card"
   >
-    <div class="home-hero-top">
+    <div
+      class="home-hero-top"
+      :class="{ 'has-stable-height': model.kind !== 'all-hidden' && model.kind !== 'unavailable' }"
+    >
       <div class="home-hero-main">
-        <h2 id="home-heading" tabindex="-1" class="home-hero-headline">
+        <h2 id="home-heading" tabindex="-1" class="home-hero-headline" :title="model.headline">
           {{ model.headline }}
         </h2>
         <p
@@ -190,6 +193,11 @@ function handleFooterClick() {
   flex-direction: column;
 }
 
+.home-hero-top.has-stable-height {
+  min-height: 12.5rem;
+  justify-content: space-between;
+}
+
 .home-hero-top :focus-visible {
   outline: 3px solid var(--focus-on-dark);
   outline-offset: 3px;
@@ -199,7 +207,6 @@ function handleFooterClick() {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  min-height: 3.5rem;
   min-width: 0;
 }
 
@@ -211,18 +218,19 @@ function handleFooterClick() {
   letter-spacing: -0.025em;
   color: var(--highlight-text);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: break-word;
 }
 
 .kind-unavailable .home-hero-headline,
 .kind-incomplete .home-hero-headline,
 .kind-all-hidden .home-hero-headline {
-  white-space: normal;
+  display: block;
+  -webkit-line-clamp: unset;
   overflow: visible;
-  text-overflow: clip;
-  overflow-wrap: break-word;
 }
 
 .home-hero-subline {
