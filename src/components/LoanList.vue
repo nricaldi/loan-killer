@@ -19,6 +19,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   edit: [id: string, event: MouseEvent]
   showAll: []
+  shareBackup: [event: MouseEvent]
 }>()
 
 const includedLoans = computed(() => props.loans.filter(({ loan }) => !props.hiddenLoanIds.includes(loan.id)))
@@ -61,7 +62,18 @@ defineExpose({ prepareToHide })
           {{ hasHidden ? `${money(includedMinimumCents)}/mo included` : `${money(includedMinimumCents)}/mo min` }}
         </span>
       </div>
-      <button v-if="hasHidden" class="text-button show-all-button" type="button" @click="emit('showAll')">Include all</button>
+      <div class="list-actions">
+        <button v-if="hasHidden" class="text-button show-all-button" type="button" @click="emit('showAll')">Include all</button>
+        <button
+          class="share-backup-button"
+          type="button"
+          aria-haspopup="dialog"
+          data-testid="open-share-backup"
+          @click="emit('shareBackup', $event)"
+        >
+          Share / backup
+        </button>
+      </div>
     </div>
 
     <p v-if="freshnessSubtitle" class="list-freshness-note" data-testid="loans-freshness-note">{{ freshnessSubtitle }}</p>
@@ -91,7 +103,7 @@ defineExpose({ prepareToHide })
 
 .list-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
@@ -128,12 +140,51 @@ defineExpose({ prepareToHide })
   line-height: 1.45;
 }
 
+.list-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
+}
+
 .show-all-button {
   min-height: var(--size-touch-target);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   color: var(--text-link);
   font-weight: 600;
+  line-height: 1;
+}
+
+.share-backup-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-link);
+  font-size: var(--font-sm);
+  font-weight: 650;
+  line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+
+.share-backup-button::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
+}
+
+.share-backup-button:hover {
+  background: var(--surface-muted);
 }
 
 ul {

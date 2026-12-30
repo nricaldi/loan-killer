@@ -2,6 +2,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App.vue'
 import { encodeLoans, LOAN_STORAGE_KEY } from './storage/loanStorage'
+import { buildShareUrl, exportLoansToJson } from './storage/loanTransfer'
 
 let wrapper: VueWrapper
 
@@ -26,6 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   wrapper.unmount()
+  window.history.replaceState(null, '', '/')
   vi.restoreAllMocks()
   localStorage.removeItem(LOAN_STORAGE_KEY)
   localStorage.removeItem('loan-killer.hidden-loans')
@@ -825,5 +827,202 @@ describe('guided payoff flow', () => {
     const focused = document.activeElement as HTMLElement | null
     expect(focused?.hasAttribute('data-loan-heading')).toBe(true)
     expect(focused?.tagName).toBe('BUTTON')
+  })
+})
+
+describe('share link and JSON backup flows', () => {
+  const incomingLoanA = {
+    id: 'sender-1',
+    fromExample: true,
+    name: 'Shared Sub A',
+    type: 'subsidized' as const,
+    principalCents: 400_000,
+    accruedInterestCents: 0,
+    annualRatePercent: 4.5,
+    monthlyPaymentCents: 10_000,
+    balanceDate: '2025-01-01',
+    nextPaymentDate: '2025-02-01',
+    dueDay: 1,
+  }
+  const incomingLoanB = {
+    id: 'sender-2',
+    fromExample: false,
+    name: 'Shared Unsub B',
+    type: 'unsubsidized' as const,
+    principalCents: 600_000,
+    accruedInterestCents: 5_000,
+    annualRatePercent: 6.25,
+    monthlyPaymentCents: 15_000,
+    balanceDate: '2025-01-01',
+    nextPaymentDate: '2025-02-15',
+    dueDay: 15,
+  }
+
+  beforeEach(() => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2025, 0, 1, 12))
+  })
+
+  it('previews incoming #import= links on an empty browser, imports cleanly, and clears the hash', async () => {
+    const built = await buildShareUrl([incomingLoanA, incomingLoanB], 'http://localhost:3000/')
+    if (!built.ok) throw new Error('Expected share url')
+    window.history.replaceState(null, '', `/#import=${built.payload}`)
+
+    remountApp()
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(true)
+    })
+
+    expect(wrapper.get('[data-testid="import-combined-balance"]').text()).toBe('$10,050.00')
+    expect(wrapper.findAll('[data-testid="import-preview-item"]')).toHaveLength(2)
+    expect(wrapper.get('[data-testid="import-confirm-empty"]').text()).toBe('Import 2 loans')
+    expect(localStorage.getItem(LOAN_STORAGE_KEY)).toBeNull()
+
+    await wrapper.get('[data-testid="import-confirm-empty"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
+    expect(window.location.hash).toBe('')
+    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$10,050.00')
+    expect(wrapper.findAll('[data-loan-id]')).toHaveLength(2)
+    // Reloading does not re-trigger the import dialog
+    remountApp()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$10,050.00')
+  })
+
+  it('never silently overwrites existing loans on #import=, offering Add and Replace and clearing hash on cancel', async () => {
+    await enterLoan()
+    const existingId = wrapper.get('[data-loan-id]').attributes('data-loan-id')
+    const built = await buildShareUrl([incomingLoanA], 'http://localhost:3000/')
+    if (!built.ok) throw new Error('Expected share url')
+
+    // Cancel clears the hash and leaves existing loans untouched
+    window.history.replaceState(null, '', `/#import=${built.payload}`)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(true)
+    })
+    expect(wrapper.get('[data-testid="import-confirm-replace"]').text()).toBe('Replace current loans (1)')
+    await wrapper.get('[data-testid="import-cancel"]').trigger('click')
+    await flushPromises()
+    expect(window.location.hash).toBe('')
+    expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
+
+    // Add to current loans merges with fresh unique IDs
+    window.history.replaceState(null, '', `/#import=${built.payload}`)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(true)
+    })
+    await wrapper.get('[data-testid="import-confirm-add"]').trigger('click')
+    await flushPromises()
+    const idsAfterAdd = wrapper.findAll('[data-loan-id]').map((el) => el.attributes('data-loan-id'))
+    expect(idsAfterAdd).toHaveLength(2)
+    expect(idsAfterAdd).toContain(existingId)
+    expect(new Set(idsAfterAdd).size).toBe(2)
+    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$5,025.00')
+
+    // Replace current loans replaces the portfolio cleanly
+    const builtReplace = await buildShareUrl([incomingLoanB], 'http://localhost:3000/')
+    if (!builtReplace.ok) throw new Error('Expected share url')
+    window.history.replaceState(null, '', `/#import=${builtReplace.payload}`)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(true)
+    })
+    expect(wrapper.get('[data-testid="import-confirm-replace"]').text()).toBe('Replace current loans (2)')
+    await wrapper.get('[data-testid="import-confirm-replace"]').trigger('click')
+    await flushPromises()
+    expect(window.location.hash).toBe('')
+    expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$6,050.00')
+  })
+
+  it('shows a clear error dialog for corrupted or unsupported #import= links and clears hash on dismiss', async () => {
+    await enterLoan()
+    window.history.replaceState(null, '', '/#import=v2z.corrupted-truncated-data')
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="import-error"]').exists()).toBe(true)
+    })
+    expect(wrapper.get('[data-testid="import-error"]').text()).toContain('corrupted or incomplete')
+    expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
+
+    await wrapper.get('[data-testid="import-close"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
+    expect(window.location.hash).toBe('')
+  })
+
+  it('supports importing a JSON backup from the empty state and sharing/exporting from the Loans tab', async () => {
+    const emptyImportBtn = wrapper.get<HTMLButtonElement>('[data-testid="empty-import-button"]')
+    await emptyImportBtn.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="loan-transfer-dialog"]').exists()).toBe(true)
+
+    const backupJson = exportLoansToJson([incomingLoanA])
+    await wrapper.get('[data-testid="paste-import-textarea"]').setValue(backupJson)
+    await wrapper.get('[data-testid="preview-paste-import"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(true)
+    })
+    expect(wrapper.find('[data-testid="loan-transfer-dialog"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="import-confirm-empty"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$4,000.00')
+
+    // Open Share / backup from Loans tab and copy share link
+    const writeTextMock = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'share', { configurable: true, value: undefined })
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: writeTextMock } })
+
+    await wrapper.get('#tab-loans').trigger('click')
+    const shareTrigger = wrapper.get<HTMLButtonElement>('[data-testid="open-share-backup"]')
+    await shareTrigger.trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.get<HTMLButtonElement>('[data-testid="copy-share-link"]').element.disabled).toBe(false)
+    })
+    await wrapper.get('[data-testid="copy-share-link"]').trigger('click')
+    await flushPromises()
+    expect(writeTextMock).toHaveBeenCalledTimes(1)
+    expect(writeTextMock.mock.calls[0]?.[0]).toContain('#import=')
+
+    await wrapper.get('[data-testid="loan-transfer-dialog"] .dialog-close').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="loan-transfer-dialog"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(shareTrigger.element)
+  })
+
+  it('defers incoming #import= preview while editing a loan and dismisses hash previews on browser Back', async () => {
+    const built = await buildShareUrl([incomingLoanA], 'http://localhost:3000/')
+    if (!built.ok) throw new Error('Expected share url')
+
+    // Open loan editor with unsaved draft
+    await wrapper.get('.add-button').trigger('click')
+    await wrapper.get('#loan-name').setValue('Unsaved draft')
+
+    // Navigating to #import= while editing must keep the editor and draft intact
+    window.history.replaceState(null, '', `/#import=${built.payload}`)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await flushPromises()
+    expect(wrapper.find('#loan-name').exists()).toBe(true)
+    expect(wrapper.get<HTMLInputElement>('#loan-name').element.value).toBe('Unsaved draft')
+    expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
+
+    // Closing the editor then opens the deferred #import= preview
+    await wrapper.get('.close-button').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(true)
+    })
+
+    // Browser Back removing the #import= fragment dismisses the preview
+    window.history.replaceState(null, '', '/')
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
   })
 })
