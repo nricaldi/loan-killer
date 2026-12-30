@@ -1,5 +1,5 @@
 import { parseDate } from '../domain/dates'
-import { validateLoan } from '../domain/loan'
+import { validateLoan, type Loan } from '../domain/loan'
 import { validatePortfolio, type LoanRecord } from '../domain/portfolio'
 
 export const LOAN_STORAGE_KEY = 'loan-killer.loans'
@@ -8,6 +8,7 @@ const STORAGE_VERSION = 2
 
 export type LoanStorageIssue = 'load-error' | 'save-error' | 'conflict'
 export type StorageAccess = () => Pick<Storage, 'getItem' | 'setItem'>
+export type PortableLoan = Loan & { dueDay: number }
 
 export interface LoadedLoans {
   loans: LoanRecord[]
@@ -21,12 +22,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readLoan(value: unknown, requireDueDay: boolean): LoanRecord {
+export function readLoanFields(value: unknown, requireDueDay: boolean): PortableLoan {
   if (!isObject(value)
-    || typeof value.id !== 'string' || !value.id.trim() || value.id.length > 128
     || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 80
     || (value.type !== 'subsidized' && value.type !== 'unsubsidized')
-    || typeof value.fromExample !== 'boolean'
     || typeof value.principalCents !== 'number'
     || typeof value.accruedInterestCents !== 'number'
     || typeof value.annualRatePercent !== 'number'
@@ -47,11 +46,9 @@ function readLoan(value: unknown, requireDueDay: boolean): LoanRecord {
   } else {
     dueDay = parsedNextPayment.getUTCDate()
   }
-  const loan: LoanRecord = {
-    id: value.id,
+  const loan: PortableLoan = {
     name: value.name,
     type: value.type,
-    fromExample: value.fromExample,
     principalCents: value.principalCents,
     accruedInterestCents: value.accruedInterestCents,
     annualRatePercent: value.annualRatePercent,
@@ -63,6 +60,19 @@ function readLoan(value: unknown, requireDueDay: boolean): LoanRecord {
   validateLoan(loan)
   if (Number(loan.annualRatePercent.toFixed(4)) !== loan.annualRatePercent) throw new Error('Invalid saved interest rate precision.')
   return loan
+}
+
+function readLoan(value: unknown, requireDueDay: boolean): LoanRecord {
+  if (!isObject(value)
+    || typeof value.id !== 'string' || !value.id.trim() || value.id.length > 128
+    || typeof value.fromExample !== 'boolean') {
+    throw new Error('Invalid saved loan.')
+  }
+  return {
+    id: value.id,
+    fromExample: value.fromExample,
+    ...readLoanFields(value, requireDueDay),
+  }
 }
 
 function readLoanList(value: unknown, requireDueDay: boolean): LoanRecord[] {
