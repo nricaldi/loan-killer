@@ -68,10 +68,7 @@ function handleFooterClick() {
     aria-labelledby="home-heading"
     data-testid="home-hero-card"
   >
-    <div
-      class="home-hero-top"
-      :class="{ 'has-stable-height': model.kind !== 'all-hidden' && model.kind !== 'unavailable' }"
-    >
+    <div class="home-hero-top">
       <div class="home-hero-main">
         <h2 id="home-heading" tabindex="-1" class="home-hero-headline" :title="model.headline">
           {{ model.headline }}
@@ -193,11 +190,6 @@ function handleFooterClick() {
   flex-direction: column;
 }
 
-.home-hero-top.has-stable-height {
-  min-height: 12.5rem;
-  justify-content: space-between;
-}
-
 .home-hero-top :focus-visible {
   outline: 3px solid var(--focus-on-dark);
   outline-offset: 3px;
@@ -270,17 +262,13 @@ function handleFooterClick() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3) var(--space-4);
-  margin-top: var(--space-4);
+  margin-top: var(--space-3);
   padding-top: var(--space-3);
   border-top: 1px solid rgba(255, 255, 255, 0.14);
   font-variant-numeric: tabular-nums;
 }
 
 @container plan (max-width: 19rem) {
-  .home-hero-top.has-stable-height {
-    min-height: 17.5rem;
-  }
-
   .home-hero-metrics {
     grid-template-columns: minmax(0, 1fr);
   }

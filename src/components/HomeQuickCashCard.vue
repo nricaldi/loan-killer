@@ -124,8 +124,8 @@ function handleInput(event: Event) {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 3rem;
-  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  height: 3rem;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   background: #fafafa;
@@ -173,10 +173,10 @@ function handleInput(event: Event) {
 }
 
 .clear-cash-button {
-  min-height: 2.25rem;
+  align-self: stretch;
   padding: 0 var(--space-3);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-md) - var(--space-1) - 1px);
   background: var(--surface-muted);
   color: var(--text-secondary);
   font-size: var(--font-xs);
