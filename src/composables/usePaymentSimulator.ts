@@ -6,7 +6,7 @@ import { effectivePreferences } from '../domain/paymentRecommendations'
 import type { ExtraScenarioId } from '../domain/paymentScenarios'
 import { paymentWarning } from '../domain/paymentWarning'
 import { projectPortfolio, type LoanRecord, type PortfolioProjection } from '../domain/portfolio'
-import type { RecurringExtraEvent } from '../domain/recurringPayments'
+import { projectRecurringSummary, type RecurringExtraEvent, type RecurringPolicy } from '../domain/recurringPayments'
 import {
   createSimulatorState,
   disabledCents,
@@ -222,6 +222,7 @@ export function usePaymentSimulator(
     state.value.goalMonth || (actualPayoff.value?.status === 'paid-off' ? actualPayoff.value.payoffDate.slice(0, 7) : ''),
   )
   const noGoalPayoffMonth = computed(() => {
+    const currentLoans = loans()
     const oneTimeCents = enteredOneTimeCents.value ?? 0
     if (oneTimeCents > 0) {
       const oneTimeScenario = activeRecommendation.value?.result.scenarios.find(s => s.id === 'one-time')
@@ -229,9 +230,18 @@ export function usePaymentSimulator(
         return oneTimeScenario.portfolio.projection.payoffDate.slice(0, 7)
       }
     }
-    if (state.value.preferences.rollFreedMinimums && (enteredMonthlyCents.value ?? 0) === 0 && !state.value.goalMonth) {
-      if (selectedPlan.value?.portfolio.projection.status === 'paid-off') {
-        return selectedPlan.value.portfolio.projection.payoffDate.slice(0, 7)
+    const effPrefs = effectivePreferences(state.value.preferences, currentLoans)
+    if (effPrefs.rollFreedMinimums && currentLoans.length >= 2) {
+      const policy: RecurringPolicy = activeRecommendation.value?.option.recurringPolicy
+        ?? (effPrefs.strategy.kind === 'auto' ? { kind: 'highest-rate' } : effPrefs.strategy)
+      const rolloverOnly = projectRecurringSummary(currentLoans, {
+        extraMonthlyCents: 0,
+        extraPayments: [],
+        policy,
+        rollFreedMinimums: true,
+      })
+      if (rolloverOnly?.status === 'paid-off' && rolloverOnly.payoffDate) {
+        return rolloverOnly.payoffDate.slice(0, 7)
       }
     }
     const baseline = baselinePortfolio.value?.projection

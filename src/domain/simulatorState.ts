@@ -974,8 +974,24 @@ export function reduceSimulator(
     }
 
     case 'GoalCleared': {
+      const wasGoalBusy = state.goalSearch.status === 'searching'
+      const hadGoal = state.goalMonth !== ''
+        || state.acceptedGoal !== null
+        || state.mode.kind === 'full-payoff-goal'
+
+      if (!hadGoal && !wasGoalBusy) {
+        return { state, effects: [] }
+      }
+
       const canceled = cancelGoalState(state, true)
       const effects: SimulatorEffect[] = [...canceled.effects]
+
+      // If only a pending goal search was running over manual amounts, restore those manual amounts untouched.
+      if (!hadGoal) {
+        const restored = restoreComparisonAfterGoalAbort(canceled.state, context)
+        return { state: restored.state, effects: [...effects, ...restored.effects] }
+      }
+
       const preFull = state.mode.kind === 'full-payoff-goal' ? state.mode.preFullPayoff : null
       const nextCards: SavingCard[] = state.cards.map((card) => {
         if (card.kind === 'one-time') {

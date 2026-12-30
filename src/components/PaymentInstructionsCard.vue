@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { PortfolioProjection } from '../domain/portfolio'
-import { money } from '../format'
+import { formatDate, money } from '../format'
 import type { PaymentInstructionsModel } from '../presenters/actionPlan'
 
 const props = withDefaults(defineProps<{
   model: PaymentInstructionsModel
   canOpenWhy?: boolean
-  nextMonthlyBillCents?: number | null
+  nextScheduledPayment?: { date: string; amountCents: number } | null
   activePortfolio?: PortfolioProjection | null
 }>(), {
   canOpenWhy: false,
-  nextMonthlyBillCents: null,
+  nextScheduledPayment: null,
   activePortfolio: null,
 })
 
@@ -20,7 +20,11 @@ const emit = defineEmits<{
   openWhy: []
 }>()
 
-const hasSteps = computed(() => Boolean(props.model.steps?.length))
+const hasPrimaryStep = computed(() =>
+  Boolean(props.model.steps?.some(step =>
+    step.label === 'Today' || step.label.startsWith('First monthly extra'),
+  )),
+)
 const isPaidOffToday = computed(() =>
   props.model.kind === 'full-payoff'
   || (props.activePortfolio?.projection.status === 'paid-off'
@@ -51,7 +55,34 @@ const isPaidOffToday = computed(() =>
     </div>
 
     <div class="plan-ledger">
-      <template v-if="hasSteps">
+      <div v-if="!hasPrimaryStep" class="ledger-row">
+        <span class="ledger-when">{{ isPaidOffToday ? 'Today' : 'Action' }}</span>
+        <div class="ledger-move">
+          <p class="ledger-headline">
+            {{ model.headline }}
+            <span v-if="model.paysOffBadge" class="pays-off-pill">{{ model.paysOffBadge }}</span>
+          </p>
+          <p v-if="model.subline" class="ledger-note">{{ model.subline }}</p>
+          <ul v-if="model.inlineFullPayoffAllocations?.length" class="split-list">
+            <li v-for="item in model.inlineFullPayoffAllocations" :key="item.loanId">
+              <button class="loan-link" type="button" @click="emit('inspectLoan', item.loanId)">
+                {{ item.loanName }}
+              </button>
+              <strong class="split-amount">{{ money(item.amountCents) }}</strong>
+            </li>
+          </ul>
+          <ul v-else-if="model.fullPayoffAllocations?.length" class="split-list">
+            <li v-for="item in model.fullPayoffAllocations" :key="item.loanId">
+              <button class="loan-link" type="button" @click="emit('inspectLoan', item.loanId)">
+                {{ item.loanName }}
+              </button>
+              <strong class="split-amount">{{ money(item.amountCents) }}</strong>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <template v-if="model.steps?.length">
         <div v-for="step in model.steps" :key="step.label" class="ledger-row">
           <span class="ledger-when">{{ step.label }}</span>
           <div class="ledger-move">
@@ -74,35 +105,6 @@ const isPaidOffToday = computed(() =>
           </div>
         </div>
       </template>
-
-      <template v-else>
-        <div class="ledger-row">
-          <span class="ledger-when">{{ isPaidOffToday ? 'Today' : 'Action' }}</span>
-          <div class="ledger-move">
-            <p class="ledger-headline">
-              {{ model.headline }}
-              <span v-if="model.paysOffBadge" class="pays-off-pill">{{ model.paysOffBadge }}</span>
-            </p>
-            <p v-if="model.subline" class="ledger-note">{{ model.subline }}</p>
-            <ul v-if="model.inlineFullPayoffAllocations?.length" class="split-list">
-              <li v-for="item in model.inlineFullPayoffAllocations" :key="item.loanId">
-                <button class="loan-link" type="button" @click="emit('inspectLoan', item.loanId)">
-                  {{ item.loanName }}
-                </button>
-                <strong class="split-amount">{{ money(item.amountCents) }}</strong>
-              </li>
-            </ul>
-            <ul v-else-if="model.fullPayoffAllocations?.length" class="split-list">
-              <li v-for="item in model.fullPayoffAllocations" :key="item.loanId">
-                <button class="loan-link" type="button" @click="emit('inspectLoan', item.loanId)">
-                  {{ item.loanName }}
-                </button>
-                <strong class="split-amount">{{ money(item.amountCents) }}</strong>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </template>
     </div>
 
     <p v-for="note in model.notes" :key="note" class="plan-note">{{ note }}</p>
@@ -114,9 +116,9 @@ const isPaidOffToday = computed(() =>
         <span>Remaining balance</span>
         <strong>$0.00</strong>
       </template>
-      <template v-else-if="nextMonthlyBillCents !== null">
-        <span>Next monthly bill</span>
-        <strong>{{ money(nextMonthlyBillCents) }}</strong>
+      <template v-else-if="nextScheduledPayment !== null">
+        <span>Next scheduled payment · {{ formatDate(nextScheduledPayment.date) }}</span>
+        <strong>{{ money(nextScheduledPayment.amountCents) }}</strong>
       </template>
     </div>
   </section>

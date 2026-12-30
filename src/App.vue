@@ -165,17 +165,18 @@ const activePortfolio = computed(() => previewData.value?.portfolio ?? null)
 const displayedLoans = computed(() => (activePortfolio.value ?? portfolio.value)?.loans ?? [])
 const hasActiveVisualPlan = computed(() => Boolean(activePortfolio.value) && (planIsActive.value || hasFullPayoffQuote.value))
 
-const nextMonthlyBillCents = computed<number | null>(() => {
+const nextScheduledPayment = computed<{ date: string; amountCents: number } | null>(() => {
   const active = activePortfolio.value ?? baselinePortfolio.value
   if (!active || active.projection.status !== 'paid-off') return null
   const next = active.projection.schedule.find(p => p.date > active.balanceDate)
-  return next ? next.paymentCents : null
+  return next ? { date: next.date, amountCents: next.paymentCents } : null
 })
 
 const planWhy = computed(() => buildPlanWhyModel({
   includedLoans: sortedLoans.value,
   baselinePortfolio: baselinePortfolio.value,
   recommendation: activeRecommendation.value,
+  fullPayoff: fullPayoff.value,
   ordinals: actionPlan.value.ordinals,
   explanation: actionPlan.value.explanation,
 }))
@@ -678,7 +679,7 @@ async function confirmImport(mode: 'replace' | 'add') {
                   v-if="actionPlan.instructions"
                   :model="actionPlan.instructions"
                   :can-open-why="Boolean(planWhy)"
-                  :next-monthly-bill-cents="nextMonthlyBillCents"
+                  :next-scheduled-payment="nextScheduledPayment"
                   :active-portfolio="activePortfolio"
                   @inspect-loan="inspectLoan"
                   @open-why="openWhy"

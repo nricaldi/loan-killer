@@ -472,13 +472,14 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
   }
 
   function buildFullPayoffOutput(params: {
+    portfolio: PortfolioProjection
     totalCents: number
     requestedOneTimeCents: number
     requestedMonthlyCents: number
     recipients: ActionRecipientItem[]
     subsetBanner?: string
   }): ActionPlanOutput {
-    const { totalCents, requestedOneTimeCents, requestedMonthlyCents, recipients, subsetBanner } = params
+    const { portfolio, totalCents, requestedOneTimeCents, requestedMonthlyCents, recipients, subsetBanner } = params
     const scopeText = describeAllocationScope(includedCount, hasHidden)
     const directiveHeadline = includedCount === 1
       ? `Pay ${money(totalCents)} to pay off ${recipients[0]!.loanName} today`
@@ -500,6 +501,20 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     const footerLabel = includedCount === 1
       ? `Pay ${money(totalCents)} to ${recipients[0]!.loanName}`
       : `Pay ${money(totalCents)} across ${scopeText}`
+    const payoffSavingsCents = baselinePortfolio?.projection.status === 'paid-off'
+      && portfolio.projection.status === 'paid-off'
+      ? clampInterestSavingsCents(
+          baselinePortfolio.projection.remainingInterestCents - portfolio.projection.remainingInterestCents,
+        )
+      : null
+    const breakdown = portfolio.projection.status === 'paid-off'
+      ? buildRepaymentBreakdown({
+          portfolio,
+          projection: portfolio.projection,
+          savingsCents: payoffSavingsCents,
+          appliedOneTimeCents: totalCents,
+        })
+      : undefined
 
     return withUpdatingState({
       hero: {
@@ -529,6 +544,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
                 caption: 'after today',
               },
         },
+        breakdown,
         staleNotice: buildStaleNotice(freshness, true),
         footer: {
           kind: 'view-plan',
@@ -562,6 +578,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       toRecipient(item.loanId, item.loanName, item.amountCents, { paidOff: true, balanceAfterCents: 0 }),
     )
     return buildFullPayoffOutput({
+      portfolio: fullPayoff.portfolio,
       totalCents: fullPayoff.totalCents,
       requestedOneTimeCents: fullPayoff.requestedOneTimeCents,
       requestedMonthlyCents: fullPayoff.requestedMonthlyCents,
@@ -611,6 +628,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           }),
         )
         return buildFullPayoffOutput({
+          portfolio: plan.portfolio,
           totalCents: oneTimePlan.totalAppliedCents,
           requestedOneTimeCents: result.request.oneTimeCents,
           requestedMonthlyCents: result.request.extraMonthlyCents,
