@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import ImportPreviewDialog from './components/ImportPreviewDialog.vue'
 import LoanForm from './components/LoanForm.vue'
 import LoanList from './components/LoanList.vue'
 import LoanModal from './components/LoanModal.vue'
 import LoanOverview, { type WorkspaceTab } from './components/LoanOverview.vue'
 import LoanStorageNotice from './components/LoanStorageNotice.vue'
+import LoanTransferDialog from './components/LoanTransferDialog.vue'
 import PaymentSimulator from './components/PaymentSimulator.vue'
 import { useLoanStorage } from './composables/useLoanStorage'
 import { summarizePortfolioFreshness } from './domain/balanceFreshness'
@@ -16,6 +18,13 @@ import { paymentWarning } from './domain/paymentWarning'
 import { projectPortfolio, type LoanRecord, type PortfolioProjection } from './domain/portfolio'
 import { formatDate, money } from './format'
 import { computeDuplicateOrdinals, type CanonicalLoanAllocation } from './presenters/actionPlan'
+import type { PortableLoan } from './storage/loanStorage'
+import {
+  decodeSharePayload,
+  extractSharePayloadFromHash,
+  materializeImportedLoans,
+  SHARE_HASH_PREFIX,
+} from './storage/loanTransfer'
 
 const { loans: savedLoans, issue: storageIssue, requiresReplacement, setLoans, retrySaving, replaceSavedCopy } = useLoanStorage()
 const currentDate = ref(today())
@@ -31,15 +40,20 @@ function refreshDate() {
 
 let dateTimer: ReturnType<typeof setInterval> | undefined
 let highlightTimer: ReturnType<typeof setTimeout> | undefined
+let hashImportSeq = 0
 
 onMounted(() => {
   window.addEventListener('focus', refreshDate)
   document.addEventListener('visibilitychange', refreshDate)
+  window.addEventListener('hashchange', checkHashImport)
   dateTimer = setInterval(refreshDate, 30_000)
+  void checkHashImport()
 })
 onUnmounted(() => {
+  hashImportSeq++
   window.removeEventListener('focus', refreshDate)
   document.removeEventListener('visibilitychange', refreshDate)
+  window.removeEventListener('hashchange', checkHashImport)
   clearInterval(dateTimer)
   clearTimeout(highlightTimer)
 })
@@ -87,6 +101,22 @@ const editorInitialFocus = ref<'name' | 'payment'>('name')
 const addButton = ref<HTMLButtonElement | null>(null)
 let editorTrigger: HTMLElement | null = null
 const lastAction = ref('')
+
+const transferOpen = ref(false)
+const transferMode = ref<'share' | 'import'>('share')
+let transferTrigger: HTMLElement | null = null
+
+const importPreview = ref<{
+  open: boolean
+  source: 'link' | 'file' | 'paste'
+  loans: PortableLoan[] | null
+  errorMessage: string | null
+}>({
+  open: false,
+  source: 'link',
+  loans: null,
+  errorMessage: null,
+})
 
 const sortedLoans = computed(() => [...loans.value].sort((left, right) => left.name.localeCompare(right.name, 'en', { numeric: true, sensitivity: 'base' })))
 const selectedLoans = computed(() => sortedLoans.value.filter(loan => !hiddenLoanIds.value.includes(loan.id)))
@@ -271,6 +301,101 @@ async function reviewMinimums() {
   if (firstAttention) flashHighlight(firstAttention)
   await overviewRef.value?.navigateToMinimums(firstAttention)
 }
+
+function clearImportHash() {
+  if (!window.location.hash.startsWith(SHARE_HASH_PREFIX)) return
+  try {
+    window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  } catch {
+    // Ignore restricted history APIs.
+  }
+}
+
+async function checkHashImport() {
+  const payload = extractSharePayloadFromHash(window.location.hash)
+  if (payload === null) return
+  const seq = ++hashImportSeq
+  const decoded = await decodeSharePayload(payload)
+  if (seq !== hashImportSeq) return
+
+  if (editorOpen.value || transferOpen.value) {
+    editorOpen.value = false
+    editingId.value = null
+    editorInitialFocus.value = 'name'
+    transferOpen.value = false
+    await nextTick()
+    if (seq !== hashImportSeq) return
+  }
+
+  transferTrigger = null
+  importPreview.value = decoded.ok
+    ? { open: true, source: 'link', loans: decoded.loans, errorMessage: null }
+    : { open: true, source: 'link', loans: null, errorMessage: decoded.message }
+}
+
+function openTransferSheet(mode: 'share' | 'import', event: MouseEvent) {
+  transferTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  transferMode.value = mode
+  transferOpen.value = true
+}
+
+async function closeTransferSheet() {
+  transferOpen.value = false
+  await nextTick()
+  if (tryFocusVisible(transferTrigger)) return
+  addButton.value?.focus()
+}
+
+async function handleTransferImportReady(payload: { source: 'link' | 'file' | 'paste'; loans: PortableLoan[] }) {
+  transferOpen.value = false
+  await nextTick()
+  importPreview.value = {
+    open: true,
+    source: payload.source,
+    loans: payload.loans,
+    errorMessage: null,
+  }
+}
+
+async function dismissImportPreview() {
+  const wasLink = importPreview.value.source === 'link'
+  importPreview.value = { open: false, source: 'link', loans: null, errorMessage: null }
+  if (wasLink) clearImportHash()
+  await nextTick()
+  if (tryFocusVisible(transferTrigger)) return
+  addButton.value?.focus()
+}
+
+async function confirmImport(mode: 'replace' | 'add') {
+  const incoming = importPreview.value.loans
+  if (!incoming?.length) {
+    await dismissImportPreview()
+    return
+  }
+  const wasEmpty = savedLoans.value.length === 0
+  const wasLink = importPreview.value.source === 'link'
+  const records = materializeImportedLoans(incoming)
+
+  if (mode === 'add' && !wasEmpty) {
+    setLoans([...savedLoans.value, ...records])
+    preview.value = null
+    allocations.value = []
+    recordPortfolioChange(`Added ${records.length} ${records.length === 1 ? 'loan' : 'loans'}.`)
+  } else {
+    setLoans(records)
+    hiddenLoanIds.value = []
+    preview.value = null
+    allocations.value = []
+    recordPortfolioChange(`Imported ${records.length} ${records.length === 1 ? 'loan' : 'loans'}.`)
+  }
+
+  if (wasEmpty) activeTab.value = 'plan'
+  importPreview.value = { open: false, source: 'link', loans: null, errorMessage: null }
+  if (wasLink) clearImportHash()
+  await nextTick()
+  if (tryFocusVisible(transferTrigger)) return
+  addButton.value?.focus()
+}
 </script>
 
 <template>
@@ -301,6 +426,24 @@ async function reviewMinimums() {
         @remove="editingId && removeLoan(editingId)"
       />
     </LoanModal>
+
+    <LoanTransferDialog
+      :open="transferOpen"
+      :loans="savedLoans"
+      :mode="transferMode"
+      @close="closeTransferSheet"
+      @import-ready="handleTransferImportReady"
+    />
+
+    <ImportPreviewDialog
+      :open="importPreview.open"
+      :source="importPreview.source"
+      :loans="importPreview.loans"
+      :error-message="importPreview.errorMessage"
+      :existing-loan-count="savedLoans.length"
+      @close="dismissImportPreview"
+      @confirm="confirmImport"
+    />
 
     <main id="main">
       <h1 class="sr-only">Loan payoff dashboard</h1>
@@ -345,6 +488,7 @@ async function reviewMinimums() {
                   :freshness="freshness"
                   @edit="editLoan"
                   @show-all="showAllLoans"
+                  @share-backup="openTransferSheet('share', $event)"
                 />
                 <p id="loan-payment-help" class="sr-only">Select any loan to edit its balance, monthly minimum, plan inclusion, or removal. Extra payments in Plan are hypothetical.</p>
               </div>
@@ -356,7 +500,18 @@ async function reviewMinimums() {
           <h2 id="empty-heading">There’s a finish line. Let’s find yours.</h2>
           <p>See your total repayment cost, how much goes to interest, and when you could be debt-free.</p>
           <button ref="addButton" class="primary-button add-button" type="button" @click="addLoan">Add your first loan</button>
-          <button class="text-button try-example-button" type="button" @click="loadExample">Just exploring? Try an example</button>
+          <div class="empty-secondary-actions">
+            <button class="text-button try-example-button" type="button" @click="loadExample">Just exploring? Try an example</button>
+            <button
+              class="text-button import-backup-button"
+              type="button"
+              aria-haspopup="dialog"
+              data-testid="empty-import-button"
+              @click="openTransferSheet('import', $event)"
+            >
+              Import backup
+            </button>
+          </div>
         </section>
       </div>
 
@@ -394,7 +549,7 @@ main { display: flex; flex-direction: column; gap: var(--space-5); padding-block
 .empty-state { padding: var(--space-9) var(--space-6); display: flex; flex-direction: column; align-items: center; text-align: center; }
 .empty-state h2 { font-size: clamp(1.5rem, 3vw, 2rem); }
 .empty-state > p:not(.eyebrow) { max-width: 30rem; color: var(--text-muted); font-size: var(--font-sm); line-height: 1.8; margin: var(--space-3) 0 var(--space-5); }
-.empty-state .text-button { margin-top: var(--space-3); }
+.empty-secondary-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-1) var(--space-5); margin-top: var(--space-3); }
 @media (max-width: 65rem) { .app-shell { padding-inline: var(--space-6); } }
 @media (max-width: 35rem) {
   .app-shell { padding-inline: var(--space-4); }
