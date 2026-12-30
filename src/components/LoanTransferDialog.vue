@@ -646,6 +646,8 @@ onBeforeUnmount(() => {
   font-size: var(--font-sm);
   font-weight: 650;
   line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   cursor: pointer;
   touch-action: manipulation;
 }

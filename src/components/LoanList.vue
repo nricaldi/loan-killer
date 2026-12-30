@@ -158,10 +158,11 @@ defineExpose({ prepareToHide })
 }
 
 .share-backup-button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: var(--size-touch-target);
+  min-height: 2.25rem;
   padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
@@ -170,8 +171,16 @@ defineExpose({ prepareToHide })
   font-size: var(--font-sm);
   font-weight: 650;
   line-height: 1;
+  text-box-trim: trim-both;
+  text-box-edge: cap alphabetic;
   white-space: nowrap;
   touch-action: manipulation;
+}
+
+.share-backup-button::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
 }
 
 .share-backup-button:hover {
