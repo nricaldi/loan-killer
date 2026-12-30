@@ -36,19 +36,50 @@ export function parseMoney(value: string): number | null {
   return Number.isSafeInteger(cents) && cents <= 1_000_000_000 ? cents : null
 }
 
-export function createExampleLoan(date = today()): Loan {
-  const nextPaymentDate = addMonths(date, 1)
-  return {
-    name: 'My federal student loan',
+const EXAMPLE_LOAN_SPECS: readonly Omit<Loan, 'balanceDate' | 'nextPaymentDate' | 'dueDay'>[] = [
+  {
+    name: 'Direct Loan 01',
     type: 'unsubsidized',
-    principalCents: 1_800_000,
-    accruedInterestCents: 7_500,
+    principalCents: 1_240_000,
+    accruedInterestCents: 6_500,
+    annualRatePercent: 6.8,
+    monthlyPaymentCents: 14_500,
+  },
+  {
+    name: 'Direct Loan 02',
+    type: 'unsubsidized',
+    principalCents: 680_000,
+    accruedInterestCents: 3_000,
     annualRatePercent: 5.5,
-    monthlyPaymentCents: 20_000,
+    monthlyPaymentCents: 8_000,
+  },
+  {
+    name: 'Direct Loan 03',
+    type: 'subsidized',
+    principalCents: 420_000,
+    accruedInterestCents: 0,
+    annualRatePercent: 4.5,
+    monthlyPaymentCents: 5_000,
+  },
+  {
+    name: 'Direct Loan 04',
+    type: 'subsidized',
+    principalCents: 210_000,
+    accruedInterestCents: 0,
+    annualRatePercent: 3.75,
+    monthlyPaymentCents: 4_000,
+  },
+]
+
+export function createExampleLoans(date = today()): Loan[] {
+  const nextPaymentDate = addMonths(date, 1)
+  const dueDay = effectiveDueDay({ nextPaymentDate })
+  return EXAMPLE_LOAN_SPECS.map((spec) => ({
+    ...spec,
     balanceDate: date,
     nextPaymentDate,
-    dueDay: effectiveDueDay({ nextPaymentDate }),
-  }
+    dueDay,
+  }))
 }
 
 export function estimateLoanPaymentGuidance(

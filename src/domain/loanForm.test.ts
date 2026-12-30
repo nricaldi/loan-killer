@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { parseMoney, validateLoanForm, type LoanFormValues } from './loanForm'
+import { projectLoan } from './loan'
+import { createExampleLoans, parseMoney, validateLoanForm, type LoanFormValues } from './loanForm'
+import { allocateOneTimeSpillover } from './oneTimePayment'
+import { projectPortfolio, type LoanRecord } from './portfolio'
+import { projectRecurringPayments } from './recurringPayments'
 
 const values: LoanFormValues = {
   name: 'Direct Loan 01',
@@ -73,5 +77,66 @@ describe('loan form validation', () => {
     })
     expect(validateLoanForm({ ...values, annualRate: '5.5%%' }).errors.annualRate).toBeTruthy()
     expect(validateLoanForm({ ...values, annualRate: '%' }).errors.annualRate).toBeTruthy()
+  })
+})
+
+describe('createExampleLoans', () => {
+  it('returns 4 varied federal loans that pass validation and amortize cleanly to paid-off', () => {
+    const loans = createExampleLoans('2025-01-31')
+    expect(loans).toHaveLength(4)
+    expect(new Set(loans.map((loan) => loan.type))).toEqual(new Set(['subsidized', 'unsubsidized']))
+    expect(new Set(loans.map((loan) => loan.annualRatePercent)).size).toBe(4)
+    expect(new Set(loans.map((loan) => loan.principalCents)).size).toBe(4)
+
+    const payoffDates = new Set<string>()
+    for (const loan of loans) {
+      expect(loan.balanceDate).toBe('2025-01-31')
+      expect(loan.nextPaymentDate).toBe('2025-02-28')
+      expect(loan.dueDay).toBe(28)
+
+      const validated = validateLoanForm({
+        name: loan.name,
+        type: loan.type,
+        principal: (loan.principalCents / 100).toFixed(2),
+        accruedInterest: (loan.accruedInterestCents / 100).toFixed(2),
+        annualRate: String(loan.annualRatePercent),
+        monthlyPayment: (loan.monthlyPaymentCents / 100).toFixed(2),
+        balanceDate: loan.balanceDate,
+        nextPaymentDate: loan.nextPaymentDate,
+      }, { minNextPaymentDate: loan.balanceDate, dueDay: loan.dueDay })
+      expect(validated.errors).toEqual({})
+      expect(validated.loan).toEqual(loan)
+
+      const projection = projectLoan(loan)
+      expect(projection.status).toBe('paid-off')
+      if (projection.status === 'paid-off') {
+        expect(projection.paymentCount).toBeLessThanOrEqual(120)
+        payoffDates.add(projection.payoffDate)
+      }
+    }
+
+    expect(payoffDates.size).toBe(4)
+  })
+
+  it('gives Avalanche and Snowball different first targets and shows clear rollover acceleration', () => {
+    const records: LoanRecord[] = createExampleLoans('2025-01-01').map((loan, index) => ({
+      ...loan,
+      id: `example-${index + 1}`,
+      fromExample: true,
+    }))
+    const baseline = projectPortfolio(records)!
+    expect(baseline.projection.status).toBe('paid-off')
+
+    const avalanche = allocateOneTimeSpillover(records, 50_000, '2025-01-01', { kind: 'highest-rate' })
+    const snowball = allocateOneTimeSpillover(records, 50_000, '2025-01-01', { kind: 'smallest-balance' })
+    expect(avalanche.allocations[0]?.loanName).toBe('Direct Loan 01')
+    expect(snowball.allocations[0]?.loanName).toBe('Direct Loan 04')
+
+    const withRollover = projectRecurringPayments(records, 0, undefined, 'highest-rate', true)!
+    expect(withRollover.projection.status).toBe('paid-off')
+    if (baseline.projection.status === 'paid-off' && withRollover.projection.status === 'paid-off') {
+      expect(withRollover.projection.remainingInterestCents).toBeLessThan(baseline.projection.remainingInterestCents)
+      expect(withRollover.projection.payoffDate < baseline.projection.payoffDate).toBe(true)
+    }
   })
 })

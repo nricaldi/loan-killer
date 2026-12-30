@@ -184,4 +184,18 @@ describe('LoanForm', () => {
     expect(dueToday.get('#payment-warning').text()).not.toContain('First period interest')
     dueToday.unmount()
   })
+
+  it('emits example when Try example loans is clicked in add mode and hides it when editing', async () => {
+    const addForm = mount(LoanForm, { props: { currentDate: '2025-01-01' } })
+    const button = addForm.get('.example-button')
+    expect(button.text()).toContain('Try example loans')
+    await button.trigger('click')
+    expect(addForm.emitted('example')).toHaveLength(1)
+    expect(addForm.emitted('submit')).toBeUndefined()
+    addForm.unmount()
+
+    const editForm = mount(LoanForm, { props: { initialLoan: staleLoan, currentDate: '2025-01-01' } })
+    expect(editForm.find('.example-button').exists()).toBe(false)
+    editForm.unmount()
+  })
 })
