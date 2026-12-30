@@ -214,12 +214,29 @@ export function usePaymentSimulator(
     const baseline = baselinePortfolio.value?.projection
     return Math.min(1200, Math.max(12, baseline?.status === 'paid-off' ? monthDistance(goalAnchor.value, baseline.payoffDate) : 600))
   })
+  const goalMonth = computed(() => state.value.goalMonth)
   const actualPayoff = computed(() =>
     fullPayoff.value?.portfolio.projection ?? selectedPlan.value?.portfolio.projection ?? baselinePortfolio.value?.projection,
   )
   const displayedGoalMonth = computed(() =>
     state.value.goalMonth || (actualPayoff.value?.status === 'paid-off' ? actualPayoff.value.payoffDate.slice(0, 7) : ''),
   )
+  const noGoalPayoffMonth = computed(() => {
+    const oneTimeCents = enteredOneTimeCents.value ?? 0
+    if (oneTimeCents > 0) {
+      const oneTimeScenario = activeRecommendation.value?.result.scenarios.find(s => s.id === 'one-time')
+      if (oneTimeScenario?.portfolio.projection.status === 'paid-off') {
+        return oneTimeScenario.portfolio.projection.payoffDate.slice(0, 7)
+      }
+    }
+    if (state.value.preferences.rollFreedMinimums && (enteredMonthlyCents.value ?? 0) === 0 && !state.value.goalMonth) {
+      if (selectedPlan.value?.portfolio.projection.status === 'paid-off') {
+        return selectedPlan.value.portfolio.projection.payoffDate.slice(0, 7)
+      }
+    }
+    const baseline = baselinePortfolio.value?.projection
+    return baseline?.status === 'paid-off' ? baseline.payoffDate.slice(0, 7) : ''
+  })
 
   const planIsActive = computed(() => {
     const currentLoans = loans()
@@ -285,6 +302,10 @@ export function usePaymentSimulator(
     dispatch({ type: 'GoalRequested', month })
   }
 
+  function clearGoal() {
+    dispatch({ type: 'GoalCleared' })
+  }
+
   function setGoalError(message: string) {
     dispatch({ type: 'GoalError', message })
   }
@@ -326,7 +347,14 @@ export function usePaymentSimulator(
     baselinePortfolio,
     goalAnchor,
     goalMaxMonths,
+    goalMonth,
     displayedGoalMonth,
+    noGoalPayoffMonth,
+    enteredOneTimeCents,
+    enteredMonthlyCents,
+    fullPayoff,
+    actualPayoff,
+    planIsActive,
     actionPlan,
     chartStaleReason,
     updateAmount,
@@ -337,6 +365,7 @@ export function usePaymentSimulator(
     stopMotion,
     submit,
     setGoal,
+    clearGoal,
     setGoalError,
     selectScenario,
     resetExtras,

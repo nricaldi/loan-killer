@@ -152,6 +152,7 @@ export type SimulatorEvent =
   | { readonly type: 'StopMotion' }
   | { readonly type: 'SubmitRequested' }
   | { readonly type: 'GoalRequested'; readonly month: string }
+  | { readonly type: 'GoalCleared' }
   | { readonly type: 'GoalResolved'; readonly generation: number; readonly result: PayoffGoalResult }
   | { readonly type: 'GoalFailed'; readonly generation: number; readonly message?: string }
   | { readonly type: 'GoalError'; readonly message: string }
@@ -970,6 +971,44 @@ export function reduceSimulator(
         request,
       })
       return { state: nextState, effects }
+    }
+
+    case 'GoalCleared': {
+      const canceled = cancelGoalState(state, true)
+      const effects: SimulatorEffect[] = [...canceled.effects]
+      const preFull = state.mode.kind === 'full-payoff-goal' ? state.mode.preFullPayoff : null
+      const nextCards: SavingCard[] = state.cards.map((card) => {
+        if (card.kind === 'one-time') {
+          if (state.mode.kind === 'full-payoff-goal') {
+            return {
+              ...card,
+              amount: preFull ? preFull.oneTimeAmount : '0',
+              enabled: preFull ? preFull.oneTimeEnabled : true,
+            }
+          }
+          return card
+        }
+        return { ...card, amount: '0', enabled: true }
+      })
+
+      const nextState: SimulatorState = {
+        ...canceled.state,
+        cards: nextCards,
+        acceptedGoal: null,
+        preferenceNotice: '',
+        earlyGoalNotice: '',
+        mode: state.mode.kind === 'full-payoff-goal'
+          ? { kind: 'regular', recommendations: null, selected: 'one-time' }
+          : canceled.state.mode,
+      }
+
+      const compared = evaluateComparison(nextState, context.loans, context.today, {
+        focusErrors: false,
+        preserveSelection: false,
+        loansChanged: false,
+        scheduleMode: 'immediate',
+      })
+      return { state: compared.state, effects: [...effects, ...compared.effects] }
     }
 
     case 'GoalResolved': {
