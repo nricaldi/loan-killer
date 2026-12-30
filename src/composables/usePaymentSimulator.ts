@@ -59,7 +59,7 @@ export function usePaymentSimulator(
   const comparison = usePaymentComparison()
   const noGoalComparison = usePaymentComparison()
   const payoffGoal = usePayoffGoal()
-  const noGoalResult = shallowRef<{ key: string; month: string } | null>(null)
+  const noGoalResult = shallowRef<{ key: string; month: string; failed?: boolean } | null>(null)
   let inFlightNoGoalKey: string | null = null
 
   function runEffects(effects: readonly SimulatorEffect[]) {
@@ -254,7 +254,7 @@ export function usePaymentSimulator(
         noGoalResult.value = null
         return
       }
-      if (noGoalResult.value?.key === query.key) {
+      if (noGoalResult.value?.key === query.key && !noGoalResult.value.failed) {
         inFlightNoGoalKey = null
         noGoalComparison.cancel()
         return
@@ -273,6 +273,9 @@ export function usePaymentSimulator(
         inFlightNoGoalKey = null
         noGoalComparison.cancel()
         noGoalResult.value = { key: query.key, month: matchedRec.option.payoffDate?.slice(0, 7) ?? '' }
+        return
+      }
+      if (noGoalResult.value?.key === query.key && noGoalResult.value.failed) {
         return
       }
       if (inFlightNoGoalKey === query.key) {
@@ -299,7 +302,7 @@ export function usePaymentSimulator(
         onError: () => {
           if (inFlightNoGoalKey === queryKey) inFlightNoGoalKey = null
           if (noGoalQuery.value?.key !== queryKey) return
-          noGoalResult.value = { key: queryKey, month: '' }
+          noGoalResult.value = { key: queryKey, month: '', failed: true }
         },
       }, state.value.isDragging ? 'deferred' : 'immediate')
     },
