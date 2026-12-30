@@ -115,6 +115,28 @@ onBeforeUnmount(() => {
       <div class="why-dialog-body">
         <p class="why-body-text">{{ why.body }}</p>
 
+        <div v-if="why.split" class="why-compare-box" data-testid="home-why-split">
+          <p class="why-compare-heading">{{ why.split.heading }}</p>
+          <ol class="why-split-list">
+            <li
+              v-for="(item, index) in why.split.items"
+              :key="item.loanId"
+              class="why-compare-row"
+              :class="{ 'is-winner': item.paidOff }"
+            >
+              <span>
+                {{ index + 1 }}. {{ item.loanName }}<span v-if="item.paidOff" class="why-paid-tag"> · Pays it off</span>
+              </span>
+              <strong>{{ money(item.amountCents) }}</strong>
+            </li>
+            <li v-if="why.split.leftoverCents > 0" class="why-compare-row">
+              <span>Left over</span>
+              <strong>{{ money(why.split.leftoverCents) }}</strong>
+            </li>
+          </ol>
+          <p v-if="why.split.summary" class="why-compare-summary">{{ why.split.summary }}</p>
+        </div>
+
         <div v-if="why.comparison" class="why-compare-box" data-testid="home-why-comparison">
           <p class="why-compare-heading">{{ why.comparison.heading }}</p>
           <div class="why-compare-row is-winner">
@@ -127,6 +149,10 @@ onBeforeUnmount(() => {
           </div>
           <p class="why-compare-summary">{{ why.comparison.summary }}</p>
         </div>
+
+        <ul v-if="why.sameDayNotes?.length" class="why-sameday-list" data-testid="home-why-sameday-notes">
+          <li v-for="note in why.sameDayNotes" :key="note">{{ note }}</li>
+        </ul>
       </div>
     </div>
   </dialog>
@@ -167,10 +193,12 @@ onBeforeUnmount(() => {
 
 .why-dialog-head h3 {
   margin: 0;
+  min-width: 0;
   font-size: 1.0625rem;
   line-height: 1.25;
   font-weight: 700;
   letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
 }
 
 .dialog-close {
@@ -202,6 +230,7 @@ onBeforeUnmount(() => {
   font-size: var(--font-sm);
   line-height: 1.5;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .why-compare-box {
@@ -232,6 +261,11 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 
+.why-compare-row > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .why-compare-row strong {
   font-weight: 700;
   white-space: nowrap;
@@ -239,6 +273,31 @@ onBeforeUnmount(() => {
 
 .why-compare-row.is-winner strong {
   color: var(--savings-text);
+}
+
+.why-split-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.why-paid-tag {
+  color: var(--savings-text);
+  font-weight: 650;
+}
+
+.why-sameday-list {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
 }
 
 .why-compare-summary {

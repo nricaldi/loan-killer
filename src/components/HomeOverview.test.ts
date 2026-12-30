@@ -99,8 +99,124 @@ describe('HomeOverview', () => {
     await flushPromises()
 
     expect(wrapper.get('#home-heading').text()).toBe('Your loan is hidden')
+    expect(wrapper.find('[data-testid="home-quick-cash-card"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="home-open-explore"]').exists()).toBe(false)
     await wrapper.get('[data-testid="home-hero-footer"]').trigger('click')
     expect(wrapper.emitted('includeAll')).toHaveLength(1)
+  })
+
+  it('supports +$300 chip toggle, typing custom cash, Clear, and updated Breakdown & Why sheets', async () => {
+    const loans = [
+      makeLoan({ id: 'x', name: 'Loan X', principalCents: 350_000, annualRatePercent: 6.1, monthlyPaymentCents: 5_000 }),
+      makeLoan({ id: 'y', name: 'Loan Y', principalCents: 400_000, annualRatePercent: 6.8, monthlyPaymentCents: 30_000 }),
+    ]
+
+    const wrapper = mount(HomeOverview, {
+      attachTo: document.body,
+      props: {
+        loans,
+        allLoans: loans,
+        currentDate: '2025-01-01',
+        preferences: DEFAULT_PLAN_PREFERENCES,
+      },
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.get('#home-heading').text()).toBe('Focus on Loan X first')
+    })
+
+    // Tap +$300 chip -> immediate update
+    await wrapper.get('[data-testid="home-cash-chip-300"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.get('#home-heading').text()).toBe('Send $300 to Loan X')
+    })
+    expect(wrapper.get('[data-testid="home-hero-subline"]').text()).toBe('Saves $156.20 in interest')
+    expect(wrapper.get('[data-testid="home-debt-free-value"]').text()).toBe('Jul 2031')
+    expect(wrapper.get('[data-testid="home-debt-free-caption"]').text()).toContain('sooner')
+    expect(wrapper.get('[data-testid="home-breakdown-trigger"]').text()).toContain('View breakdown')
+    expect(wrapper.get('[data-testid="home-cash-chip-300"]').attributes('aria-pressed')).toBe('true')
+
+    // Why sheet reflects exact $300 comparison
+    await wrapper.get('[data-testid="home-hero-footer"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="home-why-dialog"]').text()).toContain('With $300 extra today')
+    expect(wrapper.get('[data-testid="home-why-winner-savings"]').text()).toBe('$156.20')
+    expect(wrapper.get('[data-testid="home-why-comparator-savings"]').text()).toBe('$24.27')
+    await wrapper.get('[data-testid="home-why-close"]').trigger('click')
+    await flushPromises()
+
+    // Tapping active +$300 chip toggles back to idle
+    await wrapper.get('[data-testid="home-cash-chip-300"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.get('#home-heading').text()).toBe('Focus on Loan X first')
+    })
+    expect(wrapper.get<HTMLInputElement>('[data-testid="home-cash-input"]').element.value).toBe('')
+
+    // Entering invalid text after a valid $300 restores idle guidance and shows inline alert
+    await wrapper.get('[data-testid="home-cash-chip-300"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.get('#home-heading').text()).toBe('Send $300 to Loan X')
+    })
+    await wrapper.get('[data-testid="home-cash-input"]').setValue('abc')
+    expect(wrapper.get('[data-testid="home-cash-error"]').text()).toContain('Enter a dollar amount')
+    await vi.waitFor(() => {
+      expect(wrapper.get('#home-heading').text()).toBe('Focus on Loan X first')
+    })
+    await wrapper.get('[data-testid="home-cash-clear"]').trigger('click')
+    expect(wrapper.find('[data-testid="home-cash-error"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('handles unpaid-interest crossover flip ($100 -> X, $300 -> Y) and 2-loan spillover split sheet', async () => {
+    const crossoverLoans = [
+      makeLoan({ id: 'x', name: 'Loan X', principalCents: 350_000, annualRatePercent: 6.1, monthlyPaymentCents: 8_500 }),
+      makeLoan({ id: 'y', name: 'Loan Y', principalCents: 400_000, accruedInterestCents: 10_000, annualRatePercent: 6.8, monthlyPaymentCents: 11_000 }),
+    ]
+    const wrapper = mount(HomeOverview, {
+      attachTo: document.body,
+      props: {
+        loans: crossoverLoans,
+        allLoans: crossoverLoans,
+        currentDate: '2025-01-01',
+        preferences: DEFAULT_PLAN_PREFERENCES,
+      },
+    })
+    await vi.waitFor(() => {
+      expect(wrapper.get('#home-heading').text()).toBe('Focus on Loan X first')
+    })
+
+    await wrapper.get('[data-testid="home-cash-chip-300"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(wrapper.get('#home-heading').text()).toBe('Send $300 to Loan Y')
+    })
+    expect(wrapper.get('[data-testid="home-hero-subline"]').text()).toBe('Saves $76.80 in interest')
+    wrapper.unmount()
+
+    // Spillover scenario
+    const splitLoans = [
+      makeLoan({ id: 'a', name: 'Loan A', principalCents: 7_842, annualRatePercent: 18.0, monthlyPaymentCents: 300 }),
+      makeLoan({ id: 'b', name: 'Loan B', principalCents: 540_000, annualRatePercent: 5.0, monthlyPaymentCents: 10_000 }),
+    ]
+    const splitWrapper = mount(HomeOverview, {
+      attachTo: document.body,
+      props: {
+        loans: splitLoans,
+        allLoans: splitLoans,
+        currentDate: '2025-01-01',
+        preferences: DEFAULT_PLAN_PREFERENCES,
+      },
+    })
+    await splitWrapper.get('[data-testid="home-cash-chip-300"]').trigger('click')
+    await vi.waitFor(() => {
+      expect(splitWrapper.get('#home-heading').text()).toBe('Split $300 across 2 loans')
+    })
+    expect(splitWrapper.get('[data-testid="home-hero-subline"]').text()).toContain('Saves')
+    expect(splitWrapper.get('[data-testid="home-hero-subline"]').text()).toContain('Pays off Loan A')
+    await splitWrapper.get('[data-testid="home-hero-footer"]').trigger('click')
+    await flushPromises()
+    expect(splitWrapper.get('[data-testid="home-why-split"]').text()).toContain('Loan A · Pays it off')
+    expect(splitWrapper.get('[data-testid="home-why-split"]').text()).toContain('$78.42')
+    expect(splitWrapper.get('[data-testid="home-why-split"]').text()).toContain('$221.58')
+    splitWrapper.unmount()
   })
 })
