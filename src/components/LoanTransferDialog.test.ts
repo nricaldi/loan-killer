@@ -43,8 +43,9 @@ describe('LoanTransferDialog', () => {
       expect(wrapper.get<HTMLButtonElement>('[data-testid="native-share-link"]').element.disabled).toBe(false)
     })
 
-    expect(wrapper.get('[data-testid="transfer-local-note"]').text()).toContain('saved only in this browser')
-    expect(wrapper.text()).toContain('no account or server')
+    expect(wrapper.get('#transfer-dialog-title').text()).toBe('Share or back up loans')
+    expect(wrapper.text()).not.toContain('stays in your browser')
+    expect(wrapper.text()).not.toContain('no account or server')
 
     // First tap: AbortError is handled silently
     await wrapper.get('[data-testid="native-share-link"]').trigger('click')

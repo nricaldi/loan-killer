@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import HomeOverview from './components/HomeOverview.vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import HomeWhyDialog from './components/HomeWhyDialog.vue'
 import ImportPreviewDialog from './components/ImportPreviewDialog.vue'
 import LoanForm from './components/LoanForm.vue'
 import LoanList from './components/LoanList.vue'
@@ -8,18 +8,24 @@ import LoanModal from './components/LoanModal.vue'
 import LoanOverview, { type WorkspaceTab } from './components/LoanOverview.vue'
 import LoanStorageNotice from './components/LoanStorageNotice.vue'
 import LoanTransferDialog from './components/LoanTransferDialog.vue'
-import PaymentSimulator from './components/PaymentSimulator.vue'
+import PaymentInstructionsCard from './components/PaymentInstructionsCard.vue'
+import PayoffTimelineDialog from './components/PayoffTimelineDialog.vue'
+import PlanAccordion from './components/PlanAccordion.vue'
+import PlanHeroCard from './components/PlanHeroCard.vue'
+import StrategySheetDialog from './components/StrategySheetDialog.vue'
 import { useLoanStorage } from './composables/useLoanStorage'
+import { usePaymentSimulator } from './composables/usePaymentSimulator'
 import { summarizePortfolioFreshness } from './domain/balanceFreshness'
 import { currentLoan } from './domain/currentLoan'
 import { today } from './domain/dates'
 import type { Loan } from './domain/loan'
 import { createExampleLoans } from './domain/loanForm'
-import { DEFAULT_PLAN_PREFERENCES, type PlanPreferences } from './domain/oneTimePayment'
+import type { PlanPreferences } from './domain/oneTimePayment'
 import { paymentWarning } from './domain/paymentWarning'
-import { projectPortfolio, type LoanRecord, type PortfolioProjection } from './domain/portfolio'
+import { projectPortfolio, type LoanRecord } from './domain/portfolio'
 import { formatDate, money } from './format'
-import { computeDuplicateOrdinals, type CanonicalLoanAllocation } from './presenters/actionPlan'
+import { computeDuplicateOrdinals, formatLoanName, strategyShortLabel } from './presenters/actionPlan'
+import { buildPlanWhyModel } from './presenters/homePlan'
 import type { PortableLoan } from './storage/loanStorage'
 import {
   decodeSharePayload,
@@ -52,8 +58,10 @@ onMounted(() => {
   dateTimer = setInterval(refreshDate, 30_000)
   void checkHashImport()
 })
+
 onUnmounted(() => {
   hashImportSeq++
+  simulator.dispose()
   window.removeEventListener('focus', refreshDate)
   document.removeEventListener('visibilitychange', refreshDate)
   window.removeEventListener('hashchange', checkHashImport)
@@ -61,44 +69,15 @@ onUnmounted(() => {
   clearTimeout(highlightTimer)
 })
 
-const HIDDEN_LOANS_STORAGE_KEY = 'loan-killer.hidden-loans'
-
-function loadHiddenLoanIds(validIds: Set<string>): string[] {
-  try {
-    const raw = window.localStorage.getItem(HIDDEN_LOANS_STORAGE_KEY)
-    if (!raw) return []
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return [...new Set(parsed.filter((item): item is string => typeof item === 'string' && validIds.has(item)))]
-  } catch {
-    return []
-  }
-}
-
 const editingId = ref<string | null>(null)
-const hiddenLoanIds = ref<string[]>(loadHiddenLoanIds(new Set(savedLoans.value.map(loan => loan.id))))
-const allocations = ref<CanonicalLoanAllocation[]>([])
-const simulatorPreferences = shallowRef<PlanPreferences>(DEFAULT_PLAN_PREFERENCES)
-const activeTab = ref<WorkspaceTab>('home')
+const activeTab = ref<WorkspaceTab>('plan')
 const highlightedLoanId = ref<string | null>(null)
-const actionAnnouncement = ref('')
-const announcementSuppressed = ref(false)
 
 const overviewRef = ref<InstanceType<typeof LoanOverview> | null>(null)
-const simulatorRef = ref<InstanceType<typeof PaymentSimulator> | null>(null)
+const accordionRef = ref<InstanceType<typeof PlanAccordion> | null>(null)
 const loanListRef = ref<InstanceType<typeof LoanList> | null>(null)
-
-watch(() => savedLoans.value.map(loan => loan.id), (ids) => {
-  const valid = new Set(ids)
-  const pruned = hiddenLoanIds.value.filter(id => valid.has(id))
-  if (pruned.length !== hiddenLoanIds.value.length) hiddenLoanIds.value = pruned
-})
-watch(hiddenLoanIds, (ids) => {
-  try {
-    if (!ids.length) window.localStorage.removeItem(HIDDEN_LOANS_STORAGE_KEY)
-    else window.localStorage.setItem(HIDDEN_LOANS_STORAGE_KEY, JSON.stringify(ids))
-  } catch { /* Ignore inaccessible storage for UI preference state. */ }
-})
+const strategyTriggerRef = ref<HTMLButtonElement | null>(null)
+const timelineTriggerRef = ref<HTMLElement | null>(null)
 
 const editorOpen = ref(false)
 const editorInitialFocus = ref<'name' | 'payment'>('name')
@@ -109,6 +88,10 @@ const lastAction = ref('')
 const transferOpen = ref(false)
 const transferMode = ref<'share' | 'import'>('share')
 let transferTrigger: HTMLElement | null = null
+
+const timelineOpen = ref(false)
+const strategyOpen = ref(false)
+const whyOpen = ref(false)
 
 const importPreview = ref<{
   open: boolean
@@ -124,48 +107,128 @@ const importPreview = ref<{
   errorMessage: null,
 })
 
-const sortedLoans = computed(() => [...loans.value].sort((left, right) => left.name.localeCompare(right.name, 'en', { numeric: true, sensitivity: 'base' })))
-const selectedLoans = computed(() => sortedLoans.value.filter(loan => !hiddenLoanIds.value.includes(loan.id)))
+const sortedLoans = computed(() =>
+  [...loans.value].sort((left, right) => left.name.localeCompare(right.name, 'en', { numeric: true, sensitivity: 'base' })),
+)
+
 const freshness = computed(() =>
   summarizePortfolioFreshness(
     savedLoans.value,
-    selectedLoans.value.map(loan => loan.id),
+    sortedLoans.value.map(loan => loan.id),
     currentDate.value,
   ),
 )
+
 const portfolio = computed(() => projectPortfolio(sortedLoans.value))
-const preview = shallowRef<{ portfolio: PortfolioProjection; label: string } | null>(null)
 const editingLoan = computed(() => savedLoans.value.find((loan) => loan.id === editingId.value) ?? null)
 const editingFreshness = computed(() => editingId.value ? (freshness.value.byLoanId[editingId.value] ?? null) : null)
-const editingHidden = computed(() => editingId.value ? hiddenLoanIds.value.includes(editingId.value) : false)
-const visiblePortfolio = computed(() => projectPortfolio(selectedLoans.value))
 const ordinals = computed(() => computeDuplicateOrdinals(sortedLoans.value))
 
-const includedWarningLoans = computed(() =>
-  (visiblePortfolio.value?.loans ?? []).filter(({ projection }) => paymentWarning(projection) !== null),
+const warningLoans = computed(() =>
+  (portfolio.value?.loans ?? []).filter(({ projection }) => paymentWarning(projection) !== null),
 )
+
+// Single unified simulator driving Plan hero, accordion, timeline, payment plan, AND Loans tab
+const simulator = usePaymentSimulator(
+  () => sortedLoans.value,
+  () => sortedLoans.value,
+  { freshness: () => freshness.value },
+)
+
+const {
+  cards,
+  preferences,
+  preferenceNotice,
+  errors,
+  activeRecommendation,
+  unavailable,
+  goalBusy,
+  goalStatus,
+  hasFullPayoffQuote,
+  isUpdating,
+  canReset,
+  previewData,
+  trajectoryComparison,
+  baselinePortfolio,
+  goalAnchor,
+  goalMaxMonths,
+  goalMonth,
+  displayedGoalMonth,
+  noGoalPayoffMonth,
+  noGoalPending,
+  fullPayoff,
+  planIsActive,
+  actionPlan,
+  chartStaleReason,
+} = simulator
+
+const activePortfolio = computed(() => previewData.value?.portfolio ?? null)
+const displayedLoans = computed(() => (activePortfolio.value ?? portfolio.value)?.loans ?? [])
+const hasActiveVisualPlan = computed(() => Boolean(activePortfolio.value) && (planIsActive.value || hasFullPayoffQuote.value))
+
+const nextScheduledPayment = computed<{ date: string; amountCents: number } | null>(() => {
+  const active = activePortfolio.value ?? baselinePortfolio.value
+  if (!active || active.projection.status !== 'paid-off') return null
+  let earliestDate: string | null = null
+  for (const { projection } of active.loans) {
+    for (const entry of projection.schedule) {
+      if (entry.kind === 'extra') continue
+      if (earliestDate === null || entry.date < earliestDate) earliestDate = entry.date
+      break
+    }
+  }
+  if (!earliestDate) return null
+  let amountCents = 0
+  for (const { projection } of active.loans) {
+    for (const entry of projection.schedule) {
+      if (entry.kind === 'extra') continue
+      if (entry.date === earliestDate) amountCents += entry.paymentCents
+      else if (entry.date > earliestDate) break
+    }
+  }
+  return amountCents > 0 ? { date: earliestDate, amountCents } : null
+})
+
+const planWhy = computed(() => buildPlanWhyModel({
+  includedLoans: sortedLoans.value,
+  baselinePortfolio: baselinePortfolio.value,
+  recommendation: activeRecommendation.value,
+  fullPayoff: fullPayoff.value,
+  ordinals: actionPlan.value.ordinals,
+  explanation: actionPlan.value.explanation,
+}))
+
+const showStrategyButton = computed(() => sortedLoans.value.length >= 2)
+watch(planWhy, (next) => { if (!next) whyOpen.value = false })
+watch(showStrategyButton, (show) => { if (!show) strategyOpen.value = false })
+watch(() => Boolean(baselinePortfolio.value), (hasBase) => { if (!hasBase) timelineOpen.value = false })
+const hasCustomStrategy = computed(() =>
+  preferences.value.strategy.kind !== 'auto' || preferences.value.rollFreedMinimums,
+)
+const strategyButtonLabel = computed(() => {
+  const strat = preferences.value.strategy
+  let name = 'Strategy'
+  if (strat.kind === 'target-loan') {
+    const loan = sortedLoans.value.find(item => item.id === strat.loanId)
+    name = loan ? formatLoanName(loan, ordinals.value) : 'Target loan'
+  } else if (strat.kind !== 'auto') {
+    name = strategyShortLabel(strat)
+  }
+  return preferences.value.rollFreedMinimums ? `${name} · Rollover` : name
+})
 
 const announcement = computed(() => {
   if (!portfolio.value) return 'Enter a loan to see your estimate.'
-  if (!visiblePortfolio.value) {
-    const allHidden = loans.value.length === 1 ? 'Your loan is hidden.' : `All ${loans.value.length} loans are hidden.`
-    return `${allHidden} Include a loan to see your estimate.`
+  if (actionPlan.value.hero.kind === 'invalid' || actionPlan.value.hero.updating) return ''
+  if (actionPlan.value.announcement) {
+    const scenarioLabel = previewData.value ? `${previewData.value.label}.` : ''
+    return [scenarioLabel, actionPlan.value.announcement].filter(Boolean).join(' ')
   }
-  if (announcementSuppressed.value) return ''
-  if (actionAnnouncement.value) {
-    const scenarioLabel = preview.value ? `${preview.value.label}.` : ''
-    return [scenarioLabel, actionAnnouncement.value].filter(Boolean).join(' ')
-  }
-  const active = preview.value?.portfolio ?? visiblePortfolio.value
+  const active = activePortfolio.value ?? portfolio.value
   const { projection } = active
-  const includedCount = selectedLoans.value.length
-  const totalCount = loans.value.length
-  const count = includedCount === totalCount
-    ? `${totalCount} ${totalCount === 1 ? 'loan' : 'loans'}`
-    : `${includedCount} of ${totalCount} loans included`
-  const scenarioLabel = preview.value ? `${preview.value.label}.` : ''
+  const count = `${loans.value.length} ${loans.value.length === 1 ? 'loan' : 'loans'}`
   if (projection.status !== 'paid-off') {
-    return [`${count}.`, scenarioLabel, 'At least one included loan does not pay off with the current payments.'].filter(Boolean).join(' ')
+    return `${count}. At least one loan does not pay off with the current payments.`
   }
   const balanceCents = active.principalCents + active.accruedInterestCents
   const owedPhrase = active.accruedInterestCents > 0
@@ -173,24 +236,62 @@ const announcement = computed(() => {
     : `${money(balanceCents)} owed.`
   return [
     `${count}.`,
-    scenarioLabel,
     owedPhrase,
-    `${money(projection.futureInterestCents)} future interest.`,
+    `${money(projection.futureInterestCents)} total interest.`,
     `${money(projection.totalPaymentsCents)} estimated total to repay.`,
-    `${projection.paymentCount} ${projection.paymentCount === 1 ? 'payment' : 'payments'} remaining.`,
     `Estimated debt-free date ${formatDate(projection.payoffDate)}.`,
-  ].filter(Boolean).join(' ')
+  ].join(' ')
 })
-
-function updateActionAnnouncement(text: string, suppressed: boolean) {
-  actionAnnouncement.value = text
-  announcementSuppressed.value = suppressed
-}
 
 function tryFocusVisible(element: HTMLElement | null, preventScroll = false): boolean {
   if (!element?.isConnected || element.closest('[hidden]')) return false
   element.focus(preventScroll ? { preventScroll: true } : undefined)
   return document.activeElement === element
+}
+
+function openTimeline(event?: MouseEvent) {
+  timelineTriggerRef.value = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  timelineOpen.value = true
+}
+
+async function closeTimeline() {
+  timelineOpen.value = false
+  await nextTick()
+  tryFocusVisible(timelineTriggerRef.value, true)
+}
+
+function openStrategy() {
+  if (!showStrategyButton.value) return
+  accordionRef.value?.stop()
+  strategyOpen.value = true
+}
+
+async function closeStrategy() {
+  strategyOpen.value = false
+  await nextTick()
+  tryFocusVisible(strategyTriggerRef.value, true)
+}
+
+function handleApplyStrategy(next: PlanPreferences) {
+  strategyOpen.value = false
+  simulator.applyPreferences(next)
+  void nextTick(() => tryFocusVisible(strategyTriggerRef.value, true))
+}
+
+function openWhy() {
+  if (!planWhy.value) return
+  whyOpen.value = true
+}
+
+async function closeWhy() {
+  whyOpen.value = false
+  await nextTick()
+  document.querySelector<HTMLElement>('[data-testid="payment-plan-why-trigger"]')?.focus({ preventScroll: true })
+}
+
+function handleResetPlan() {
+  accordionRef.value?.collapseAll()
+  simulator.resetExtras()
 }
 
 async function closeEditor() {
@@ -206,13 +307,12 @@ async function closeEditor() {
   if (tryFocusVisible(editorTrigger)) return
   const loansVisible = (overviewRef.value?.isDesktop ?? false) || activeTab.value === 'loans'
   if (closedLoanId && loansVisible) {
-    const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-loan-heading]'))
-    const card = cards.find((el) => el.dataset.loanHeading === closedLoanId) ?? null
+    const cardsList = Array.from(document.querySelectorAll<HTMLElement>('[data-loan-heading]'))
+    const card = cardsList.find((el) => el.dataset.loanHeading === closedLoanId) ?? null
     if (tryFocusVisible(card)) return
   }
   if (closedLoanId && !loansVisible) {
-    const primaryHeadingId = activeTab.value === 'explore' ? 'action-heading' : 'home-heading'
-    if (tryFocusVisible(document.getElementById(primaryHeadingId), true)) return
+    if (tryFocusVisible(document.getElementById('plan-heading'), true)) return
   }
   addButton.value?.focus()
 }
@@ -228,8 +328,7 @@ async function saveLoan(loan: Loan, addAnother = false) {
   const record: LoanRecord = { ...loan, id: editingId.value ?? crypto.randomUUID(), fromExample: false }
   setLoans(isNew ? [...savedLoans.value, record] : savedLoans.value.map((item) => item.id === record.id ? record : item))
   recordPortfolioChange(`${isNew ? 'Added' : 'Updated'} ${record.name}.`)
-  if (wasEmpty) activeTab.value = 'home'
-
+  if (wasEmpty) activeTab.value = 'plan'
   if (!addAnother) await closeEditor()
 }
 
@@ -260,28 +359,8 @@ async function loadExample() {
   recordPortfolioChange(wasEmpty
     ? `Added ${records.length} example loans.`
     : `Added ${records.length} example loans (${nextLoans.length} total).`)
-  if (wasEmpty) activeTab.value = 'home'
+  if (wasEmpty) activeTab.value = 'plan'
   if (editorOpen.value) await closeEditor()
-}
-
-function showAllLoans() {
-  hiddenLoanIds.value = []
-  recordPortfolioChange('Included all loans.')
-}
-
-function toggleLoan(id: string) {
-  const loan = savedLoans.value.find(item => item.id === id)
-  const hiding = !hiddenLoanIds.value.includes(id)
-  preview.value = null
-  allocations.value = []
-  hiddenLoanIds.value = hiding
-    ? [...hiddenLoanIds.value, id]
-    : hiddenLoanIds.value.filter(item => item !== id)
-  recordPortfolioChange(loan ? `${hiding ? 'Hid' : 'Included'} ${loan.name}.` : '')
-}
-
-function updatePreview(portfolio: PortfolioProjection | null, label: string) {
-  preview.value = portfolio ? { portfolio, label } : null
 }
 
 async function recoverStorage(replace: boolean) {
@@ -303,9 +382,8 @@ async function removeLoan(id: string) {
     editingId.value = null
     editorInitialFocus.value = 'name'
   }
-  hiddenLoanIds.value = hiddenLoanIds.value.filter(item => item !== id)
   recordPortfolioChange(`Removed ${removed?.name ?? 'loan'} from the plan.`)
-  if (savedLoans.value.length === 0) activeTab.value = 'home'
+  if (savedLoans.value.length === 0) activeTab.value = 'plan'
   await nextTick()
   if (wasEditing && extractSharePayloadFromHash(window.location.hash) !== null) {
     void checkHashImport()
@@ -326,7 +404,7 @@ async function inspectLoan(loanId: string) {
 }
 
 async function reviewMinimums() {
-  const firstAttention = includedWarningLoans.value[0]?.loan.id ?? freshness.value.firstStaleIncludedLoanId ?? null
+  const firstAttention = warningLoans.value[0]?.loan.id ?? freshness.value.firstStaleIncludedLoanId ?? null
   if (firstAttention) flashHighlight(firstAttention)
   await overviewRef.value?.navigateToMinimums(firstAttention)
 }
@@ -335,9 +413,7 @@ function clearImportHash() {
   if (!window.location.hash.startsWith(SHARE_HASH_PREFIX)) return
   try {
     window.history.replaceState(null, '', window.location.pathname + window.location.search)
-  } catch {
-    // Ignore restricted history APIs.
-  }
+  } catch { /* Ignore restricted history APIs. */ }
 }
 
 async function checkHashImport() {
@@ -415,18 +491,13 @@ async function confirmImport(mode: 'replace' | 'add') {
 
   if (mode === 'add' && !wasEmpty) {
     setLoans([...savedLoans.value, ...records])
-    preview.value = null
-    allocations.value = []
     recordPortfolioChange(`Added ${records.length} ${records.length === 1 ? 'loan' : 'loans'}.`)
   } else {
     setLoans(records)
-    hiddenLoanIds.value = []
-    preview.value = null
-    allocations.value = []
     recordPortfolioChange(`Imported ${records.length} ${records.length === 1 ? 'loan' : 'loans'}.`)
   }
 
-  if (wasEmpty) activeTab.value = 'home'
+  if (wasEmpty) activeTab.value = 'plan'
   importPreview.value = { open: false, source: 'link', fromHash: false, loans: null, errorMessage: null }
   if (wasFromHash) clearImportHash()
   await nextTick()
@@ -456,11 +527,9 @@ async function confirmImport(mode: 'replace' | 'add') {
         :from-example="editingLoan?.fromExample"
         :current-date="currentDate"
         :freshness="editingFreshness"
-        :is-hidden="editingHidden"
         @submit="saveLoan"
         @example="loadExample"
         @cancel="closeEditor"
-        @toggle-hidden="editingId && toggleLoan(editingId)"
         @remove="editingId && removeLoan(editingId)"
       />
     </LoanModal>
@@ -483,6 +552,30 @@ async function confirmImport(mode: 'replace' | 'add') {
       @confirm="confirmImport"
     />
 
+    <PayoffTimelineDialog
+      :open="timelineOpen"
+      :portfolio="baselinePortfolio"
+      :comparison="trajectoryComparison"
+      :ordinals="actionPlan.ordinals"
+      :stale-reason="chartStaleReason"
+      @close="closeTimeline"
+    />
+
+    <StrategySheetDialog
+      :open="strategyOpen"
+      :loans="sortedLoans"
+      :ordinals="ordinals"
+      :preferences="preferences"
+      @close="closeStrategy"
+      @apply="handleApplyStrategy"
+    />
+
+    <HomeWhyDialog
+      :open="whyOpen"
+      :why="planWhy"
+      @close="closeWhy"
+    />
+
     <main id="main">
       <h1 class="sr-only">Loan payoff dashboard</h1>
       <div class="workspace">
@@ -491,62 +584,149 @@ async function confirmImport(mode: 'replace' | 'add') {
             ref="overviewRef"
             :active-tab="activeTab"
             :total-loan-count="portfolio.loans.length"
-            :included-loan-count="selectedLoans.length"
-            :warning-loan-count="includedWarningLoans.length"
+            :warning-loan-count="warningLoans.length"
+            :has-active-plan="hasActiveVisualPlan"
             :portfolio-revision="portfolioViewRevision"
             @select-tab="activeTab = $event"
-            @before-leave-explore="simulatorRef?.stopMotion()"
+            @before-leave-plan="() => { accordionRef?.stop(); simulator.stopMotion() }"
             @before-leave-loans="loanListRef?.prepareToHide()"
           >
-            <template #home>
-              <HomeOverview
-                :loans="selectedLoans"
-                :all-loans="sortedLoans"
-                :current-date="currentDate"
-                :preferences="simulatorPreferences"
-                :freshness="freshness"
-                @open-explore="overviewRef?.navigateToExplore()"
-                @inspect-loan="inspectLoan"
+            <template #hero>
+              <PlanHeroCard
+                :baseline="baselinePortfolio"
+                :active-portfolio="activePortfolio"
+                :is-active-plan="hasActiveVisualPlan"
+                :updating="isUpdating || goalBusy"
+                :breakdown="actionPlan.hero.breakdown ?? null"
+                :warning-loan-count="warningLoans.length"
+                :invalid-message="errors.amount ?? errors.monthly"
+                :unavailable-message="errors.general ?? (planIsActive ? (unavailable ?? undefined) : undefined)"
+                @open-timeline="openTimeline()"
                 @review-minimums="reviewMinimums"
-                @include-all="showAllLoans"
               />
             </template>
-            <template #explore>
-              <PaymentSimulator
-                ref="simulatorRef"
-                :loans="selectedLoans"
-                :all-loans="sortedLoans"
-                :freshness="freshness"
-                @preview="updatePreview"
-                @allocations="allocations = $event"
-                @announcement="updateActionAnnouncement"
-                @preferences="simulatorPreferences = $event"
-                @inspect-loan="inspectLoan"
-                @edit-loan="(id, event) => editLoan(id, event, 'payment')"
-                @review-minimums="reviewMinimums"
-                @include-all="showAllLoans"
+
+            <template #accordion>
+              <PlanAccordion
+                ref="accordionRef"
+                :cards="cards"
+                :disabled="!sortedLoans.length"
+                :balance-cents="baselinePortfolio ? baselinePortfolio.principalCents + baselinePortfolio.accruedInterestCents : 0"
+                :minimum-cents="baselinePortfolio?.monthlyPaymentCents ?? 0"
+                :goal-month="goalMonth"
+                :displayed-goal-month="displayedGoalMonth"
+                :no-goal-payoff-month="noGoalPayoffMonth"
+                :goal-anchor="goalAnchor"
+                :goal-max-months="goalMaxMonths"
+                :goal-busy="goalBusy"
+                :goal-status="goalStatus"
+                :goal-disabled="!sortedLoans.length || Boolean(unavailable) || noGoalPending"
+                :has-full-payoff-quote="hasFullPayoffQuote"
+                :full-payoff-total-cents="fullPayoff?.totalCents ?? null"
+                :errors="errors"
+                :preference-notice="preferenceNotice"
+                @amount="simulator.updateAmount"
+                @dragging="simulator.handleDragging"
+                @commit="simulator.flushComparison"
+                @goal="simulator.setGoal"
+                @clear-goal="simulator.clearGoal"
               />
             </template>
+
+            <template #plan>
+              <div class="plan-lower">
+                <p v-if="actionPlan.hero.staleNotice" class="stale-notice-row" data-testid="plan-stale-notice">
+                  <span>{{ actionPlan.hero.staleNotice.text }}</span>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    class="stale-review-link"
+                    type="button"
+                    @click="inspectLoan(actionPlan.hero.staleNotice.targetLoanId)"
+                  >
+                    {{ actionPlan.hero.staleNotice.actionLabel }} <span aria-hidden="true">›</span>
+                  </button>
+                </p>
+
+                <div class="utility-bar" data-testid="plan-utility-bar">
+                  <button
+                    class="utility-button"
+                    type="button"
+                    aria-haspopup="dialog"
+                    data-testid="open-timeline-button"
+                    @click="openTimeline($event)"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M3 4v16h18M7 7l4 5 4-2 5 6" />
+                    </svg>
+                    <span>Payoff timeline</span>
+                  </button>
+
+                  <template v-if="showStrategyButton">
+                    <span class="utility-sep" aria-hidden="true" />
+                    <button
+                      ref="strategyTriggerRef"
+                      class="utility-button"
+                      :class="{ chosen: hasCustomStrategy }"
+                      type="button"
+                      aria-haspopup="dialog"
+                      data-testid="strategy-trigger"
+                      @click="openStrategy"
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 7h9m5 0h4M3 17h4m5 0h9M17 7a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0M12 17a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0" />
+                      </svg>
+                      <span class="utility-label">{{ strategyButtonLabel }}</span>
+                    </button>
+                  </template>
+
+                  <template v-if="canReset">
+                    <span class="utility-sep" aria-hidden="true" />
+                    <button
+                      class="utility-button"
+                      type="button"
+                      data-testid="reset-plan-button"
+                      @click="handleResetPlan"
+                    >
+                      Reset
+                    </button>
+                  </template>
+                </div>
+
+                <PaymentInstructionsCard
+                  v-if="actionPlan.instructions"
+                  :model="actionPlan.instructions"
+                  :can-open-why="Boolean(planWhy)"
+                  :next-scheduled-payment="nextScheduledPayment"
+                  :active-portfolio="activePortfolio"
+                  @inspect-loan="inspectLoan"
+                  @open-why="openWhy"
+                />
+                <p v-else class="plan-idle-guide" data-testid="plan-idle-guide">
+                  Pick an option above to see where to send your money.
+                </p>
+              </div>
+            </template>
+
             <template #loans>
               <div class="loan-controls">
                 <LoanList
                   ref="loanListRef"
-                  :loans="portfolio.loans"
+                  :loans="displayedLoans"
                   :editing-id="editingId"
-                  :hidden-loan-ids="hiddenLoanIds"
-                  :allocations="allocations"
+                  :allocations="actionPlan.allocations"
+                  :has-active-plan="hasActiveVisualPlan"
                   :ordinals="ordinals"
                   :highlighted-loan-id="highlightedLoanId"
                   :freshness="freshness"
                   @edit="editLoan"
-                  @show-all="showAllLoans"
                   @share-backup="openTransferSheet('share', $event)"
                 />
-                <p id="loan-payment-help" class="sr-only">Select any loan to edit its balance, monthly minimum, plan inclusion, or removal. Extra payments in Plan are hypothetical.</p>
+                <p id="loan-payment-help" class="sr-only">Select any loan to edit its balance, monthly minimum, or removal. Extra payments in Plan are hypothetical.</p>
               </div>
             </template>
           </LoanOverview>
         </div>
+
         <section v-else class="panel empty-state" aria-labelledby="empty-heading">
           <p class="eyebrow">YOUR PATH TO ZERO</p>
           <h2 id="empty-heading">There’s a finish line. Let’s find yours.</h2>
@@ -592,16 +772,107 @@ async function confirmImport(mode: 'replace' | 'add') {
 .brand-icon svg { width: 1.75rem; height: 1.75rem; }
 .brand-light { font-weight: 400; }
 .brand-period { color: var(--chart-line); }
-.header-add { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 var(--space-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; font-size: var(--font-sm); font-weight: 650; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; white-space: nowrap; }
+.header-add { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 var(--space-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-md); font: inherit; font-size: var(--font-sm); font-weight: 650; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; white-space: nowrap; }
 .header-add:hover { background: var(--surface-muted); }
 main { display: flex; flex-direction: column; gap: var(--space-5); padding-block: var(--space-5); }
 .workspace, .results-area { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
 .storage-status.needs-attention { order: -1; }
 .loan-controls { min-width: 0; }
+
+.plan-lower {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.utility-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 3rem;
+}
+
+.utility-button {
+  min-height: var(--size-touch-target);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: #4f4f4f;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
+
+.utility-button:hover {
+  background: #ececec;
+  color: var(--text);
+}
+
+.utility-button.chosen {
+  color: var(--savings-text);
+}
+
+.utility-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 11rem;
+}
+
+.utility-sep {
+  width: 1px;
+  height: 1rem;
+  background: #d4d4d4;
+  flex-shrink: 0;
+}
+
+.plan-idle-guide {
+  margin: 0;
+  padding: var(--space-2) var(--space-1);
+  text-align: center;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  color: var(--text-secondary);
+}
+
+.stale-notice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-xs);
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.stale-review-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--size-touch-target);
+  margin-block: -0.625rem;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text-link);
+  font-size: var(--font-xs);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .empty-state { padding: var(--space-9) var(--space-6); display: flex; flex-direction: column; align-items: center; text-align: center; }
 .empty-state h2 { font-size: clamp(1.5rem, 3vw, 2rem); }
 .empty-state > p:not(.eyebrow) { max-width: 30rem; color: var(--text-muted); font-size: var(--font-sm); line-height: 1.8; margin: var(--space-3) 0 var(--space-5); }
 .empty-secondary-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-1) var(--space-5); margin-top: var(--space-3); }
+
 @media (max-width: 65rem) { .app-shell { padding-inline: var(--space-6); } }
 @media (max-width: 35rem) {
   .app-shell { padding-inline: var(--space-4); }

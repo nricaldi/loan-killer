@@ -868,4 +868,60 @@ describe('simulatorState reducer', () => {
     expect(selectRecommendations(state)?.plans.combined).toBeDefined()
     expect(selectRecommendations(state)?.plans.monthly).toBeDefined()
   })
+
+  it('clears a payoff date goal while preserving one-time extra and restoring pre-full-payoff state', () => {
+    const loans = [loanA, loanB]
+    let state = createSimulatorState(loans, TODAY)
+
+    // Set $200 one-time, then apply a regular target-date goal
+    let t = step(state, { type: 'AmountEdited', cardId: 1, value: '200', source: 'nudge' }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    t = step(state, { type: 'GoalRequested', month: '2025-04' }, loans)
+    t = step(t.state, {
+      type: 'GoalResolved',
+      generation: t.state.goalGeneration,
+      result: goalFound(12_000, '2025-04-15', { requestedGoalMonth: '2025-04' }),
+    }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    expect(state.goalMonth).toBe('2025-04')
+
+    // Clearing the goal resets the date-driven monthly amount to 0 while preserving $200 one-time
+    t = step(state, { type: 'GoalCleared' }, loans)
+    expect(t.state.goalMonth).toBe('')
+    expect(t.state.acceptedGoal).toBeNull()
+    expect(t.state.cards.find(c => c.kind === 'one-time')?.amount).toBe('200')
+    expect(t.state.cards.find(c => c.kind === 'monthly')?.amount).toBe('0')
+    expect(t.effects).toContainEqual(expect.objectContaining({
+      type: 'schedule-comparison',
+      request: expect.objectContaining({ oneTimeCents: 20_000, extraMonthlyCents: 0 }),
+    }))
+
+    // Clearing a current-month full-payoff goal restores the prior one-time amount
+    t = step(t.state, { type: 'GoalRequested', month: '2025-01' }, loans)
+    t = step(t.state, {
+      type: 'GoalResolved',
+      generation: t.state.goalGeneration,
+      result: goalFound(0, TODAY, { oneTimeCents: 152500 }),
+    }, loans)
+    expect(t.state.mode.kind).toBe('full-payoff-goal')
+
+    const clearedFull = step(t.state, { type: 'GoalCleared' }, loans)
+    expect(clearedFull.state.mode.kind).toBe('regular')
+    expect(clearedFull.state.goalMonth).toBe('')
+    expect(clearedFull.state.cards.find(c => c.kind === 'one-time')?.amount).toBe('200')
+    expect(clearedFull.state.cards.find(c => c.kind === 'monthly')?.amount).toBe('0')
+
+    // GoalCleared without an active goal preserves manual monthly amounts and clears failed goal errors (S2, S7)
+    t = step(clearedFull.state, { type: 'AmountEdited', cardId: 2, value: '75', source: 'nudge' }, loans)
+    state = settleComparison(t.state, t.effects, loans)
+    const noopClear = step(state, { type: 'GoalCleared' }, loans)
+    expect(noopClear.state.cards.find(c => c.kind === 'monthly')?.amount).toBe('75')
+    expect(noopClear.effects).toEqual([])
+
+    const failed = step(state, { type: 'GoalError', message: 'Try a later month.' }, loans)
+    expect(selectGoalStatus(failed.state)).toBe('Try a later month.')
+    const clearedErr = step(failed.state, { type: 'GoalCleared' }, loans)
+    expect(selectGoalStatus(clearedErr.state)).toBe('')
+    expect(clearedErr.state.cards.find(c => c.kind === 'monthly')?.amount).toBe('75')
+  })
 })

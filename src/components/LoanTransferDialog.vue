@@ -53,12 +53,11 @@ const canNativeShare = computed(() =>
   typeof navigator !== 'undefined' && typeof navigator.share === 'function',
 )
 
-const heading = computed(() => (showShareSections.value ? 'Share & backup' : 'Import loans'))
-const subtitle = computed(() =>
-  showShareSections.value
-    ? 'Loans are saved only in this browser until you export or share them.'
-    : 'Bring in loans from a backup file or share link. Nothing leaves this browser.',
-)
+const heading = computed(() => (showShareSections.value ? 'Share or back up loans' : 'Import loans'))
+const shareSummary = computed(() => {
+  const count = props.loans.length
+  return `Copy a link to open ${count === 1 ? 'this loan' : `these ${count} loans`} on another phone, or download a JSON backup.`
+})
 
 function lockBodyScroll() {
   if (bodyLocked) return
@@ -356,7 +355,6 @@ onBeforeUnmount(() => {
       <div class="transfer-dialog-head">
         <div class="head-copy">
           <h3 id="transfer-dialog-title">{{ heading }}</h3>
-          <p class="head-subtitle" data-testid="transfer-local-note">{{ subtitle }}</p>
         </div>
         <button
           ref="closeButtonRef"
@@ -370,20 +368,20 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="transfer-dialog-body">
-        <section v-if="showShareSections" class="transfer-card" aria-labelledby="share-link-heading">
-          <h4 id="share-link-heading">Share via link</h4>
-          <p class="card-desc">
-            The link contains your loan details directly—no account or server is used, so only share it with someone you trust.
-          </p>
+        <section v-if="showShareSections" class="transfer-primary-actions" aria-label="Share or export loans">
+          <p class="share-summary">{{ shareSummary }}</p>
 
           <p v-if="shareUrlError" class="inline-warning" role="alert" data-testid="share-url-error">
             {{ shareUrlError }}
           </p>
+          <p v-if="backupError" class="inline-warning" role="alert" data-testid="backup-export-error">
+            {{ backupError }}
+          </p>
 
-          <div class="card-actions" :class="{ split: canNativeShare }">
+          <div class="primary-action-stack">
             <button
               v-if="canNativeShare"
-              class="primary-button"
+              class="primary-button full-width"
               type="button"
               :disabled="!shareUrl || preparingShareUrl"
               data-testid="native-share-link"
@@ -392,13 +390,32 @@ onBeforeUnmount(() => {
               Share link
             </button>
             <button
-              :class="canNativeShare ? 'secondary-button' : 'primary-button'"
+              :class="canNativeShare ? 'secondary-button full-width' : 'primary-button full-width'"
               type="button"
               :disabled="!shareUrl || preparingShareUrl"
               data-testid="copy-share-link"
               @click="handleCopyLink"
             >
-              Copy link
+              Copy share link
+            </button>
+            <button
+              class="secondary-button full-width"
+              type="button"
+              :disabled="!backupReady"
+              data-testid="download-json-button"
+              @click="handleDownloadJson"
+            >
+              Export JSON backup
+            </button>
+            <button
+              v-if="canShareJsonFile"
+              class="secondary-button full-width"
+              type="button"
+              :disabled="!backupReady"
+              data-testid="share-json-file-button"
+              @click="handleShareJsonFile"
+            >
+              Share JSON file
             </button>
           </div>
 
@@ -417,41 +434,68 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section v-if="showShareSections" class="transfer-card" aria-labelledby="json-backup-heading">
-          <h4 id="json-backup-heading">JSON backup</h4>
-          <p class="card-desc">Save a readable backup file to keep or restore on any device.</p>
-          <p v-if="backupError" class="inline-warning" role="alert" data-testid="backup-export-error">
-            {{ backupError }}
-          </p>
-          <div class="card-actions" :class="{ split: canShareJsonFile }">
-            <button
-              class="secondary-button"
-              type="button"
-              :disabled="!backupReady"
-              data-testid="download-json-button"
-              @click="handleDownloadJson"
-            >
-              Download JSON
-            </button>
-            <button
-              v-if="canShareJsonFile"
-              class="secondary-button"
-              type="button"
-              :disabled="!backupReady"
-              data-testid="share-json-file-button"
-              @click="handleShareJsonFile"
-            >
-              Share file
-            </button>
-          </div>
-        </section>
-
         <p v-if="shareStatus" class="status-feedback" role="status" aria-live="polite" data-testid="transfer-status">
           {{ shareStatus }}
         </p>
 
-        <section class="transfer-card" aria-labelledby="import-section-heading">
-          <h4 id="import-section-heading">{{ showShareSections ? 'Import backup or link' : 'Choose a JSON backup' }}</h4>
+        <details v-if="showShareSections" class="import-disclosure">
+          <summary class="import-summary">Import backup or link</summary>
+          <div class="import-disclosure-body">
+            <input
+              ref="fileInputRef"
+              class="sr-only"
+              type="file"
+              accept="application/json,.json"
+              tabindex="-1"
+              aria-label="Choose JSON backup file"
+              data-testid="import-file-input"
+              @change="handleFileChange"
+            />
+            <button
+              class="secondary-button full-width"
+              type="button"
+              data-testid="choose-json-file-button"
+              @click="openFilePicker"
+            >
+              Choose JSON file
+            </button>
+            <details
+              class="paste-details"
+              :open="pasteExpanded"
+              @toggle="pasteExpanded = ($event.target as HTMLDetailsElement).open"
+            >
+              <summary class="paste-summary" data-testid="toggle-paste-import">
+                Paste backup JSON or share link
+              </summary>
+              <div class="paste-body">
+                <label for="paste-import-input" class="sr-only">Backup JSON or share link</label>
+                <textarea
+                  id="paste-import-input"
+                  v-model="pasteText"
+                  class="paste-textarea"
+                  rows="4"
+                  placeholder="Paste a share link (#import=...) or JSON backup"
+                  data-testid="paste-import-textarea"
+                />
+                <button
+                  class="secondary-button full-width"
+                  type="button"
+                  :disabled="parsingImport"
+                  data-testid="preview-paste-import"
+                  @click="handlePasteImport"
+                >
+                  Preview import
+                </button>
+              </div>
+            </details>
+            <p v-if="importError" class="inline-warning" role="alert" data-testid="transfer-import-error">
+              {{ importError }}
+            </p>
+          </div>
+        </details>
+
+        <section v-else class="transfer-card" aria-labelledby="import-section-heading">
+          <h4 id="import-section-heading">Choose a JSON backup</h4>
           <p class="card-desc">
             You’ll see a preview before anything is added or replaced.
           </p>
@@ -468,7 +512,7 @@ onBeforeUnmount(() => {
           />
 
           <button
-            :class="showShareSections ? 'secondary-button full-width' : 'primary-button full-width'"
+            class="primary-button full-width"
             type="button"
             data-testid="choose-json-file-button"
             @click="openFilePicker"
@@ -593,6 +637,47 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--space-3);
   min-height: 0;
+}
+
+.transfer-primary-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.share-summary {
+  margin: 0;
+  font-size: var(--font-sm);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.primary-action-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.import-disclosure {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-2);
+}
+
+.import-summary {
+  min-height: var(--size-touch-target);
+  display: flex;
+  align-items: center;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.import-disclosure-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
 }
 
 .transfer-card {

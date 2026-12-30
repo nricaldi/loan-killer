@@ -9,30 +9,26 @@ import LoanPaymentChip from './LoanPaymentChip.vue'
 const props = withDefaults(defineProps<{
   loans: ProjectedLoan[]
   editingId: string | null
-  hiddenLoanIds: string[]
   allocations: CanonicalLoanAllocation[]
+  hasActivePlan?: boolean
   ordinals?: Record<string, number>
   highlightedLoanId?: string | null
   freshness?: PortfolioFreshnessSummary | null
-}>(), { ordinals: () => ({}), highlightedLoanId: null, freshness: null })
+}>(), { hasActivePlan: false, ordinals: () => ({}), highlightedLoanId: null, freshness: null })
 
 const emit = defineEmits<{
   edit: [id: string, event: MouseEvent]
-  showAll: []
   shareBackup: [event: MouseEvent]
 }>()
 
-const includedLoans = computed(() => props.loans.filter(({ loan }) => !props.hiddenLoanIds.includes(loan.id)))
-const includedCount = computed(() => includedLoans.value.length)
-const hasHidden = computed(() => includedCount.value < props.loans.length)
-const includedMinimumCents = computed(() =>
-  includedLoans.value.reduce((sum, { loan }) => sum + loan.monthlyPaymentCents, 0),
+const minimumCents = computed(() =>
+  props.loans.reduce((sum, { loan }) => sum + loan.monthlyPaymentCents, 0),
 )
 
 const freshnessSubtitle = computed(() => {
   const f = props.freshness
   if (!f || f.staleAllLoanIds.length === 0) return null
-  if (!hasHidden.value && f.uniformStaleAgeLabel) {
+  if (f.uniformStaleAgeLabel) {
     return `Balances updated ${f.uniformStaleAgeLabel} · Tap any loan to edit`
   }
   const count = f.staleAllLoanIds.length
@@ -56,14 +52,13 @@ defineExpose({ prepareToHide })
       <div class="list-title">
         <h2 id="loans-heading" tabindex="-1">
           Your loans
-          <span>{{ hasHidden ? `${includedCount} of ${loans.length} included` : loans.length }}</span>
+          <span>{{ loans.length }}</span>
         </h2>
         <span class="list-minimum-total" data-testid="loans-minimum-total">
-          {{ hasHidden ? `${money(includedMinimumCents)}/mo included` : `${money(includedMinimumCents)}/mo min` }}
+          {{ `${money(minimumCents)}/mo min` }}
         </span>
       </div>
       <div class="list-actions">
-        <button v-if="hasHidden" class="text-button show-all-button" type="button" @click="emit('showAll')">Include all</button>
         <button
           class="share-backup-button"
           type="button"
@@ -83,7 +78,7 @@ defineExpose({ prepareToHide })
         <LoanPaymentChip
           :loan="loan"
           :projection="projection"
-          :hidden="hiddenLoanIds.includes(loan.id)"
+          :has-active-plan="hasActivePlan"
           :ordinal="ordinals[loan.id]"
           :highlighted="highlightedLoanId === loan.id"
           :is-target="Boolean(loanAllocation(loan.id))"

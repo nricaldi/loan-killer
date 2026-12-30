@@ -121,7 +121,7 @@ onBeforeUnmount(() => {
                 <td data-testid="breakdown-principal">{{ money(breakdown.principalCents) }}</td>
               </tr>
               <tr class="sub-row">
-                <th scope="row">Unpaid accrued interest</th>
+                <th scope="row">Unpaid interest</th>
                 <td data-testid="breakdown-accrued">{{ money(breakdown.accruedInterestCents) }}</td>
               </tr>
               <tr class="subtotal-row">
@@ -134,7 +134,7 @@ onBeforeUnmount(() => {
               <td data-testid="breakdown-owed">{{ money(breakdown.amountOwedCents) }}</td>
             </tr>
             <tr class="interest-row">
-              <th scope="row">+ Future interest</th>
+              <th scope="row">+ Total interest</th>
               <td data-testid="breakdown-future-interest">{{ money(breakdown.futureInterestCents) }}</td>
             </tr>
             <tr class="total-row">

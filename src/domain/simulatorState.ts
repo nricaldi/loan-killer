@@ -152,6 +152,7 @@ export type SimulatorEvent =
   | { readonly type: 'StopMotion' }
   | { readonly type: 'SubmitRequested' }
   | { readonly type: 'GoalRequested'; readonly month: string }
+  | { readonly type: 'GoalCleared' }
   | { readonly type: 'GoalResolved'; readonly generation: number; readonly result: PayoffGoalResult }
   | { readonly type: 'GoalFailed'; readonly generation: number; readonly message?: string }
   | { readonly type: 'GoalError'; readonly message: string }
@@ -970,6 +971,64 @@ export function reduceSimulator(
         request,
       })
       return { state: nextState, effects }
+    }
+
+    case 'GoalCleared': {
+      const wasGoalBusy = state.goalSearch.status === 'searching'
+      const hadGoalError = state.goalSearch.status === 'failed'
+      const hadGoal = state.goalMonth !== ''
+        || state.acceptedGoal !== null
+        || state.mode.kind === 'full-payoff-goal'
+
+      if (!hadGoal && !wasGoalBusy && !hadGoalError) {
+        return { state, effects: [] }
+      }
+
+      const canceled = cancelGoalState(state, true)
+      const effects: SimulatorEffect[] = [...canceled.effects]
+
+      // If no goal was accepted, only clear the pending/failed search while preserving manual amounts.
+      if (!hadGoal) {
+        if (!wasGoalBusy) {
+          return { state: canceled.state, effects }
+        }
+        const restored = restoreComparisonAfterGoalAbort(canceled.state, context)
+        return { state: restored.state, effects: [...effects, ...restored.effects] }
+      }
+
+      const preFull = state.mode.kind === 'full-payoff-goal' ? state.mode.preFullPayoff : null
+      const nextCards: SavingCard[] = state.cards.map((card) => {
+        if (card.kind === 'one-time') {
+          if (state.mode.kind === 'full-payoff-goal') {
+            return {
+              ...card,
+              amount: preFull ? preFull.oneTimeAmount : '0',
+              enabled: preFull ? preFull.oneTimeEnabled : true,
+            }
+          }
+          return card
+        }
+        return { ...card, amount: '0', enabled: true }
+      })
+
+      const nextState: SimulatorState = {
+        ...canceled.state,
+        cards: nextCards,
+        acceptedGoal: null,
+        preferenceNotice: '',
+        earlyGoalNotice: '',
+        mode: state.mode.kind === 'full-payoff-goal'
+          ? { kind: 'regular', recommendations: null, selected: 'one-time' }
+          : canceled.state.mode,
+      }
+
+      const compared = evaluateComparison(nextState, context.loans, context.today, {
+        focusErrors: false,
+        preserveSelection: false,
+        loansChanged: false,
+        scheduleMode: 'immediate',
+      })
+      return { state: compared.state, effects: [...effects, ...compared.effects] }
     }
 
     case 'GoalResolved': {

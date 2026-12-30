@@ -13,7 +13,9 @@ import {
   effectiveCents,
   goalAnchorDate,
   isPlanActive,
+  loanTermsKey,
   monthDistance,
+  preferencesEqual,
   reduceSimulator,
   selectActiveRecommendation,
   selectCanReset,
@@ -55,7 +57,10 @@ export function usePaymentSimulator(
 ) {
   const state = shallowRef<SimulatorState>(createSimulatorState(loans(), today()))
   const comparison = usePaymentComparison()
+  const noGoalComparison = usePaymentComparison()
   const payoffGoal = usePayoffGoal()
+  const noGoalResult = shallowRef<{ key: string; month: string; failed?: boolean } | null>(null)
+  let inFlightNoGoalKey: string | null = null
 
   function runEffects(effects: readonly SimulatorEffect[]) {
     for (const effect of effects) {
@@ -214,12 +219,111 @@ export function usePaymentSimulator(
     const baseline = baselinePortfolio.value?.projection
     return Math.min(1200, Math.max(12, baseline?.status === 'paid-off' ? monthDistance(goalAnchor.value, baseline.payoffDate) : 600))
   })
+  const goalMonth = computed(() => state.value.goalMonth)
   const actualPayoff = computed(() =>
     fullPayoff.value?.portfolio.projection ?? selectedPlan.value?.portfolio.projection ?? baselinePortfolio.value?.projection,
   )
   const displayedGoalMonth = computed(() =>
     state.value.goalMonth || (actualPayoff.value?.status === 'paid-off' ? actualPayoff.value.payoffDate.slice(0, 7) : ''),
   )
+  const noGoalQuery = computed(() => {
+    const currentLoans = loans()
+    if (!currentLoans.length || unavailable.value) return null
+    const oneTimeCents = enteredOneTimeCents.value ?? 0
+    const effPrefs = effectivePreferences(state.value.preferences, currentLoans)
+    const needsNoGoalRec = oneTimeCents > 0 || (effPrefs.rollFreedMinimums && currentLoans.length >= 2)
+    if (!needsNoGoalRec) return null
+    const strategyKey = effPrefs.strategy.kind === 'target-loan'
+      ? `target-loan:${effPrefs.strategy.loanId}`
+      : effPrefs.strategy.kind
+    return {
+      key: `${loanTermsKey(currentLoans)}|${state.value.paymentDate}|${oneTimeCents}|${strategyKey}|${effPrefs.rollFreedMinimums ? 1 : 0}`,
+      loans: currentLoans,
+      oneTimeCents,
+      date: state.value.paymentDate,
+      preferences: effPrefs,
+    }
+  })
+
+  watch(
+    [noGoalQuery, recommendations] as const,
+    ([query, settledRecs]) => {
+      if (!query) {
+        inFlightNoGoalKey = null
+        noGoalComparison.cancel()
+        noGoalResult.value = null
+        return
+      }
+      if (noGoalResult.value?.key === query.key && !noGoalResult.value.failed) {
+        inFlightNoGoalKey = null
+        noGoalComparison.cancel()
+        return
+      }
+      // Reuse the exact matching zero-monthly scenario (one-time or monthly) when already settled without a goal.
+      const expectedPlanId = query.oneTimeCents > 0 ? 'one-time' : 'monthly'
+      const matchedRec = settledRecs?.plans[expectedPlanId] ?? null
+      if (
+        matchedRec
+        && !matchedRec.payoffBy
+        && (query.oneTimeCents > 0 || matchedRec.result.request.extraMonthlyCents === 0)
+        && matchedRec.result.request.oneTimeCents === query.oneTimeCents
+        && matchedRec.result.request.date === query.date
+        && preferencesEqual(matchedRec.preferences, query.preferences)
+      ) {
+        inFlightNoGoalKey = null
+        noGoalComparison.cancel()
+        noGoalResult.value = { key: query.key, month: matchedRec.option.payoffDate?.slice(0, 7) ?? '' }
+        return
+      }
+      if (noGoalResult.value?.key === query.key && noGoalResult.value.failed) {
+        return
+      }
+      if (inFlightNoGoalKey === query.key) {
+        return
+      }
+      const queryKey = query.key
+      const hasOneTime = query.oneTimeCents > 0
+      inFlightNoGoalKey = queryKey
+      noGoalComparison.schedule({
+        loans: query.loans.map(loan => ({ ...loan })),
+        request: {
+          oneTimeCents: query.oneTimeCents,
+          extraMonthlyCents: 0,
+          date: query.date,
+          rollFreedMinimums: query.preferences.rollFreedMinimums,
+          preferences: query.preferences,
+        },
+        onSuccess: (recs) => {
+          if (inFlightNoGoalKey === queryKey) inFlightNoGoalKey = null
+          if (noGoalQuery.value?.key !== queryKey) return
+          const plan = hasOneTime ? recs.plans['one-time'] : recs.plans.monthly
+          noGoalResult.value = { key: queryKey, month: plan?.option.payoffDate?.slice(0, 7) ?? '' }
+        },
+        onError: () => {
+          if (inFlightNoGoalKey === queryKey) inFlightNoGoalKey = null
+          if (noGoalQuery.value?.key !== queryKey) return
+          noGoalResult.value = { key: queryKey, month: '', failed: true }
+        },
+      }, state.value.isDragging ? 'deferred' : 'immediate')
+    },
+    { immediate: true },
+  )
+
+  const noGoalPending = computed(() =>
+    Boolean(noGoalQuery.value) && noGoalResult.value?.key !== noGoalQuery.value?.key,
+  )
+
+  const noGoalPayoffMonth = computed(() => {
+    const query = noGoalQuery.value
+    if (query) {
+      if (noGoalResult.value?.key === query.key) {
+        return noGoalResult.value.month
+      }
+      return ''
+    }
+    const baseline = baselinePortfolio.value?.projection
+    return baseline?.status === 'paid-off' ? baseline.payoffDate.slice(0, 7) : ''
+  })
 
   const planIsActive = computed(() => {
     const currentLoans = loans()
@@ -267,14 +371,17 @@ export function usePaymentSimulator(
 
   function handleDragging(active: boolean) {
     dispatch({ type: 'DraggingChanged', active })
+    if (!active) noGoalComparison.flush()
   }
 
   function flushComparison() {
     dispatch({ type: 'ComparisonFlushed' })
+    noGoalComparison.flush()
   }
 
   function stopMotion() {
     dispatch({ type: 'StopMotion' })
+    noGoalComparison.flush()
   }
 
   function submit() {
@@ -283,6 +390,10 @@ export function usePaymentSimulator(
 
   function setGoal(month: string) {
     dispatch({ type: 'GoalRequested', month })
+  }
+
+  function clearGoal() {
+    dispatch({ type: 'GoalCleared' })
   }
 
   function setGoalError(message: string) {
@@ -298,8 +409,10 @@ export function usePaymentSimulator(
   }
 
   function dispose() {
+    inFlightNoGoalKey = null
     payoffGoal.dispose()
     comparison.dispose()
+    noGoalComparison.dispose()
   }
 
   return {
@@ -326,7 +439,15 @@ export function usePaymentSimulator(
     baselinePortfolio,
     goalAnchor,
     goalMaxMonths,
+    goalMonth,
     displayedGoalMonth,
+    noGoalPayoffMonth,
+    noGoalPending,
+    enteredOneTimeCents,
+    enteredMonthlyCents,
+    fullPayoff,
+    actualPayoff,
+    planIsActive,
     actionPlan,
     chartStaleReason,
     updateAmount,
@@ -337,6 +458,7 @@ export function usePaymentSimulator(
     stopMotion,
     submit,
     setGoal,
+    clearGoal,
     setGoalError,
     selectScenario,
     resetExtras,

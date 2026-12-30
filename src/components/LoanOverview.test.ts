@@ -33,16 +33,16 @@ afterEach(() => {
 })
 
 describe('LoanOverview responsive navigation and ARIA', () => {
-  it('renders mobile 3-tab ARIA bar (Home | Explore | Loans) with roving tabindex and hidden inactive panels', async () => {
+  it('renders mobile 2-tab ARIA bar (Plan | Loans) with pinned hero across both tabs', async () => {
     mockMatchMedia(false)
-    let activeTab: WorkspaceTab = 'home'
+    let activeTab: WorkspaceTab = 'plan'
     const wrapper = mount(LoanOverview, {
       attachTo: document.body,
       props: {
         activeTab,
-        totalLoanCount: 6,
-        includedLoanCount: 4,
+        totalLoanCount: 4,
         warningLoanCount: 2,
+        hasActivePlan: true,
         portfolioRevision: 0,
         'onSelectTab': async (tab: WorkspaceTab) => {
           activeTab = tab
@@ -50,56 +50,48 @@ describe('LoanOverview responsive navigation and ARIA', () => {
         },
       },
       slots: {
-        home: '<h2 id="home-heading" tabindex="-1">Home</h2>',
-        explore: '<h2 id="action-heading" tabindex="-1">Explore</h2>',
+        hero: '<div data-testid="plan-hero-card"><h2 id="plan-heading" tabindex="-1">Nov 2036</h2></div>',
+        accordion: '<div data-testid="plan-accordion">Accordion</div>',
+        plan: '<div data-testid="plan-body">Plan body</div>',
         loans: '<h2 id="loans-heading" tabindex="-1">Your loans</h2>',
       },
     })
 
     const tablist = wrapper.get('[role="tablist"]')
-    const homeTab = wrapper.get<HTMLButtonElement>('#tab-home')
-    const exploreTab = wrapper.get<HTMLButtonElement>('#tab-explore')
+    const planTab = wrapper.get<HTMLButtonElement>('#tab-plan')
     const loansTab = wrapper.get<HTMLButtonElement>('#tab-loans')
 
-    expect(homeTab.attributes('aria-selected')).toBe('true')
-    expect(exploreTab.attributes('aria-selected')).toBe('false')
+    expect(planTab.attributes('aria-selected')).toBe('true')
     expect(loansTab.attributes('aria-selected')).toBe('false')
-    expect(loansTab.text()).toContain('(4/6)')
+    expect(loansTab.text()).toContain('(4)')
     expect(loansTab.text()).toContain('2 loans need attention')
 
-    expect(wrapper.get('#panel-home').attributes('hidden')).toBeUndefined()
-    expect(wrapper.get('#panel-explore').attributes('hidden')).toBeDefined()
+    // Hero is always visible; plan panel is visible; loans panel is hidden
+    expect(wrapper.get('[data-testid="plan-hero-card"]').element.closest('[hidden]')).toBeNull()
+    expect(wrapper.get('#panel-plan').attributes('hidden')).toBeUndefined()
     expect(wrapper.get('#panel-loans').attributes('hidden')).toBeDefined()
 
-    // Roving focus cycles Home -> Explore -> Loans without activating yet
-    homeTab.element.focus()
-    await tablist.trigger('keydown', { key: 'ArrowRight' })
-    expect(document.activeElement).toBe(exploreTab.element)
-    expect(activeTab).toBe('home')
-
+    // Roving focus moves Plan -> Loans without activating yet
+    planTab.element.focus()
     await tablist.trigger('keydown', { key: 'ArrowRight' })
     expect(document.activeElement).toBe(loansTab.element)
+    expect(activeTab).toBe('plan')
     expect(loansTab.attributes('tabindex')).toBe('0')
 
-    // Pressing Enter activates Loans
+    // Pressing Enter activates Loans, emits beforeLeavePlan, and keeps hero pinned while hiding accordion
     await tablist.trigger('keydown', { key: 'Enter' })
     await wrapper.vm.$nextTick()
     expect(activeTab).toBe('loans')
+    expect(wrapper.emitted('beforeLeavePlan')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="plan-hero-card"]').element.closest('[hidden]')).toBeNull()
+    expect(wrapper.get('[data-testid="plan-accordion"]').element.closest('[hidden]')).not.toBeNull()
     expect(wrapper.get('#panel-loans').attributes('hidden')).toBeUndefined()
-    expect(wrapper.get('#panel-home').attributes('hidden')).toBeDefined()
-
-    // Switching to Explore then leaving emits beforeLeaveExplore
-    await exploreTab.trigger('click')
-    await wrapper.vm.$nextTick()
-    expect(activeTab).toBe('explore')
-    await homeTab.trigger('click')
-    await wrapper.vm.$nextTick()
-    expect(wrapper.emitted('beforeLeaveExplore')).toHaveLength(1)
+    expect(wrapper.get('#panel-plan').attributes('hidden')).toBeDefined()
 
     wrapper.unmount()
   })
 
-  it('switches to a desktop 2-way Home | Explore toggle with persistent Loans column and preserves focus across breakpoints', async () => {
+  it('switches to a tab-free 2-column desktop layout and preserves focus across breakpoints', async () => {
     const media = mockMatchMedia(false)
     let activeTab: WorkspaceTab = 'loans'
     const wrapper = mount(LoanOverview, {
@@ -107,7 +99,6 @@ describe('LoanOverview responsive navigation and ARIA', () => {
       props: {
         activeTab,
         totalLoanCount: 6,
-        includedLoanCount: 6,
         warningLoanCount: 0,
         portfolioRevision: 0,
         'onSelectTab': async (tab: WorkspaceTab) => {
@@ -116,43 +107,36 @@ describe('LoanOverview responsive navigation and ARIA', () => {
         },
       },
       slots: {
-        home: '<h2 id="home-heading" tabindex="-1">Home</h2>',
-        explore: '<h2 id="action-heading" tabindex="-1">Explore</h2>',
+        hero: '<div data-testid="plan-hero-card"><h2 id="plan-heading" tabindex="-1">Nov 2036</h2></div>',
+        accordion: '<div data-testid="plan-accordion">Accordion</div>',
+        plan: '<div data-testid="plan-body">Plan body</div>',
         loans: '<h2 id="loans-heading" tabindex="-1">Your loans</h2><button id="loan-btn" type="button">Edit</button>',
       },
     })
 
-    // Focus Loans tab then widen to desktop: Loans becomes permanent column, focus moves to #loans-heading
+    // Focus Loans tab then widen to desktop: tabs disappear, both columns show, focus moves to #loans-heading
     wrapper.get<HTMLButtonElement>('#tab-loans').element.focus()
     media.setMatches(true)
     await wrapper.vm.$nextTick()
     await wrapper.vm.$nextTick()
 
-    expect(wrapper.find('#tab-loans').exists()).toBe(false)
-    expect(wrapper.find('#desktop-tab-home').exists()).toBe(true)
-    expect(wrapper.find('#desktop-tab-explore').exists()).toBe(true)
+    expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
     expect(wrapper.get('#panel-loans').attributes('role')).toBeUndefined()
     expect(wrapper.get('#panel-loans').attributes('hidden')).toBeUndefined()
-    expect(wrapper.get('#panel-home').attributes('hidden')).toBeUndefined()
+    expect(wrapper.get('#panel-plan').attributes('hidden')).toBeUndefined()
     expect(wrapper.find('.back-to-plan-button').exists()).toBe(true)
     expect(document.activeElement).toBe(wrapper.get('#loans-heading').element)
 
-    // Switch to Explore on desktop
-    await wrapper.get('#desktop-tab-explore').trigger('click')
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('#panel-explore').attributes('hidden')).toBeUndefined()
-    expect(wrapper.get('#panel-home').attributes('hidden')).toBeDefined()
-
-    // Focus inside Explore then narrow back to mobile: stays on Explore tab and hides Loans
-    wrapper.get<HTMLElement>('#action-heading').element.focus()
+    // Focus inside Loans then narrow back to mobile: activates Loans tab
+    wrapper.get<HTMLElement>('#loan-btn').element.focus()
     media.setMatches(false)
     await wrapper.vm.$nextTick()
-    expect(activeTab).toBe('explore')
-    expect(wrapper.emitted('beforeLeaveLoans')).toHaveLength(1)
+    expect(activeTab).toBe('loans')
+    expect(wrapper.emitted('beforeLeavePlan')).toHaveLength(1)
     wrapper.unmount()
   })
 
-  it('restores Home scroll when unchanged and jumps to Home heading when portfolio changed on Loans', async () => {
+  it('restores Plan scroll when unchanged and jumps to Plan heading when portfolio changed on Loans', async () => {
     mockMatchMedia(false)
     const scrollToSpy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     Object.defineProperty(window, 'scrollY', { configurable: true, writable: true, value: 320 })
@@ -160,36 +144,36 @@ describe('LoanOverview responsive navigation and ARIA', () => {
     const wrapper = mount(LoanOverview, {
       attachTo: document.body,
       props: {
-        activeTab: 'home',
+        activeTab: 'plan',
         totalLoanCount: 2,
-        includedLoanCount: 2,
         warningLoanCount: 0,
         portfolioRevision: 1,
         'onSelectTab': async (tab: WorkspaceTab) => { await wrapper.setProps({ activeTab: tab }) },
       },
       slots: {
-        home: '<h2 id="home-heading" tabindex="-1">Home</h2>',
-        explore: '<h2 id="action-heading" tabindex="-1">Explore</h2>',
+        hero: '<div data-testid="plan-hero-card"><h2 id="plan-heading" tabindex="-1">Nov 2036</h2></div>',
+        accordion: '<div>Accordion</div>',
+        plan: '<div>Plan body</div>',
         loans: '<h2 id="loans-heading" tabindex="-1">Your loans</h2>',
       },
     })
 
-    // Leave Home at y=320 -> switch to Loans
+    // Leave Plan at y=320 -> switch to Loans
     await wrapper.get('#tab-loans').trigger('click')
     await wrapper.vm.$nextTick()
-    // Return to Home without portfolio changes -> restores y=320
-    await wrapper.get('#tab-home').trigger('click')
+    // Return to Plan without portfolio changes -> restores y=320
+    await wrapper.get('#tab-plan').trigger('click')
     await wrapper.vm.$nextTick()
     expect(scrollToSpy).toHaveBeenLastCalledWith({ top: 320, behavior: 'auto' })
 
-    // Leave Home again, commit a change (portfolioRevision++), then return -> jumps to top & focuses #home-heading
+    // Leave Plan again, commit a change (portfolioRevision++), then return -> jumps to top & focuses #plan-heading
     await wrapper.get('#tab-loans').trigger('click')
     await wrapper.vm.$nextTick()
     await wrapper.setProps({ portfolioRevision: 2 })
-    await wrapper.get('#tab-home').trigger('click')
+    await wrapper.get('#tab-plan').trigger('click')
     await wrapper.vm.$nextTick()
     expect(scrollToSpy).toHaveBeenLastCalledWith({ top: 0, behavior: 'auto' })
-    expect(document.activeElement).toBe(wrapper.get('#home-heading').element)
+    expect(document.activeElement).toBe(wrapper.get('#plan-heading').element)
 
     wrapper.unmount()
   })

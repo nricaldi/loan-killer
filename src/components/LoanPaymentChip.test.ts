@@ -32,31 +32,30 @@ describe('read-only tap-to-edit loan card', () => {
     wrapper.unmount()
   })
 
-  it('shows distinct accessible labels for duplicate names, excluded loans, warnings, and today allocations', () => {
+  it('shows distinct accessible labels for duplicate names, warnings, and active allocations', () => {
     const warning = mount(LoanPaymentChip, {
       props: {
         loan: { ...loan, principalCents: 761500, annualRatePercent: 6.3, monthlyPaymentCents: 500 },
         ordinal: 2,
-        hidden: true,
       },
     })
     expect(warning.text()).toContain('#2')
-    expect(warning.text()).toContain('Excluded')
     expect(warning.text()).toContain('Minimum won’t pay off')
-    expect(warning.attributes('aria-label')).toContain('Edit Loan 2 #2, Excluded from plan')
+    expect(warning.attributes('aria-label')).toContain('Edit Loan 2 #2, $7,615.00 balance')
     warning.unmount()
 
     const targeted = mount(LoanPaymentChip, {
       props: {
         loan,
         isTarget: true,
+        hasActivePlan: true,
         allocation: { loanId: 'loan', oneTimeCents: 15_000, monthlyCents: 0 },
       },
     })
     expect(targeted.classes()).toContain('is-target')
     expect(targeted.text()).toContain('$150.00 today')
     expect(targeted.attributes('aria-label')).toContain('$150.00 today')
-    expect(targeted.attributes('aria-label')).toContain('Ends Feb 2027 at minimum')
+    expect(targeted.attributes('aria-label')).toContain('Ends Feb 2027')
     targeted.unmount()
 
     const incompleteWithAllocation = mount(LoanPaymentChip, {
