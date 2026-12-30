@@ -887,13 +887,13 @@ describe('share link and JSON backup flows', () => {
 
     expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
     expect(window.location.hash).toBe('')
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$10,050.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$10,050.00 owed')
     expect(wrapper.findAll('[data-loan-id]')).toHaveLength(2)
     // Reloading does not re-trigger the import dialog
     remountApp()
     await flushPromises()
     expect(wrapper.find('[data-testid="import-preview-dialog"]').exists()).toBe(false)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$10,050.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$10,050.00 owed')
   })
 
   it('never silently overwrites existing loans on #import=, offering Add and Replace and clearing hash on cancel', async () => {
@@ -926,7 +926,7 @@ describe('share link and JSON backup flows', () => {
     expect(idsAfterAdd).toHaveLength(2)
     expect(idsAfterAdd).toContain(existingId)
     expect(new Set(idsAfterAdd).size).toBe(2)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$5,025.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$5,025.00 owed')
 
     // Replace current loans replaces the portfolio cleanly
     const builtReplace = await buildShareUrl([incomingLoanB], 'http://localhost:3000/')
@@ -941,7 +941,7 @@ describe('share link and JSON backup flows', () => {
     await flushPromises()
     expect(window.location.hash).toBe('')
     expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$6,050.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$6,050.00 owed')
   })
 
   it('shows a clear error dialog for corrupted or unsupported #import= links and clears hash on dismiss', async () => {
@@ -976,7 +976,7 @@ describe('share link and JSON backup flows', () => {
 
     await wrapper.get('[data-testid="import-confirm-empty"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="starting-balance"]').text()).toBe('$4,000.00')
+    expect(wrapper.get('.action-eyebrow').text()).toContain('$4,000.00 owed')
 
     // Open Share / backup from Loans tab and copy share link
     const writeTextMock = vi.fn().mockResolvedValue(undefined)
