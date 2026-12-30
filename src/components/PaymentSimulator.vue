@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { usePaymentSimulator } from '../composables/usePaymentSimulator'
 import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
+import type { PlanPreferences } from '../domain/oneTimePayment'
 import type { LoanRecord, PortfolioProjection } from '../domain/portfolio'
 import type { CanonicalLoanAllocation } from '../presenters/actionPlan'
 import LoanTrajectory from './LoanTrajectory.vue'
@@ -21,6 +22,7 @@ const emit = defineEmits<{
   preview: [portfolio: PortfolioProjection | null, label: string]
   allocations: [items: CanonicalLoanAllocation[]]
   announcement: [text: string, suppressed: boolean]
+  preferences: [prefs: PlanPreferences]
   inspectLoan: [loanId: string]
   editLoan: [loanId: string, event: MouseEvent]
   reviewMinimums: []
@@ -88,6 +90,10 @@ watch(previewData, (next) => {
 
 watch(() => actionPlan.value.allocations, (value) => {
   emit('allocations', value)
+}, { immediate: true })
+
+watch(preferences, (value) => {
+  emit('preferences', value)
 }, { immediate: true })
 
 watch(() => [actionPlan.value.announcement, actionPlan.value.hero.kind, Boolean(actionPlan.value.hero.updating)] as const, ([text, kind, updating]) => {

@@ -792,9 +792,10 @@ describe('guided payoff flow', () => {
     expect(wrapper.findAll('.add-button')).toHaveLength(1)
     expect(wrapper.get('.site-header .add-button').text()).toContain('+ Add loan')
 
-    // Return 4 weeks later with $150 one-time extra
+    // Return 4 weeks later with $150 one-time extra in Explore
     vi.setSystemTime(new Date(2025, 0, 29, 12))
     remountApp()
+    await wrapper.get('#tab-explore').trigger('click')
     expect(wrapper.get('[data-testid="loans-freshness-note"]').text()).toContain('4 weeks ago')
     await wrapper.get('#extra-payment-amount').setValue('150')
     expect(wrapper.get('[data-testid="plan-status"]').text()).toBe('')
@@ -818,7 +819,7 @@ describe('guided payoff flow', () => {
     expect(wrapper.get('[data-testid="action-plan-footer"]').text()).toContain('Send $150.00 to Loan Y')
     expect(wrapper.get('#payment-plan-heading').text()).toBe('Send $150.00 to Loan Y today')
     expect(wrapper.get('.footer-summary-title').text()).toBe('Why this plan?')
-    // Since trigger disappeared on mobile Plan tab, focus returns to #action-heading instead of hidden Loans panel.
+    // Since trigger disappeared on mobile Explore tab, focus returns to #action-heading instead of hidden Loans panel.
     expect(document.activeElement).toBe(wrapper.get('#action-heading').element)
     // Per-loan freshness cue identifies stale cards on Loans tab.
     expect(wrapper.findAll('[data-testid="loan-freshness-tag"]')).toHaveLength(2)
@@ -830,6 +831,40 @@ describe('guided payoff flow', () => {
     const focused = document.activeElement as HTMLElement | null
     expect(focused?.hasAttribute('data-loan-heading')).toBe(true)
     expect(focused?.tagName).toBe('BUTTON')
+  })
+
+  it('lands on Answer-First Home without leaking idle probe allocations into Loans and bridges to Explore', async () => {
+    await enterLoan({
+      '#loan-name': 'Loan X',
+      '#principal': '3500',
+      '#accrued-interest': '0',
+      '#annual-rate': '6.1',
+      '#monthly-payment': '50',
+      '#next-payment-date': '2025-02-01',
+    })
+    await addSecondLoan({
+      '#loan-name': 'Loan Y',
+      '#principal': '4000',
+      '#accrued-interest': '0',
+      '#annual-rate': '6.8',
+      '#monthly-payment': '300',
+      '#next-payment-date': '2025-02-01',
+    })
+    await vi.advanceTimersByTimeAsync(250)
+    await flushPromises()
+
+    expect(wrapper.get('#tab-home').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('#home-heading').text()).toBe('Focus on Loan X first')
+    expect(wrapper.get('[data-testid="home-hero-footer"]').text()).toContain('Why Loan X over Loan Y?')
+
+    // Idle $100 Home probe must NOT paint hypothetical allocation badges onto Loans cards
+    expect(wrapper.findAll('.allocation-badge')).toHaveLength(0)
+
+    // Tapping the Explore bridge switches to Explore and keeps simulator intact
+    await wrapper.get('[data-testid="home-open-explore"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#tab-explore').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('#panel-explore').attributes('hidden')).toBeUndefined()
   })
 })
 

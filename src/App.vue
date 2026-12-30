@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import HomeOverview from './components/HomeOverview.vue'
 import ImportPreviewDialog from './components/ImportPreviewDialog.vue'
 import LoanForm from './components/LoanForm.vue'
 import LoanList from './components/LoanList.vue'
@@ -14,6 +15,7 @@ import { currentLoan } from './domain/currentLoan'
 import { today } from './domain/dates'
 import type { Loan } from './domain/loan'
 import { createExampleLoan } from './domain/loanForm'
+import { DEFAULT_PLAN_PREFERENCES, type PlanPreferences } from './domain/oneTimePayment'
 import { paymentWarning } from './domain/paymentWarning'
 import { projectPortfolio, type LoanRecord, type PortfolioProjection } from './domain/portfolio'
 import { formatDate, money } from './format'
@@ -76,7 +78,8 @@ function loadHiddenLoanIds(validIds: Set<string>): string[] {
 const editingId = ref<string | null>(null)
 const hiddenLoanIds = ref<string[]>(loadHiddenLoanIds(new Set(savedLoans.value.map(loan => loan.id))))
 const allocations = ref<CanonicalLoanAllocation[]>([])
-const activeTab = ref<WorkspaceTab>('plan')
+const simulatorPreferences = shallowRef<PlanPreferences>(DEFAULT_PLAN_PREFERENCES)
+const activeTab = ref<WorkspaceTab>('home')
 const highlightedLoanId = ref<string | null>(null)
 const actionAnnouncement = ref('')
 const announcementSuppressed = ref(false)
@@ -208,7 +211,8 @@ async function closeEditor() {
     if (tryFocusVisible(card)) return
   }
   if (closedLoanId && !loansVisible) {
-    if (tryFocusVisible(document.getElementById('action-heading'), true)) return
+    const primaryHeadingId = activeTab.value === 'explore' ? 'action-heading' : 'home-heading'
+    if (tryFocusVisible(document.getElementById(primaryHeadingId), true)) return
   }
   addButton.value?.focus()
 }
@@ -224,7 +228,7 @@ async function saveLoan(loan: Loan, fromExample: boolean, addAnother = false) {
   const record: LoanRecord = { ...loan, id: editingId.value ?? crypto.randomUUID(), fromExample }
   setLoans(isNew ? [...savedLoans.value, record] : savedLoans.value.map((item) => item.id === record.id ? record : item))
   recordPortfolioChange(`${isNew ? 'Added' : 'Updated'} ${record.name}.`)
-  if (wasEmpty) activeTab.value = 'plan'
+  if (wasEmpty) activeTab.value = 'home'
 
   if (!addAnother) await closeEditor()
 }
@@ -248,7 +252,7 @@ function loadExample() {
   const record: LoanRecord = { ...createExampleLoan(currentDate.value), id: crypto.randomUUID(), fromExample: true }
   setLoans([...savedLoans.value, record])
   recordPortfolioChange(`Added example loan ${record.name}.`)
-  if (wasEmpty) activeTab.value = 'plan'
+  if (wasEmpty) activeTab.value = 'home'
 }
 
 function showAllLoans() {
@@ -292,7 +296,7 @@ async function removeLoan(id: string) {
   }
   hiddenLoanIds.value = hiddenLoanIds.value.filter(item => item !== id)
   recordPortfolioChange(`Removed ${removed?.name ?? 'loan'} from the plan.`)
-  if (savedLoans.value.length === 0) activeTab.value = 'plan'
+  if (savedLoans.value.length === 0) activeTab.value = 'home'
   await nextTick()
   if (wasEditing && extractSharePayloadFromHash(window.location.hash) !== null) {
     void checkHashImport()
@@ -413,7 +417,7 @@ async function confirmImport(mode: 'replace' | 'add') {
     recordPortfolioChange(`Imported ${records.length} ${records.length === 1 ? 'loan' : 'loans'}.`)
   }
 
-  if (wasEmpty) activeTab.value = 'plan'
+  if (wasEmpty) activeTab.value = 'home'
   importPreview.value = { open: false, source: 'link', fromHash: false, loans: null, errorMessage: null }
   if (wasFromHash) clearImportHash()
   await nextTick()
@@ -481,10 +485,23 @@ async function confirmImport(mode: 'replace' | 'add') {
             :warning-loan-count="includedWarningLoans.length"
             :portfolio-revision="portfolioViewRevision"
             @select-tab="activeTab = $event"
-            @before-leave-plan="simulatorRef?.stopMotion()"
+            @before-leave-explore="simulatorRef?.stopMotion()"
             @before-leave-loans="loanListRef?.prepareToHide()"
           >
-            <template #plan>
+            <template #home>
+              <HomeOverview
+                :loans="selectedLoans"
+                :all-loans="sortedLoans"
+                :current-date="currentDate"
+                :preferences="simulatorPreferences"
+                :freshness="freshness"
+                @open-explore="overviewRef?.navigateToExplore()"
+                @inspect-loan="inspectLoan"
+                @review-minimums="reviewMinimums"
+                @include-all="showAllLoans"
+              />
+            </template>
+            <template #explore>
               <PaymentSimulator
                 ref="simulatorRef"
                 :loans="selectedLoans"
@@ -493,6 +510,7 @@ async function confirmImport(mode: 'replace' | 'add') {
                 @preview="updatePreview"
                 @allocations="allocations = $event"
                 @announcement="updateActionAnnouncement"
+                @preferences="simulatorPreferences = $event"
                 @inspect-loan="inspectLoan"
                 @edit-loan="(id, event) => editLoan(id, event, 'payment')"
                 @review-minimums="reviewMinimums"
@@ -564,7 +582,7 @@ async function confirmImport(mode: 'replace' | 'add') {
 .brand-icon svg { width: 1.75rem; height: 1.75rem; }
 .brand-light { font-weight: 400; }
 .brand-period { color: var(--chart-line); }
-.header-add { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 0 0 var(--space-3); background: transparent; color: var(--text-link); border: 0; border-radius: var(--radius-sm); font: inherit; font-size: var(--font-sm); font-weight: 600; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; white-space: nowrap; }
+.header-add { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 var(--space-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font: inherit; font-size: var(--font-sm); font-weight: 650; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; white-space: nowrap; }
 .header-add:hover { background: var(--surface-muted); }
 main { display: flex; flex-direction: column; gap: var(--space-5); padding-block: var(--space-5); }
 .workspace, .results-area { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
