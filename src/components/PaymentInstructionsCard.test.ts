@@ -67,7 +67,8 @@ describe('PaymentInstructionsCard', () => {
               verb: 'send-extra',
               amountCents: 10_000,
               amountPerMonth: true,
-              headline: 'Send $100/mo extra to Direct Sub B',
+              isFirstTarget: true,
+              headline: 'Send $100/mo extra to Direct Sub B first',
               recipients: [{ loanId: 'loan-b', loanName: 'Direct Sub B', amountCents: 10_000 }],
             },
           ],
@@ -79,7 +80,7 @@ describe('PaymentInstructionsCard', () => {
     expect(steps).toHaveLength(2)
     expect(steps[0]!.text()).toContain('Pays off')
     expect(steps[1]!.text()).toContain('Starts May 1, 2026')
-    expect(steps[1]!.text()).toContain('$100/mo')
+    expect(steps[1]!.text()).toContain('Direct Sub B first')
   })
 
   it('renders multi-loan spillover splits and rollover breakdowns with clickable loan links', async () => {

@@ -87,7 +87,7 @@ describe('actionPlan presenter', () => {
     expect(fullOut.instructions?.notes).toEqual([])
     expect(fullOut.instructions?.steps?.[0]).toMatchObject({
       kind: 'full-payoff',
-      label: 'Today',
+      label: 'Today · Estimated payoff',
       verb: 'pay-off',
       amountCents: 152500,
     })
@@ -173,17 +173,19 @@ describe('actionPlan presenter', () => {
     expect(snowballOut.instructions?.tradeoffNote).toContain('Direct Sub C is paid off')
     expect(snowballOut.instructions?.whyFooter).toEqual({ kind: 'why', label: 'Compare with Auto' })
 
-    // S3: First monthly payment that already includes rollover must NOT duplicate that same date as a second redirect step
-    const mixedRec = recommendPayments([finishing, remaining], {
+    // S3: First monthly payment that already includes rollover must NOT duplicate that same date as a second redirect step,
+    // and a mixed next redirect shows the full combined amount ($100 extra + $120 redirected = $220) with its breakdown
+    const largerRemaining: LoanRecord = { ...remaining, principalCents: 100_000 }
+    const mixedRec = recommendPayments([finishing, largerRemaining], {
       oneTimeCents: 0,
       extraMonthlyCents: 10_000,
       date: '2025-01-01',
       preferences: { strategy: { kind: 'highest-rate' }, rollFreedMinimums: true },
     }).plans.monthly!
     const mixedOut = buildActionPlan(baseInput({
-      allSortedLoans: [finishing, remaining],
-      includedLoans: [finishing, remaining],
-      baselinePortfolio: projectPortfolio([finishing, remaining]),
+      allSortedLoans: [finishing, largerRemaining],
+      includedLoans: [finishing, largerRemaining],
+      baselinePortfolio: projectPortfolio([finishing, largerRemaining]),
       activeRecommendation: mixedRec,
       selected: 'monthly',
     }))
@@ -202,10 +204,18 @@ describe('actionPlan presenter', () => {
     expect(mixedOut.instructions?.steps?.[1]).toMatchObject({
       kind: 'redirect',
       label: 'Mar 1, 2025 · Redirect',
-      headline: 'Redirect $117.95 to Loan B',
+      verb: 'send',
+      amountCents: 22_000,
+      headline: 'Send $220 to Loan B',
+      breakdown: {
+        extraCents: 10_000,
+        rolloverCents: 12_000,
+        sourceLoanId: 'fin',
+        sourceLoanName: 'Loan A',
+      },
     })
     expect(mixedOut.announcement).toContain('Send $185 to Loan B')
-    expect(mixedOut.announcement).toContain('Redirect $117.95 to Loan B')
+    expect(mixedOut.announcement).toContain('Send $220 to Loan B')
 
     // S5: One-time payment with a rollover redirect step announces both the immediate payment and redirect destination
     const oneTimeRollRec = recommendPayments([finishing, remaining], {
@@ -396,8 +406,7 @@ describe('actionPlan presenter', () => {
     expect(out4.hero.kind).toBe('full-payoff')
     expect(out4.hero.headline).toBe('Debt-free today')
     expect(out4.hero.footer.kind).toBe('view-plan')
-    expect(out4.instructions?.inlineFullPayoffAllocations).toBeUndefined()
-    expect(out4.instructions?.fullPayoffAllocations).toHaveLength(4)
+    expect(out4.instructions?.steps[0]?.recipients).toHaveLength(4)
     expect(out4.instructions?.whyFooter).toEqual({ kind: 'full-payoff-details', label: 'View all 4 payoff amounts' })
     expect(out4.instructions?.notes).toEqual([])
 
@@ -406,7 +415,7 @@ describe('actionPlan presenter', () => {
       fullPayoff: { ...quote2, requestedOneTimeCents: quote2.totalCents, requestedMonthlyCents: 0 },
       fullPayoffSource: 'goal',
     }))
-    expect(out2.instructions?.inlineFullPayoffAllocations).toHaveLength(2)
+    expect(out2.instructions?.steps[0]?.recipients).toHaveLength(2)
     expect(out2.instructions?.whyFooter).toBeUndefined()
   })
 
@@ -487,7 +496,8 @@ describe('actionPlan presenter', () => {
       activeRecommendation: recFull,
       selected: 'monthly',
     }))
-    expect(outFull.announcement).toContain('Monthly (Starts Feb 1, 2025): Send $100/mo extra to Loan B.')
+    expect(outFull.instructions?.steps[0]?.isFirstTarget).toBe(true)
+    expect(outFull.announcement).toContain('Monthly (Starts Feb 1, 2025): Send $100/mo extra to Loan B first.')
 
     const smallA: LoanRecord = { ...loanA, principalCents: 15000, accruedInterestCents: 0, monthlyPaymentCents: 10000, annualRatePercent: 8 }
     const recSplit = recommendPayments([smallA, loanB], {

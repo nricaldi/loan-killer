@@ -69,6 +69,7 @@ export interface ActionStepRow {
   verb?: ActionStepVerb
   amountCents?: number
   amountPerMonth?: boolean
+  isFirstTarget?: boolean
   scopeLabel?: string
   paysOffBadge?: string
   breakdown?: ActionStepBreakdown
@@ -126,12 +127,10 @@ export interface PaymentInstructionsModel {
   primaryRecipient?: ActionRecipientItem
   paysOffBadge?: string
   subline?: string
-  steps?: ActionStepRow[]
+  steps: ActionStepRow[]
   notes: string[]
   tieNote?: string
   tradeoffNote?: string
-  inlineFullPayoffAllocations?: ActionRecipientItem[]
-  fullPayoffAllocations?: ActionRecipientItem[]
   whyFooter?: {
     kind: 'why' | 'full-payoff-details'
     label: string
@@ -316,7 +315,7 @@ function formatManualTradeoff(
   return parts.join(' ')
 }
 
-function buildFirstMonthBreakdown(
+function buildRolloverBreakdown(
   event: RecurringExtraEvent,
   ordinals: Record<string, number>,
 ): ActionStepBreakdown | undefined {
@@ -334,37 +333,40 @@ function buildFirstMonthBreakdown(
 
 function buildRolloverRedirectStep(
   events: readonly RecurringExtraEvent[],
+  ordinals: Record<string, number>,
   toRecipient: (loanId: string, fallbackName: string, amountCents: number, extra?: Partial<ActionRecipientItem>) => ActionRecipientItem,
   excludeDate?: string,
 ): ActionStepRow | null {
   const firstRedirect = events.find((ev) => ev.appliedRolloverCents > 0 && ev.date !== excludeDate)
   if (!firstRedirect) return null
 
-  const appliedRollover = firstRedirect.appliedRolloverCents
+  const isMixedWithMonthly = firstRedirect.appliedMonthlyExtraCents > 0
+  const appliedTotal = isMixedWithMonthly
+    ? firstRedirect.appliedMonthlyExtraCents + firstRedirect.appliedRolloverCents
+    : firstRedirect.appliedRolloverCents
   const dateLabel = formatDate(firstRedirect.date)
+  const breakdown = isMixedWithMonthly
+    ? buildRolloverBreakdown(firstRedirect, ordinals)
+    : undefined
 
-  // When entered monthly extra and rollover share a date, avoid listing the combined
-  // (entered + rollover) dollar total as rollover-only recipient chips.
-  let remainingRolloverForChips = appliedRollover
-  const recipients: ActionRecipientItem[] = []
-  for (const alloc of firstRedirect.allocations) {
-    if (remainingRolloverForChips <= 0) break
-    const amountCents = Math.min(alloc.amountCents, remainingRolloverForChips)
-    remainingRolloverForChips -= amountCents
-    recipients.push(toRecipient(alloc.loanId, alloc.loanName, amountCents, {
-      paidOff: alloc.paidOff && amountCents === alloc.amountCents,
+  const recipients: ActionRecipientItem[] = firstRedirect.allocations
+    .filter((alloc) => alloc.amountCents > 0)
+    .map((alloc) => toRecipient(alloc.loanId, alloc.loanName, alloc.amountCents, {
+      paidOff: alloc.paidOff,
     }))
-  }
 
   if (recipients.length === 1) {
     const dest = recipients[0]!
     return {
       kind: 'redirect',
       label: `${dateLabel} · Redirect`,
-      verb: 'redirect',
-      amountCents: appliedRollover,
+      verb: isMixedWithMonthly ? 'send' : 'redirect',
+      amountCents: appliedTotal,
       paysOffBadge: dest.paidOff ? 'Pays off' : undefined,
-      headline: `Redirect ${shortMoney(appliedRollover)} to ${dest.loanName}`,
+      headline: isMixedWithMonthly
+        ? `Send ${shortMoney(appliedTotal)} to ${dest.loanName}`
+        : `Redirect ${shortMoney(appliedTotal)} to ${dest.loanName}`,
+      breakdown,
       recipients,
     }
   }
@@ -374,9 +376,10 @@ function buildRolloverRedirectStep(
     kind: 'redirect',
     label: `${dateLabel} · Redirect`,
     verb: 'split',
-    amountCents: appliedRollover,
+    amountCents: appliedTotal,
     scopeLabel,
-    headline: `Split ${shortMoney(appliedRollover)} across ${scopeLabel}`,
+    headline: `Split ${shortMoney(appliedTotal)} across ${scopeLabel}`,
+    breakdown,
     recipients,
   }
 }
@@ -502,7 +505,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     const leftoverCents = Math.max(0, requestedOneTimeCents - totalCents)
     const fullPayoffStep: ActionStepRow = {
       kind: 'full-payoff',
-      label: 'Today',
+      label: 'Today · Estimated payoff',
       verb: 'pay-off',
       amountCents: totalCents,
       scopeLabel: includedCount === 1 ? undefined : scopeText,
@@ -577,8 +580,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         headline: directiveHeadline,
         steps: [fullPayoffStep],
         notes: [],
-        inlineFullPayoffAllocations: showInline ? recipients : undefined,
-        fullPayoffAllocations: recipients,
         whyFooter: showInline
           ? undefined
           : { kind: 'full-payoff-details', label: `View all ${recipients.length} payoff amounts` },
@@ -586,7 +587,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       allocations,
       ordinals,
       explanation: null,
-      announcement: `Today: ${directiveHeadline}.`,
+      announcement: `Today · Estimated payoff: ${directiveHeadline}.`,
     })
   }
 
@@ -762,6 +763,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       const rolloverStep = isRolloverOn
         ? buildRolloverRedirectStep(
             recurringExtraEvents,
+            ordinals,
             toRecipient,
             firstMonthIncludesRollover ? firstMonthlyEvent!.date : undefined,
           )
@@ -804,7 +806,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
 
       const buildMonthlyStep = (): ActionStepRow => {
         const firstMonthBreakdown = firstMonthlyEvent
-          ? buildFirstMonthBreakdown(firstMonthlyEvent, ordinals)
+          ? buildRolloverBreakdown(firstMonthlyEvent, ordinals)
           : undefined
         const isPartialFirstMonth = !firstMonthlyEvent
           || firstMonthlyEvent.unusedMonthlyExtraCents > 0
@@ -841,6 +843,9 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
               recipients: [first],
             }
           }
+          const targetShiftsLater = recurringExtraEvents.some((ev) =>
+            ev.allocations.some((alloc) => alloc.amountCents > 0 && alloc.loanId !== first.loanId),
+          )
           return {
             kind: 'monthly',
             label: 'Monthly',
@@ -848,7 +853,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
             verb: 'send-extra',
             amountCents: first.amountCents,
             amountPerMonth: true,
-            headline: `Send ${shortMoney(first.amountCents)}/mo extra to ${first.loanName}`,
+            isFirstTarget: targetShiftsLater || undefined,
+            headline: `Send ${shortMoney(first.amountCents)}/mo extra to ${first.loanName}${targetShiftsLater ? ' first' : ''}`,
             recipients: [first],
           }
         }

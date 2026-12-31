@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import { shortMoney } from '../format'
 import type { ActionRecipientItem, ActionStepRow, PaymentInstructionsModel } from '../presenters/actionPlan'
 
-const props = withDefaults(defineProps<{
+withDefaults(defineProps<{
   model: PaymentInstructionsModel
   canOpenWhy?: boolean
 }>(), {
@@ -14,17 +13,6 @@ const emit = defineEmits<{
   inspectLoan: [loanId: string]
   openWhy: []
 }>()
-
-const renderedSteps = computed<ActionStepRow[]>(() => {
-  if (props.model.steps?.length) return props.model.steps
-  return [{
-    kind: props.model.kind === 'full-payoff' ? 'full-payoff' : 'status',
-    label: props.model.kind === 'full-payoff' ? 'Today' : 'Plan',
-    headline: props.model.headline,
-    paysOffBadge: props.model.paysOffBadge,
-    recipients: props.model.fullPayoffAllocations ?? props.model.inlineFullPayoffAllocations ?? [],
-  }]
-})
 
 function singleRecipient(step: ActionStepRow): ActionRecipientItem | null {
   return step.recipients.length === 1 ? step.recipients[0]! : null
@@ -67,7 +55,7 @@ function keepOrdinalTogether(name: string): string {
     <div class="plan-body">
       <ol class="plan-list">
         <li
-          v-for="(step, idx) in renderedSteps"
+          v-for="(step, idx) in model.steps"
           :key="`${step.kind}-${step.label}-${idx}`"
           class="plan-step"
         >
@@ -131,7 +119,7 @@ function keepOrdinalTogether(name: string): string {
                 @click="emit('inspectLoan', singleRecipient(step)!.loanId)"
               >
                 {{ keepOrdinalTogether(singleRecipient(step)!.loanName) }}
-              </button>
+              </button>{{ step.isFirstTarget ? ' first' : '' }}
             </template>
 
             <template v-else-if="step.verb === 'send' && step.amountCents !== undefined && singleRecipient(step)">
