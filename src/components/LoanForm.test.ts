@@ -193,4 +193,38 @@ describe('LoanForm', () => {
     expect(editForm.find('.example-button').exists()).toBe(false)
     editForm.unmount()
   })
+
+  it('uses an accessible 2-option segmented radio group for federal loan type and binds subsidized/unsubsidized cleanly', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2025, 0, 1, 12, 0))
+    const addForm = mount(LoanForm, { props: { currentDate: '2025-01-01' } })
+    expect(addForm.find('select').exists()).toBe(false)
+    const fieldset = addForm.get('fieldset.loan-type-field')
+    expect(fieldset.get('legend').text()).toBe('Federal loan type')
+
+    const unsub = addForm.get<HTMLInputElement>('[data-testid="loan-type-unsubsidized"]')
+    const sub = addForm.get<HTMLInputElement>('[data-testid="loan-type-subsidized"]')
+    expect(unsub.element.checked).toBe(true)
+    expect(sub.element.checked).toBe(false)
+
+    await addForm.get('#loan-name').setValue('Sub Loan')
+    await addForm.get('#principal').setValue('4000')
+    await addForm.get('#annual-rate').setValue('4.5')
+    await addForm.get('#monthly-payment').setValue('100')
+    await sub.setValue(true)
+    expect(sub.element.checked).toBe(true)
+    expect(unsub.element.checked).toBe(false)
+
+    await addForm.get('form').trigger('submit')
+    const saved = addForm.emitted('submit')![0]![0] as Loan
+    expect(saved.type).toBe('subsidized')
+    addForm.unmount()
+
+    const editSub = mount(LoanForm, {
+      props: { initialLoan: { ...staleLoan, type: 'subsidized' }, currentDate: '2025-01-01' },
+    })
+    expect(editSub.get<HTMLInputElement>('[data-testid="loan-type-subsidized"]').element.checked).toBe(true)
+    expect(editSub.get<HTMLInputElement>('[data-testid="loan-type-unsubsidized"]').element.checked).toBe(false)
+    editSub.unmount()
+  })
 })

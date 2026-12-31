@@ -320,19 +320,44 @@ async function cancelRemoval() {
         <p v-if="errors.name" id="name-error" class="field-error">{{ errors.name }}</p>
       </div>
 
-      <div class="field">
-        <label for="loan-type">Federal loan type</label>
-        <select
-          id="loan-type"
-          v-model="values.type"
-          name="type"
-          :aria-invalid="!!errors.type"
-        >
-          <option value="unsubsidized">Direct Unsubsidized</option>
-          <option value="subsidized">Direct Subsidized</option>
-        </select>
-        <p v-if="errors.type" class="field-error">{{ errors.type }}</p>
-      </div>
+      <fieldset class="field loan-type-field">
+        <legend>Federal loan type</legend>
+        <div class="loan-type-toggle" :class="{ 'has-error': !!errors.type }">
+          <label
+            class="loan-type-option"
+            :class="{ selected: values.type === 'unsubsidized' }"
+          >
+            <input
+              v-model="values.type"
+              class="loan-type-input"
+              type="radio"
+              name="type"
+              value="unsubsidized"
+              :aria-invalid="!!errors.type"
+              :aria-describedby="errors.type ? 'type-error' : undefined"
+              data-testid="loan-type-unsubsidized"
+            />
+            <span>Direct Unsubsidized</span>
+          </label>
+          <label
+            class="loan-type-option"
+            :class="{ selected: values.type === 'subsidized' }"
+          >
+            <input
+              v-model="values.type"
+              class="loan-type-input"
+              type="radio"
+              name="type"
+              value="subsidized"
+              :aria-invalid="!!errors.type"
+              :aria-describedby="errors.type ? 'type-error' : undefined"
+              data-testid="loan-type-subsidized"
+            />
+            <span>Direct Subsidized</span>
+          </label>
+        </div>
+        <p v-if="errors.type" id="type-error" class="field-error">{{ errors.type }}</p>
+      </fieldset>
 
       <div class="field-row">
         <div class="field">
@@ -570,17 +595,26 @@ form { margin-top: var(--space-4); }
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3); align-items: start; }
 .field-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
 .field-label-row label { margin-bottom: 0; }
-label { display: block; margin-bottom: var(--space-2); font-size: var(--font-sm); font-weight: 650; line-height: 1.4; }
+label, .loan-type-field legend { display: block; padding: 0; margin-bottom: var(--space-2); font-size: var(--font-sm); font-weight: 650; line-height: 1.4; color: var(--text); }
+.loan-type-field { border: 0; padding: 0; margin: 0 0 var(--space-4); }
+.loan-type-toggle { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-muted); }
+.loan-type-toggle.has-error { border-color: var(--danger); }
+.loan-type-option { position: relative; display: flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); margin-bottom: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font-size: var(--font-sm); font-weight: 600; line-height: 1.25; text-align: center; cursor: pointer; touch-action: manipulation; transition: background-color 140ms ease, color 140ms ease; }
+.loan-type-option.selected { background: var(--highlight-background); color: var(--highlight-text); font-weight: 650; }
+.loan-type-option:has(> .loan-type-input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .loan-type-option:not(.selected):hover { background: #e8e8e8; color: var(--text); }
+}
+.loan-type-input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .no-minimum-toggle { position: relative; padding: 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); font-weight: 650; line-height: 1.4; white-space: nowrap; text-decoration: underline; text-underline-offset: 0.2em; min-height: 0; }
 .no-minimum-toggle::after { content: ''; position: absolute; inset: -10px -4px; }
 @media (any-pointer: coarse), (max-width: 45.999rem) {
   .no-minimum-toggle::after { inset: -14px -6px; }
 }
 /* Keep form fields at least 16px so iOS Safari never auto-zooms on focus. */
-input, select { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
-select { padding-right: var(--space-5); }
+input:not([type='checkbox']):not([type='radio']) { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
 input::placeholder { color: var(--text-placeholder); opacity: 1; }
-input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] { border-color: var(--danger); }
+input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger); }
 .input-affix { position: relative; }
 .input-affix > span { position: absolute; top: 50%; left: var(--space-3); transform: translateY(-50%); color: var(--text-muted); font-size: var(--font-sm); pointer-events: none; }
 .input-affix input { padding-left: 1.7rem; }
@@ -619,8 +653,8 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
 .remove-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .remove-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--surface); color: var(--danger); padding: 0 var(--space-3); font-size: var(--font-xs); font-weight: 600; line-height: 1; min-height: var(--size-touch-target); }
 @media (max-width: 60rem), (any-pointer: coarse) {
-  /* Keep mobile inputs and selects at least 16px to prevent iOS Safari focus zoom. */
-  input, select, .date-field input { font-size: max(16px, 1rem); }
+  /* Keep mobile inputs at least 16px to prevent iOS Safari focus zoom. */
+  input:not([type='checkbox']):not([type='radio']), .date-field input { font-size: max(16px, 1rem); }
 }
 .payment-warning-text { margin-top: var(--space-2); font-size: var(--font-sm); color: var(--danger); line-height: 1.5; }
 .payment-warning-text p { margin: var(--space-1) 0 0; }
