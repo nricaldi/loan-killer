@@ -12,7 +12,7 @@ import {
   type RecommendationExplanation,
 } from '../domain/recommendationExplanation'
 import type { RecurringExtraEvent } from '../domain/recurringPayments'
-import { dateDistance, formatDate, money } from '../format'
+import { dateDistance, formatDate, money, shortMoney } from '../format'
 import {
   buildRepaymentBreakdown,
   clampInterestSavingsCents,
@@ -36,10 +36,43 @@ export interface ActionRecipientItem {
   paidOff?: boolean
 }
 
+export type ActionStepKind =
+  | 'today'
+  | 'monthly'
+  | 'redirect'
+  | 'minimums'
+  | 'scheduled'
+  | 'full-payoff'
+  | 'status'
+
+export type ActionStepVerb =
+  | 'send-extra'
+  | 'send'
+  | 'split'
+  | 'redirect'
+  | 'pay-off'
+  | 'pay'
+  | 'keep-paying'
+
+export interface ActionStepBreakdown {
+  extraCents: number
+  rolloverCents: number
+  sourceLoanId?: string
+  sourceLoanName?: string
+}
+
 export interface ActionStepRow {
+  kind: ActionStepKind
   label: string
+  dateLabel?: string
   headline: string
+  verb?: ActionStepVerb
+  amountCents?: number
+  amountPerMonth?: boolean
+  isFirstTarget?: boolean
+  scopeLabel?: string
   paysOffBadge?: string
+  breakdown?: ActionStepBreakdown
   note?: string
   recipients: ActionRecipientItem[]
 }
@@ -94,12 +127,10 @@ export interface PaymentInstructionsModel {
   primaryRecipient?: ActionRecipientItem
   paysOffBadge?: string
   subline?: string
-  steps?: ActionStepRow[]
+  steps: ActionStepRow[]
   notes: string[]
   tieNote?: string
   tradeoffNote?: string
-  inlineFullPayoffAllocations?: ActionRecipientItem[]
-  fullPayoffAllocations?: ActionRecipientItem[]
   whyFooter?: {
     kind: 'why' | 'full-payoff-details'
     label: string
@@ -284,17 +315,20 @@ function formatManualTradeoff(
   return parts.join(' ')
 }
 
-function formatFirstMonthRolloverNote(
+function buildRolloverBreakdown(
   event: RecurringExtraEvent,
   ordinals: Record<string, number>,
-): string {
-  const sourceLabel = event.rolloverSources.length === 1
-    ? formatLoanName({ id: event.rolloverSources[0]!.loanId, name: event.rolloverSources[0]!.loanName }, ordinals)
-    : 'freed minimums'
-  if (event.appliedMonthlyExtraCents > 0) {
-    return `${money(event.appliedMonthlyExtraCents)} extra + ${money(event.appliedRolloverCents)} redirected from ${sourceLabel}.`
+): ActionStepBreakdown | undefined {
+  if (event.appliedRolloverCents <= 0) return undefined
+  const singleSource = event.rolloverSources.length === 1 ? event.rolloverSources[0]! : null
+  return {
+    extraCents: event.appliedMonthlyExtraCents,
+    rolloverCents: event.appliedRolloverCents,
+    sourceLoanId: singleSource?.loanId,
+    sourceLoanName: singleSource
+      ? formatLoanName({ id: singleSource.loanId, name: singleSource.loanName }, ordinals)
+      : undefined,
   }
-  return `${money(event.appliedRolloverCents)} redirected from ${sourceLabel}.`
 }
 
 function buildRolloverRedirectStep(
@@ -306,62 +340,46 @@ function buildRolloverRedirectStep(
   const firstRedirect = events.find((ev) => ev.appliedRolloverCents > 0 && ev.date !== excludeDate)
   if (!firstRedirect) return null
 
-  const shortDate = formatDate(firstRedirect.date, true)
-  const headline = `${shortDate} — Redirect ${money(firstRedirect.appliedRolloverCents)}`
-  const sources = firstRedirect.rolloverSources
-  const isMixedWithEnteredMonthly = firstRedirect.appliedMonthlyExtraCents > 0
+  const isMixedWithMonthly = firstRedirect.appliedMonthlyExtraCents > 0
+  const appliedTotal = isMixedWithMonthly
+    ? firstRedirect.appliedMonthlyExtraCents + firstRedirect.appliedRolloverCents
+    : firstRedirect.appliedRolloverCents
+  const dateLabel = formatDate(firstRedirect.date)
+  const breakdown = isMixedWithMonthly
+    ? buildRolloverBreakdown(firstRedirect, ordinals)
+    : undefined
 
-  // When entered monthly extra and rollover share a date, avoid listing the combined
-  // (entered + rollover) dollar total as rollover-only recipient chips.
-  let remainingRolloverForChips = firstRedirect.appliedRolloverCents
-  const recipients: ActionRecipientItem[] = []
-  for (const alloc of firstRedirect.allocations) {
-    if (remainingRolloverForChips <= 0) break
-    const amountCents = Math.min(alloc.amountCents, remainingRolloverForChips)
-    remainingRolloverForChips -= amountCents
-    recipients.push(toRecipient(alloc.loanId, alloc.loanName, amountCents, {
-      paidOff: alloc.paidOff && amountCents === alloc.amountCents,
+  const recipients: ActionRecipientItem[] = firstRedirect.allocations
+    .filter((alloc) => alloc.amountCents > 0)
+    .map((alloc) => toRecipient(alloc.loanId, alloc.loanName, alloc.amountCents, {
+      paidOff: alloc.paidOff,
     }))
-  }
 
-  let note: string
-  const appliedRollover = firstRedirect.appliedRolloverCents
-  const unusedRollover = firstRedirect.unusedRolloverCents
-  if (sources.length === 1 && recipients.length === 1) {
-    const src = sources[0]!
+  if (recipients.length === 1) {
     const dest = recipients[0]!
-    const srcName = formatLoanName({ id: src.loanId, name: src.loanName }, ordinals)
-    if (src.isPartialFinalMonth) {
-      note = unusedRollover > 0
-        ? `${srcName} needs only ${money(src.scheduledPaidCents)} of its ${money(src.fullMinimumCents)} payment, freeing ${money(src.freedCents)}. Put ${money(appliedRollover)} toward ${dest.loanName} (${money(unusedRollover)} unused).`
-        : `${srcName} needs only ${money(src.scheduledPaidCents)} of its ${money(src.fullMinimumCents)} payment. Put the remaining ${money(appliedRollover)} toward ${dest.loanName}.`
-      const confirmedNextFull = events.find((ev) =>
-        ev.date > firstRedirect.date
-        && ev.appliedRolloverCents > 0
-        && ev.rolloverSources.some((s) => s.loanId === src.loanId && !s.isPartialFinalMonth),
-      )
-      if (confirmedNextFull) {
-        note += ` Starting ${formatDate(confirmedNextFull.date)}, ${srcName}’s full ${money(src.fullMinimumCents)} payment is available for your remaining loans.`
-      }
-    } else {
-      note = unusedRollover > 0
-        ? `${srcName} is paid off, freeing ${money(src.freedCents)}. Redirect ${money(appliedRollover)} toward ${dest.loanName} (${money(unusedRollover)} unused).`
-        : `${srcName} is paid off. Redirect its ${money(appliedRollover)} payment toward ${dest.loanName}.`
+    return {
+      kind: 'redirect',
+      label: `${dateLabel} · Redirect`,
+      verb: isMixedWithMonthly ? 'send' : 'redirect',
+      amountCents: appliedTotal,
+      paysOffBadge: dest.paidOff ? 'Pays off' : undefined,
+      headline: isMixedWithMonthly
+        ? `Send ${shortMoney(appliedTotal)} to ${dest.loanName}`
+        : `Redirect ${shortMoney(appliedTotal)} to ${dest.loanName}`,
+      breakdown,
+      recipients,
     }
-  } else {
-    // Pooled wording for multiple simultaneous sources or multiple recipients.
-    note = unusedRollover > 0
-      ? `Put ${money(appliedRollover)} of ${money(firstRedirect.rolloverBudgetCents)} in freed minimums toward your remaining loans (${money(unusedRollover)} unused).`
-      : `Put ${money(appliedRollover)} in freed minimums toward your remaining loans.`
-  }
-  if (isMixedWithEnteredMonthly) {
-    note += ` (Plus ${money(firstRedirect.appliedMonthlyExtraCents)} entered monthly extra on the same date.)`
   }
 
+  const scopeLabel = `${recipients.length} loans`
   return {
-    label: excludeDate ? `Next redirect · ${formatDate(firstRedirect.date)}` : `First redirect · ${formatDate(firstRedirect.date)}`,
-    headline,
-    note,
+    kind: 'redirect',
+    label: `${dateLabel} · Redirect`,
+    verb: 'split',
+    amountCents: appliedTotal,
+    scopeLabel,
+    headline: `Split ${shortMoney(appliedTotal)} across ${scopeLabel}`,
+    breakdown,
     recipients,
   }
 }
@@ -479,18 +497,20 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     recipients: ActionRecipientItem[]
     subsetBanner?: string
   }): ActionPlanOutput {
-    const { portfolio, totalCents, requestedOneTimeCents, requestedMonthlyCents, recipients, subsetBanner } = params
+    const { portfolio, totalCents, requestedOneTimeCents, recipients, subsetBanner } = params
     const scopeText = describeAllocationScope(includedCount, hasHidden)
     const directiveHeadline = includedCount === 1
-      ? `Pay ${money(totalCents)} to pay off ${recipients[0]!.loanName} today`
-      : `Pay ${money(totalCents)} across ${scopeText} today`
+      ? `Pay off ${recipients[0]!.loanName} for ${shortMoney(totalCents)}`
+      : `Pay off ${scopeText} for ${shortMoney(totalCents)}`
     const leftoverCents = Math.max(0, requestedOneTimeCents - totalCents)
-    const notes: string[] = ['Estimated payoff · confirm exact payoff with your servicer before paying.']
-    if (leftoverCents > 0) {
-      notes.push(`${money(leftoverCents)} of your ${money(requestedOneTimeCents)} is left over.`)
-    }
-    if (requestedMonthlyCents > 0) {
-      notes.push('No monthly extra is needed.')
+    const fullPayoffStep: ActionStepRow = {
+      kind: 'full-payoff',
+      label: 'Today · Estimated payoff',
+      verb: 'pay-off',
+      amountCents: totalCents,
+      scopeLabel: includedCount === 1 ? undefined : scopeText,
+      headline: directiveHeadline,
+      recipients,
     }
     const allocations: CanonicalLoanAllocation[] = recipients.map(item => ({
       loanId: item.loanId,
@@ -499,8 +519,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     }))
     const showInline = recipients.length <= 3
     const footerLabel = includedCount === 1
-      ? `Pay ${money(totalCents)} to ${recipients[0]!.loanName}`
-      : `Pay ${money(totalCents)} across ${scopeText}`
+      ? `Pay ${shortMoney(totalCents)} to ${recipients[0]!.loanName}`
+      : `Pay ${shortMoney(totalCents)} across ${scopeText}`
     const payoffSavingsCents = baselinePortfolio?.projection.status === 'paid-off'
       && portfolio.projection.status === 'paid-off'
       ? clampInterestSavingsCents(
@@ -558,9 +578,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         eyebrow: hasHidden ? `Estimated payoff today · ${loanCountScope(includedCount, allCount)}` : 'Estimated payoff today',
         subsetBanner,
         headline: directiveHeadline,
-        notes,
-        inlineFullPayoffAllocations: showInline ? recipients : undefined,
-        fullPayoffAllocations: recipients,
+        steps: [fullPayoffStep],
+        notes: [],
         whyFooter: showInline
           ? undefined
           : { kind: 'full-payoff-details', label: `View all ${recipients.length} payoff amounts` },
@@ -568,7 +587,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       allocations,
       ordinals,
       explanation: null,
-      announcement: [directiveHeadline, ...notes].join(' '),
+      announcement: `Today · Estimated payoff: ${directiveHeadline}.`,
     })
   }
 
@@ -590,8 +609,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
   if (activeRecommendation) {
     const {
       result,
-      option,
-      fastestAlternative,
       tied,
       payoffBy,
       firstMonthlyPayments,
@@ -690,6 +707,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
                 eyebrow: `Preview only · ${loanCountScope(includedCount, allCount)}`,
                 subsetBanner,
                 headline,
+                steps: [{ kind: 'status', label: 'Action needed', headline, recipients: [] }],
                 notes: [],
                 tradeoffNote: manualTradeoff,
               }
@@ -702,7 +720,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       }
 
       // Tier 6: Valid active recommendation with complete payoff
-      const notes: string[] = []
       const firstDate = formatDate(result.recurringStartDate)
       const firstMonthlyEvent = includesMonthly
         ? recurringExtraEvents.find((ev) => ev.date === result.recurringStartDate)
@@ -720,27 +737,24 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         ? firstMonthlyPayments.map(item => toRecipient(item.loanId, item.loanName, item.amountCents))
         : []
 
-      const unusedMonthlyNote = () => {
-        if (!firstMonthlyEvent) {
-          return `${money(Math.max(0, monthlyExtraCents - firstMonthlySum))} of your ${money(monthlyExtraCents)}/mo budget isn’t needed this month.`
-        }
-        if (firstMonthlyEvent.unusedMonthlyExtraCents > 0) {
-          return `${money(firstMonthlyEvent.unusedMonthlyExtraCents)} of your ${money(monthlyExtraCents)}/mo budget isn’t needed this month.`
-        }
-        return undefined
-      }
-
-      // Same-day scheduled payment notes (suppressing loans already cleared by lump sum).
-      const sameDayNotes: string[] = []
+      // Same-day scheduled payments (suppressing loans already cleared by lump sum).
+      const scheduledSteps: ActionStepRow[] = []
       if (includesOneTime && sameDayScheduledPayments.length) {
         for (const item of sameDayScheduledPayments) {
           if (item.clearedByOneTime || item.scheduledPaidCents <= 0) continue
-          const name = formatLoanName({ id: item.loanId, name: item.loanName }, ordinals)
-          if (item.scheduledPaidCents < item.monthlyPaymentCents && item.balanceAfterScheduledCents === 0) {
-            sameDayNotes.push(`Your scheduled payment for ${name} only needs ${money(item.scheduledPaidCents)} today to finish this loan.`)
-          } else {
-            sameDayNotes.push(`Your scheduled ${money(item.monthlyPaymentCents)} payment for ${name} is also due today.`)
-          }
+          const recipient = toRecipient(item.loanId, item.loanName, item.scheduledPaidCents, {
+            paidOff: item.balanceAfterScheduledCents === 0,
+            balanceAfterCents: item.balanceAfterScheduledCents,
+          })
+          scheduledSteps.push({
+            kind: 'scheduled',
+            label: 'Today · Scheduled',
+            verb: 'pay',
+            amountCents: item.scheduledPaidCents,
+            paysOffBadge: item.balanceAfterScheduledCents === 0 ? 'Pays off' : undefined,
+            headline: `Pay ${shortMoney(item.scheduledPaidCents)} to ${recipient.loanName}`,
+            recipients: [recipient],
+          })
         }
       }
 
@@ -765,85 +779,154 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       if (hasHidden) eyebrowParts.push(loanCountScope(includedCount, allCount))
       const eyebrow = eyebrowParts.join(' · ')
 
+      const buildTodayStep = (): ActionStepRow => {
+        if (oneTimeRecipients.length === 1) {
+          const single = oneTimeRecipients[0]!
+          return {
+            kind: 'today',
+            label: 'Today',
+            verb: 'send-extra',
+            amountCents: single.amountCents,
+            paysOffBadge: single.paidOff ? 'Pays off' : undefined,
+            headline: `Send ${shortMoney(single.amountCents)} extra to ${single.loanName}`,
+            recipients: [single],
+          }
+        }
+        const scopeLabel = `${oneTimeRecipients.length} loans`
+        return {
+          kind: 'today',
+          label: 'Today',
+          verb: 'split',
+          amountCents: oneTimePlan.totalAppliedCents,
+          scopeLabel,
+          headline: `Split ${shortMoney(oneTimePlan.totalAppliedCents)} across ${scopeLabel}`,
+          recipients: oneTimeRecipients,
+        }
+      }
+
+      const buildMonthlyStep = (): ActionStepRow => {
+        const firstMonthBreakdown = firstMonthlyEvent
+          ? buildRolloverBreakdown(firstMonthlyEvent, ordinals)
+          : undefined
+        const isPartialFirstMonth = !firstMonthlyEvent
+          || firstMonthlyEvent.unusedMonthlyExtraCents > 0
+          || firstMonthlySum < monthlyExtraCents
+
+        if (monthlyRecipients.length === 0) {
+          return {
+            kind: 'status',
+            label: 'Monthly',
+            headline: 'No extra monthly payment needed',
+            recipients: [],
+          }
+        }
+        if (monthlyRecipients.length === 1) {
+          const first = monthlyRecipients[0]!
+          if (firstMonthBreakdown) {
+            return {
+              kind: 'monthly',
+              label: `${firstDate} · First monthly extra`,
+              verb: 'send',
+              amountCents: first.amountCents,
+              headline: `Send ${shortMoney(first.amountCents)} to ${first.loanName}`,
+              breakdown: firstMonthBreakdown,
+              recipients: [first],
+            }
+          }
+          if (isPartialFirstMonth) {
+            return {
+              kind: 'monthly',
+              label: `${firstDate} · First monthly extra`,
+              verb: 'send-extra',
+              amountCents: first.amountCents,
+              headline: `Send ${shortMoney(first.amountCents)} extra to ${first.loanName}`,
+              recipients: [first],
+            }
+          }
+          const targetShiftsLater = recurringExtraEvents.some((ev) =>
+            ev.allocations.some((alloc) => alloc.amountCents > 0 && alloc.loanId !== first.loanId),
+          )
+          return {
+            kind: 'monthly',
+            label: 'Monthly',
+            dateLabel: `Starts ${firstDate}`,
+            verb: 'send-extra',
+            amountCents: first.amountCents,
+            amountPerMonth: true,
+            isFirstTarget: targetShiftsLater || undefined,
+            headline: `Send ${shortMoney(first.amountCents)}/mo extra to ${first.loanName}${targetShiftsLater ? ' first' : ''}`,
+            recipients: [first],
+          }
+        }
+        const scopeLabel = `${monthlyRecipients.length} loans`
+        return {
+          kind: 'monthly',
+          label: `${firstDate} · First monthly extra`,
+          verb: 'split',
+          amountCents: firstMonthlySum,
+          scopeLabel,
+          headline: `Split ${shortMoney(firstMonthlySum)} across ${scopeLabel}`,
+          breakdown: firstMonthBreakdown,
+          recipients: monthlyRecipients,
+        }
+      }
+
       let directiveHeadline = ''
-      let directiveSubline: string | undefined
       let footerPreview = 'View payment plan'
       let primaryRecipient: ActionRecipientItem | undefined
       let paysOffBadge: string | undefined
-      let steps: ActionStepRow[] | undefined
+      let steps: ActionStepRow[] = []
 
       if (isPureRollover) {
         const minBudget = result.oneTime.baseline.monthlyPaymentCents
-        directiveHeadline = `Keep paying ${money(minBudget)}/mo as loans finish`
-        directiveSubline = rolloverStep
-          ? 'Pay your regular minimums until a loan finishes, then redirect freed payments into your remaining loans.'
-          : 'Your minimums already finish without any payments needing to be redirected.'
+        directiveHeadline = `Keep paying ${shortMoney(minBudget)}/mo`
         footerPreview = rolloverStep
-          ? `Keep paying ${money(minBudget)}/mo · redirects ${formatDate(recurringExtraEvents.find(e => e.appliedRolloverCents > 0)!.date, true)}`
-          : `Keep paying ${money(minBudget)}/mo minimums`
-        if (rolloverStep) steps = [rolloverStep]
+          ? `Keep paying ${shortMoney(minBudget)}/mo · redirects ${formatDate(recurringExtraEvents.find(e => e.appliedRolloverCents > 0)!.date, true)}`
+          : `Keep paying ${shortMoney(minBudget)}/mo minimums`
+        steps = [
+          {
+            kind: 'minimums',
+            label: 'Minimums',
+            verb: 'keep-paying',
+            amountCents: minBudget,
+            amountPerMonth: true,
+            headline: directiveHeadline,
+            recipients: [],
+          },
+          ...(rolloverStep ? [rolloverStep] : []),
+        ]
       } else if (includesOneTime && !includesMonthly && oneTimeRecipients.length > 0) {
+        const todayStep = buildTodayStep()
+        directiveHeadline = todayStep.headline
+        paysOffBadge = todayStep.paysOffBadge
         if (oneTimeRecipients.length === 1) {
           const single = oneTimeRecipients[0]!
-          directiveHeadline = `Send ${money(single.amountCents)} to ${single.loanName} today`
-          footerPreview = `Send ${money(single.amountCents)} to ${single.loanName}`
           primaryRecipient = single
-          if (single.paidOff) paysOffBadge = `Pays off ${single.loanName} today`
-          if (rolloverStep) steps = [rolloverStep]
+          footerPreview = `Send ${shortMoney(single.amountCents)} to ${single.loanName}`
         } else {
-          directiveHeadline = `Split ${money(oneTimePlan.totalAppliedCents)} across ${oneTimeRecipients.length} loans today`
-          footerPreview = `Split ${money(oneTimePlan.totalAppliedCents)} across ${oneTimeRecipients.length} loans`
-          steps = [
-            {
-              label: 'Today',
-              headline: `Split ${money(oneTimePlan.totalAppliedCents)} across ${oneTimeRecipients.length} loans`,
-              recipients: oneTimeRecipients,
-            },
-            ...(rolloverStep ? [rolloverStep] : []),
-          ]
+          footerPreview = `Split ${shortMoney(oneTimePlan.totalAppliedCents)} across ${oneTimeRecipients.length} loans`
         }
+        steps = [todayStep, ...scheduledSteps, ...(rolloverStep ? [rolloverStep] : [])]
       } else if (!includesOneTime && includesMonthly) {
-        const unusedNote = unusedMonthlyNote()
-        const combinedRolloverNote = firstMonthlyEvent && firstMonthlyEvent.appliedRolloverCents > 0
-          ? formatFirstMonthRolloverNote(firstMonthlyEvent, ordinals)
-          : undefined
-
+        const monthlyStep = buildMonthlyStep()
+        directiveHeadline = monthlyStep.headline
         if (monthlyRecipients.length === 0) {
-          directiveHeadline = `No extra monthly payment needed on ${firstDate}`
-          directiveSubline = 'Your scheduled minimums already finish the remaining balance.'
           footerPreview = 'No extra monthly payment needed'
         } else if (monthlyRecipients.length === 1) {
           const first = monthlyRecipients[0]!
           primaryRecipient = first
-          footerPreview = `Send ${money(first.amountCents)} extra to ${first.loanName}`
-          if (!unusedNote && !combinedRolloverNote) {
-            directiveHeadline = `Send your first ${money(first.amountCents)} extra to ${first.loanName}`
-            directiveSubline = `On ${firstDate} · ${money(monthlyExtraCents)}/mo extra budget. Target updates as loans pay off.`
-          } else {
-            directiveHeadline = `Send ${money(first.amountCents)} extra to ${first.loanName} on ${firstDate}`
-            directiveSubline = [combinedRolloverNote, unusedNote].filter(Boolean).join(' ')
-          }
-          if (rolloverStep) steps = [rolloverStep]
+          footerPreview = `Send ${shortMoney(first.amountCents)} extra to ${first.loanName}`
         } else {
-          directiveHeadline = `Split your first ${money(firstMonthlySum)} extra on ${firstDate}`
-          footerPreview = `Split ${money(firstMonthlySum)} across ${monthlyRecipients.length} loans`
-          directiveSubline = [combinedRolloverNote, unusedNote, 'Target updates as loans pay off.'].filter(Boolean).join(' ')
-          steps = [
-            {
-              label: `First monthly extra · ${firstDate}`,
-              headline: `Split ${money(firstMonthlySum)} across ${monthlyRecipients.length} loans`,
-              recipients: monthlyRecipients,
-            },
-            ...(rolloverStep ? [rolloverStep] : []),
-          ]
+          footerPreview = `Split ${shortMoney(firstMonthlySum)} across ${monthlyRecipients.length} loans`
         }
+        steps = [monthlyStep, ...(rolloverStep ? [rolloverStep] : [])]
       } else if (includesOneTime && includesMonthly && oneTimeRecipients.length > 0) {
         directiveHeadline = 'Your two-part payment plan'
         const singleToday = oneTimeRecipients.length === 1 ? oneTimeRecipients[0]! : null
         if (monthlyRecipients.length === 0) {
           footerPreview = singleToday
-            ? `Send ${money(singleToday.amountCents)} to ${singleToday.loanName}`
-            : `Split ${money(oneTimePlan.totalAppliedCents)} across ${oneTimeRecipients.length} loans`
+            ? `Send ${shortMoney(singleToday.amountCents)} to ${singleToday.loanName}`
+            : `Split ${shortMoney(oneTimePlan.totalAppliedCents)} across ${oneTimeRecipients.length} loans`
         } else if (singleToday && monthlyRecipients.length === 1) {
           const first = monthlyRecipients[0]!
           footerPreview = first.loanId === singleToday.loanId
@@ -855,57 +938,9 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
             : `2-part plan · ${oneTimeRecipients.length} loans today + monthly`
         }
 
-        const todayStep: ActionStepRow = singleToday
-          ? {
-              label: 'Today',
-              headline: `Send ${money(singleToday.amountCents)} to ${singleToday.loanName}`,
-              paysOffBadge: singleToday.paidOff ? 'Pays off' : undefined,
-              recipients: [singleToday],
-            }
-          : {
-              label: 'Today',
-              headline: `Split ${money(oneTimePlan.totalAppliedCents)} across ${oneTimeRecipients.length} loans`,
-              recipients: oneTimeRecipients,
-            }
-
-        const unusedNote = unusedMonthlyNote()
-        const combinedRolloverNote = firstMonthlyEvent && firstMonthlyEvent.appliedRolloverCents > 0
-          ? formatFirstMonthRolloverNote(firstMonthlyEvent, ordinals)
-          : undefined
-        const monthlyNote = [
-          combinedRolloverNote,
-          unusedNote ?? (monthlyRecipients.length === 1 ? `${money(monthlyExtraCents)}/mo extra budget.` : undefined),
-          'Target updates as loans pay off.',
-        ].filter(Boolean).join(' ')
-
-        const monthlyStep: ActionStepRow = monthlyRecipients.length === 0
-          ? {
-              label: `First monthly extra · ${firstDate}`,
-              headline: 'No monthly extra needed after today’s payment',
-              recipients: [],
-            }
-          : monthlyRecipients.length === 1
-            ? {
-                label: `First monthly extra · ${firstDate}`,
-                headline: `Send ${money(monthlyRecipients[0]!.amountCents)} to ${monthlyRecipients[0]!.loanName}`,
-                note: monthlyNote,
-                recipients: [monthlyRecipients[0]!],
-              }
-            : {
-                label: `First monthly extra · ${firstDate}`,
-                headline: `Split ${money(firstMonthlySum)} across ${monthlyRecipients.length} loans`,
-                note: monthlyNote,
-                recipients: monthlyRecipients,
-              }
-        steps = [todayStep, monthlyStep, ...(rolloverStep ? [rolloverStep] : [])]
-      }
-
-      notes.push(...sameDayNotes)
-      if (isRolloverOn) {
-        if (!hasAnyRolloverTransfer) {
-          notes.push('No payments need redirecting under this plan.')
-        }
-        notes.push('Loan-Killer models your plan — update payments with your servicer when a loan finishes.')
+        const todayStep = buildTodayStep()
+        const monthlyStep = buildMonthlyStep()
+        steps = [todayStep, monthlyStep, ...scheduledSteps, ...(rolloverStep ? [rolloverStep] : [])]
       }
 
       // Outcome summary (fixed 2-column grid — zero height drift)
@@ -988,7 +1023,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           projection,
         })
         interestSpeech = `${money(projection.futureInterestCents)} future interest.`
-        notes.push('Minimum payments don’t produce a complete payoff estimate, so savings aren’t available.')
       }
 
       const explanation = explainRecommendationChoice(activeRecommendation, selected)
@@ -1003,34 +1037,20 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
 
       const tradeoffNote = isManualComparison
         ? formatManualTradeoff(explanation, ordinals)
-        : (!isManualStrategy && fastestAlternative && option.payoffDate && fastestAlternative.payoffDate
-            ? `An alternative finishes ${dateDistance(option.payoffDate, fastestAlternative.payoffDate)} sooner for ${money(fastestAlternative.interestCents! - option.interestCents!)} more interest.`
-            : undefined)
+        : undefined
 
       const recipientIds = allocations.map(item => item.loanId).sort()
       const targetKey = `${selected}:${recipientIds.join(',')}`
 
       const announcementParts: string[] = []
-      const isRedirectStep = (step: ActionStepRow) =>
-        step.label.startsWith('First redirect') || step.label.startsWith('Next redirect')
-      const hasPrimaryStep = Boolean(steps?.some((step) => !isRedirectStep(step)))
-      if (directiveHeadline && !hasPrimaryStep) {
-        const monthlyDateSuffix = !includesOneTime
-          && includesMonthly
-          && monthlyRecipients.length === 1
-          && monthlyRecipients[0]!.amountCents === monthlyExtraCents
-          && !firstMonthlyEvent?.appliedRolloverCents
-          ? ` on ${firstDate}`
-          : ''
-        announcementParts.push(`${directiveHeadline}${monthlyDateSuffix}.`)
-      }
-      if (steps?.length) {
+      if (steps.length) {
         announcementParts.push(...steps.map((step) => {
-          const includeRecipients = step.recipients.length > 1 || (isRedirectStep(step) && step.recipients.length > 0)
+          const prefix = step.dateLabel ? `${step.label} (${step.dateLabel})` : step.label
+          const includeRecipients = step.recipients.length > 1
           const detail = includeRecipients
-            ? ` (${step.recipients.map(r => `${money(r.amountCents)} to ${r.loanName}`).join(', ')})`
+            ? ` (${step.recipients.map(r => `${shortMoney(r.amountCents)} to ${r.loanName}`).join(', ')})`
             : ''
-          return `${step.label}: ${step.headline}${detail}.`
+          return `${prefix}: ${step.headline}${detail}.`
         }))
       }
       if (interestSpeech) announcementParts.push(interestSpeech)
@@ -1074,9 +1094,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
           headline: directiveHeadline,
           primaryRecipient,
           paysOffBadge,
-          subline: directiveSubline,
           steps,
-          notes,
+          notes: [],
           tieNote,
           tradeoffNote,
           whyFooter,
