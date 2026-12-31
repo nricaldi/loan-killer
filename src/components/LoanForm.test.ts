@@ -161,9 +161,12 @@ describe('LoanForm', () => {
     expect(saved.nextPaymentDate).toBe('2025-03-28')
     expect(saved.dueDay).toBe(28)
 
-    // Keep loan restores focus to Remove loan inside dialog
+    // Inline delete confirmation replaces the ordinary action row, and Keep loan restores focus to Delete
     await wrapper.get('[data-testid="request-remove-loan"]').trigger('click')
-    await wrapper.get('.remove-confirmation .text-button').trigger('click')
+    expect(wrapper.find('[data-testid="cancel-loan-form"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="cancel-remove-loan"]').element)
+    await wrapper.get('[data-testid="cancel-remove-loan"]').trigger('click')
+    expect(wrapper.find('[data-testid="cancel-loan-form"]').exists()).toBe(true)
     expect(document.activeElement).toBe(wrapper.get('[data-testid="request-remove-loan"]').element)
     wrapper.unmount()
 
@@ -192,5 +195,63 @@ describe('LoanForm', () => {
     const editForm = mount(LoanForm, { props: { initialLoan: staleLoan, currentDate: '2025-01-01' } })
     expect(editForm.find('.example-button').exists()).toBe(false)
     editForm.unmount()
+  })
+
+  it('uses an accessible 2-option segmented radio group for federal loan type and binds subsidized/unsubsidized cleanly', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2025, 0, 1, 12, 0))
+    const addForm = mount(LoanForm, { props: { currentDate: '2025-01-01' } })
+    expect(addForm.find('select').exists()).toBe(false)
+    const fieldset = addForm.get('fieldset.loan-type-field')
+    expect(fieldset.get('legend').text()).toBe('Federal loan type')
+
+    const unsub = addForm.get<HTMLInputElement>('[data-testid="loan-type-unsubsidized"]')
+    const sub = addForm.get<HTMLInputElement>('[data-testid="loan-type-subsidized"]')
+    expect(unsub.element.checked).toBe(true)
+    expect(sub.element.checked).toBe(false)
+
+    await addForm.get('#loan-name').setValue('Sub Loan')
+    await addForm.get('#principal').setValue('4000')
+    await addForm.get('#annual-rate').setValue('4.5')
+    await addForm.get('#monthly-payment').setValue('100')
+    await sub.setValue(true)
+    expect(sub.element.checked).toBe(true)
+    expect(unsub.element.checked).toBe(false)
+
+    await addForm.get('form').trigger('submit')
+    const saved = addForm.emitted('submit')![0]![0] as Loan
+    expect(saved.type).toBe('subsidized')
+    addForm.unmount()
+
+    const editSub = mount(LoanForm, {
+      props: { initialLoan: { ...staleLoan, type: 'subsidized' }, currentDate: '2025-01-01' },
+    })
+    expect(editSub.get<HTMLInputElement>('[data-testid="loan-type-subsidized"]').element.checked).toBe(true)
+    expect(editSub.get<HTMLInputElement>('[data-testid="loan-type-unsubsidized"]').element.checked).toBe(false)
+    editSub.unmount()
+  })
+
+  it('omits monthly minimum helper text and dirty-state notice while keeping actionable warnings and errors', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2025, 1, 15, 12, 0))
+    const wrapper = mount(LoanForm, {
+      props: { initialLoan: staleLoan, currentDate: '2025-02-15' },
+    })
+
+    expect(wrapper.find('#minimum-help').exists()).toBe(false)
+    expect(wrapper.get('#monthly-payment').attributes('aria-describedby')).toBeUndefined()
+
+    await wrapper.get('#monthly-payment').setValue('250')
+    expect(wrapper.text()).not.toContain('You have changes.')
+
+    await wrapper.get('#monthly-payment').setValue('10')
+    expect(wrapper.find('#payment-warning').exists()).toBe(true)
+    expect(wrapper.get('#monthly-payment').attributes('aria-describedby')).toBe('payment-warning')
+
+    await wrapper.get('#monthly-payment').setValue('bad')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.find('#payment-error').exists()).toBe(true)
+    expect(wrapper.get('#monthly-payment').attributes('aria-describedby')).toBe('payment-error')
+    wrapper.unmount()
   })
 })

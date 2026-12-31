@@ -72,7 +72,6 @@ const clampedOverrideAnchorDate = ref<string | null>(null)
 const balancesConfirmed = ref(false)
 const confirmingRemoval = ref(false)
 const form = ref<HTMLFormElement | null>(null)
-const savedSnapshot = ref<string | null>(props.initialLoan ? JSON.stringify(values) : null)
 
 // Keep untouched nextPaymentDate fresh if the editor stays open across midnight.
 watch(effectiveToday, (nextToday) => {
@@ -93,11 +92,6 @@ watch(useClampedDay, (checked) => {
     }
   }
 })
-
-const hasChanges = computed(() =>
-  savedSnapshot.value !== null
-  && (savedSnapshot.value !== JSON.stringify(values) || balancesConfirmed.value || useClampedDay.value),
-)
 
 const displayedDay = computed(() => parseDate(values.nextPaymentDate)?.getUTCDate() ?? null)
 const isClampedDueDay = computed(() =>
@@ -270,12 +264,10 @@ async function submit(addAnother = false) {
     dateEdited.value = false
     useClampedDay.value = false
     balancesConfirmed.value = false
-    savedSnapshot.value = null
     await nextTick()
     form.value?.querySelector<HTMLInputElement>('#loan-name')?.focus()
     return
   }
-  savedSnapshot.value = JSON.stringify(values)
   balancesConfirmed.value = false
   useClampedDay.value = false
   emit('submit', loanToSave, false)
@@ -284,7 +276,7 @@ async function submit(addAnother = false) {
 async function openRemovalConfirmation() {
   confirmingRemoval.value = true
   await nextTick()
-  form.value?.querySelector<HTMLButtonElement>('.remove-confirmation .text-button')?.focus()
+  form.value?.querySelector<HTMLButtonElement>('[data-testid="cancel-remove-loan"]')?.focus()
 }
 
 async function cancelRemoval() {
@@ -320,19 +312,44 @@ async function cancelRemoval() {
         <p v-if="errors.name" id="name-error" class="field-error">{{ errors.name }}</p>
       </div>
 
-      <div class="field">
-        <label for="loan-type">Federal loan type</label>
-        <select
-          id="loan-type"
-          v-model="values.type"
-          name="type"
-          :aria-invalid="!!errors.type"
-        >
-          <option value="unsubsidized">Direct Unsubsidized</option>
-          <option value="subsidized">Direct Subsidized</option>
-        </select>
-        <p v-if="errors.type" class="field-error">{{ errors.type }}</p>
-      </div>
+      <fieldset class="field loan-type-field">
+        <legend>Federal loan type</legend>
+        <div class="loan-type-toggle" :class="{ 'has-error': !!errors.type }">
+          <label
+            class="loan-type-option"
+            :class="{ selected: values.type === 'unsubsidized' }"
+          >
+            <input
+              v-model="values.type"
+              class="loan-type-input"
+              type="radio"
+              name="type"
+              value="unsubsidized"
+              :aria-invalid="!!errors.type"
+              :aria-describedby="errors.type ? 'type-error' : undefined"
+              data-testid="loan-type-unsubsidized"
+            />
+            <span>Direct Unsubsidized</span>
+          </label>
+          <label
+            class="loan-type-option"
+            :class="{ selected: values.type === 'subsidized' }"
+          >
+            <input
+              v-model="values.type"
+              class="loan-type-input"
+              type="radio"
+              name="type"
+              value="subsidized"
+              :aria-invalid="!!errors.type"
+              :aria-describedby="errors.type ? 'type-error' : undefined"
+              data-testid="loan-type-subsidized"
+            />
+            <span>Direct Subsidized</span>
+          </label>
+        </div>
+        <p v-if="errors.type" id="type-error" class="field-error">{{ errors.type }}</p>
+      </fieldset>
 
       <div class="field-row">
         <div class="field">
@@ -420,10 +437,9 @@ async function cancelRemoval() {
               required
               :class="{ 'payment-warning': minimumWarning }"
               :aria-invalid="!!errors.monthlyPayment"
-              :aria-describedby="errors.monthlyPayment ? 'payment-error' : minimumWarning ? 'payment-warning' : 'minimum-help'"
+              :aria-describedby="errors.monthlyPayment ? 'payment-error' : minimumWarning ? 'payment-warning' : undefined"
             />
           </div>
-          <p id="minimum-help" class="field-hint">Use your servicer’s required amount. Put voluntary extra in Plan.</p>
           <p v-if="errors.monthlyPayment" id="payment-error" class="field-error">{{ errors.monthlyPayment }}</p>
 
           <div v-if="noMinimumOpen" class="no-minimum-drawer" data-testid="no-minimum-drawer">
@@ -531,29 +547,74 @@ async function cancelRemoval() {
       </div>
 
       <p v-if="Object.keys(errors).length" class="form-message field-error" role="alert">Check the highlighted fields to calculate your estimate.</p>
-      <p v-else-if="hasChanges" class="form-message" role="status">You have changes. Update to refresh your estimate.</p>
       <div class="form-actions">
-        <button class="primary-button" type="submit">{{ initialLoan ? 'Update loan' : 'Add loan' }} <span aria-hidden="true">→</span></button>
-        <button v-if="!initialLoan" class="secondary-button" type="button" @click="submit(true)">Save &amp; add another</button>
-        <button class="text-button" type="button" @click="emit('cancel')">Cancel</button>
-      </div>
-
-      <div v-if="initialLoan && !confirmingRemoval" class="loan-management">
-        <button
-          class="manage-button danger"
-          type="button"
-          data-testid="request-remove-loan"
-          @click="openRemovalConfirmation"
-        >
-          Remove loan
+        <button class="form-primary-button" type="submit" data-testid="submit-loan-form">
+          {{ initialLoan ? 'Update loan' : 'Add loan' }}
         </button>
-      </div>
 
-      <div v-if="initialLoan && confirmingRemoval" class="remove-confirmation" role="group" :aria-label="`Confirm removal of ${initialLoan.name}`">
-        <p>Remove this loan from your plan? This won’t affect your actual loan.</p>
-        <div class="remove-actions">
-          <button class="text-button" type="button" @click="cancelRemoval">Keep loan</button>
-          <button class="remove-button" type="button" data-testid="confirm-remove-loan" @click="emit('remove')">Remove loan</button>
+        <div v-if="!initialLoan" class="form-secondary-row">
+          <button
+            class="form-secondary-button"
+            type="button"
+            data-testid="save-and-add-another"
+            @click="submit(true)"
+          >
+            Save &amp; add another
+          </button>
+          <button
+            class="form-secondary-button form-cancel-button"
+            type="button"
+            data-testid="cancel-loan-form"
+            @click="emit('cancel')"
+          >
+            Cancel
+          </button>
+        </div>
+
+        <div v-else-if="!confirmingRemoval" class="form-secondary-row">
+          <button
+            class="form-secondary-button form-cancel-button"
+            type="button"
+            data-testid="cancel-loan-form"
+            @click="emit('cancel')"
+          >
+            Cancel
+          </button>
+          <button
+            class="form-danger-button"
+            type="button"
+            data-testid="request-remove-loan"
+            @click="openRemovalConfirmation"
+          >
+            Delete
+          </button>
+        </div>
+
+        <div
+          v-else
+          class="remove-confirmation"
+          role="group"
+          :aria-label="`Confirm deletion of ${initialLoan.name}`"
+        >
+          <p>Delete this loan from your plan? This won’t affect your actual loan.</p>
+          <div class="form-secondary-row">
+            <button
+              class="form-secondary-button"
+              type="button"
+              data-testid="cancel-remove-loan"
+              @click="cancelRemoval"
+            >
+              Keep loan
+            </button>
+            <button
+              class="form-danger-button"
+              type="button"
+              data-testid="confirm-remove-loan"
+              @click="emit('remove')"
+            >
+              Confirm delete
+            </button>
+          </div>
         </div>
       </div>
     </form>
@@ -564,23 +625,36 @@ async function cancelRemoval() {
 .loan-panel { padding: var(--space-4); border: 0; box-shadow: none; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-right: var(--space-9); }
 .panel-heading small { margin-left: var(--space-2); font-size: var(--font-xs); font-weight: 400; color: var(--text-muted); }
-.example-button { color: var(--text-link); background: var(--surface-muted); width: 100%; padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: var(--font-sm); font-weight: 600; text-align: left; display: flex; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-3); }
+.example-button { color: var(--text-link); background: var(--surface-muted); width: 100%; min-height: var(--size-touch-target); padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: var(--font-sm); font-weight: 600; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-3); touch-action: manipulation; }
 form { margin-top: var(--space-4); }
 .field { min-width: 0; margin-bottom: var(--space-4); }
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3); align-items: start; }
 .field-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
 .field-label-row label { margin-bottom: 0; }
-label { display: block; margin-bottom: var(--space-2); font-size: var(--font-sm); font-weight: 650; line-height: 1.4; }
+label, .loan-type-field legend { display: block; padding: 0; margin-bottom: var(--space-2); font-size: var(--font-sm); font-weight: 650; line-height: 1.4; color: var(--text); }
+.loan-type-field { border: 0; padding: 0; margin: 0 0 var(--space-4); }
+.loan-type-toggle { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-muted); }
+.loan-type-toggle.has-error { border-color: var(--danger); }
+.loan-type-option { position: relative; display: flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); margin-bottom: 0; padding: var(--space-2) var(--space-3); border: 2px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font-size: var(--font-sm); font-weight: 600; line-height: 1.25; text-align: center; cursor: pointer; touch-action: manipulation; transition: background-color 140ms ease, color 140ms ease; }
+.loan-type-option.selected { background: var(--highlight-background); color: var(--highlight-text); font-weight: 650; }
+@media (forced-colors: active) {
+  .loan-type-option.selected { border-color: Highlight; }
+}
+.loan-type-option:has(> .loan-type-input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+:global(:root[data-modality='pointer']) .loan-type-option:has(> .loan-type-input:focus-visible) { outline: none; }
+@media (hover: hover) and (pointer: fine) {
+  .loan-type-option:not(.selected):hover { background: #e8e8e8; color: var(--text); }
+}
+.loan-type-input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .no-minimum-toggle { position: relative; padding: 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); font-weight: 650; line-height: 1.4; white-space: nowrap; text-decoration: underline; text-underline-offset: 0.2em; min-height: 0; }
 .no-minimum-toggle::after { content: ''; position: absolute; inset: -10px -4px; }
 @media (any-pointer: coarse), (max-width: 45.999rem) {
   .no-minimum-toggle::after { inset: -14px -6px; }
 }
 /* Keep form fields at least 16px so iOS Safari never auto-zooms on focus. */
-input, select { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
-select { padding-right: var(--space-5); }
+input:where(:not([type='checkbox'], [type='radio'])) { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
 input::placeholder { color: var(--text-placeholder); opacity: 1; }
-input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] { border-color: var(--danger); }
+input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger); }
 .input-affix { position: relative; }
 .input-affix > span { position: absolute; top: 50%; left: var(--space-3); transform: translateY(-50%); color: var(--text-muted); font-size: var(--font-sm); pointer-events: none; }
 .input-affix input { padding-left: 1.7rem; }
@@ -607,21 +681,30 @@ input.payment-warning, input[aria-invalid='true'], select[aria-invalid='true'] {
 .date-field input::-webkit-date-and-time-value { min-width: 0; text-align: left; }
 .date-field input::-webkit-datetime-edit { min-width: 0; padding: 0; }
 .form-message { margin: 0 0 var(--space-3); font-size: var(--font-xs); line-height: 1.6; }
-.form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.primary-button { flex: 1 1 10rem; display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.secondary-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 0 var(--space-3); background: var(--surface); color: var(--text); font-size: var(--font-sm); font-weight: 600; line-height: 1; min-height: var(--size-touch-target); }
-.secondary-button:hover { background: var(--surface-muted); }
-.loan-management { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.manage-button { display: inline-flex; align-items: center; min-height: var(--size-touch-target); padding: 0; border: 0; background: transparent; color: var(--text-secondary); font-size: var(--font-sm); font-weight: 600; line-height: 1; text-decoration: underline; text-underline-offset: 0.2em; }
-.manage-button.danger { color: var(--danger); }
-.remove-confirmation { background: var(--surface-muted); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-3); margin-top: var(--space-3); }
-.remove-confirmation p { margin: 0 0 var(--space-3); font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.5; }
-.remove-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.remove-button { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--surface); color: var(--danger); padding: 0 var(--space-3); font-size: var(--font-xs); font-weight: 600; line-height: 1; min-height: var(--size-touch-target); }
-@media (max-width: 60rem), (any-pointer: coarse) {
-  /* Keep mobile inputs and selects at least 16px to prevent iOS Safari focus zoom. */
-  input, select, .date-field input { font-size: max(16px, 1rem); }
+.form-actions { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+.form-secondary-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.form-primary-button,
+.form-secondary-button,
+.form-danger-button { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-height: var(--size-touch-target); padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); font-size: var(--font-sm); line-height: 1.25; text-align: center; touch-action: manipulation; transition: background-color 140ms ease; }
+.form-primary-button { background: var(--highlight-background); color: var(--highlight-text); font-weight: 650; }
+.form-primary-button:active { background: #161616; }
+.form-secondary-button { background: var(--surface-muted); color: var(--text); font-weight: 600; }
+.form-secondary-button:active { background: #dfdfdf; }
+.form-cancel-button { color: var(--text-secondary); }
+.form-danger-button { background: #fbecec; color: var(--danger); font-weight: 600; }
+.form-danger-button:active { background: #f2d2d2; }
+.form-primary-button:focus-visible,
+.form-secondary-button:focus-visible,
+.form-danger-button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .example-button:hover { background: #eaeaea; }
+  .zero-minimum-button:hover { background: #f8f8f8; }
+  .form-primary-button:hover { background: #383838; }
+  .form-secondary-button:hover { background: #e8e8e8; }
+  .form-danger-button:hover { background: #f6dddd; }
 }
+.remove-confirmation { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3); }
+.remove-confirmation p { margin: 0 0 var(--space-3); font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.5; }
 .payment-warning-text { margin-top: var(--space-2); font-size: var(--font-sm); color: var(--danger); line-height: 1.5; }
 .payment-warning-text p { margin: var(--space-1) 0 0; }
 .payment-warning-detail { color: var(--text-secondary); font-size: var(--font-xs); }
