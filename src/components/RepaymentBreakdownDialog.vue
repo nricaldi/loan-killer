@@ -13,7 +13,6 @@ const emit = defineEmits<{
 }>()
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
-const closeButtonRef = ref<HTMLButtonElement | null>(null)
 let previousBodyOverflow = ''
 let bodyLocked = false
 
@@ -53,7 +52,7 @@ watch(() => props.open && Boolean(props.breakdown), async (shouldBeOpen) => {
         dialog.setAttribute('open', '')
       }
     }
-    closeButtonRef.value?.focus({ preventScroll: true })
+    dialog?.focus({ preventScroll: true })
   } else {
     closeDialogElement()
   }
@@ -91,6 +90,8 @@ onBeforeUnmount(() => {
     v-if="open && breakdown"
     ref="dialogRef"
     class="breakdown-dialog"
+    tabindex="-1"
+    autofocus
     aria-labelledby="breakdown-dialog-title"
     data-testid="repayment-breakdown-dialog"
     @cancel.prevent="handleClose"
@@ -101,7 +102,6 @@ onBeforeUnmount(() => {
       <div class="breakdown-dialog-head">
         <h3 id="breakdown-dialog-title">How your total adds up</h3>
         <button
-          ref="closeButtonRef"
           class="dialog-close"
           type="button"
           aria-label="Close repayment breakdown"

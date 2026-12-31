@@ -89,4 +89,82 @@ describe('PlanAccordion', () => {
 
     wrapper.unmount()
   })
+
+  it('tracks monthly slider drags locally in real time and commits once on release', async () => {
+    const wrapper = mountAccordion()
+
+    await wrapper.get('[data-testid="acc-toggle-month"]').trigger('click')
+    const slider = wrapper.get<HTMLInputElement>('[data-testid="month-slider"]')
+    const fill = wrapper.get('[data-testid="month-slider-fill"]')
+
+    await slider.trigger('touchstart')
+    slider.element.value = '10' // $50 preset
+    await slider.trigger('input')
+    expect(wrapper.emitted('amount')).toBeUndefined()
+    expect(wrapper.get('[data-testid="month-preset-50"]').classes()).toContain('on')
+    expect(wrapper.get('[data-testid="month-body-note"]').text()).toBe('$365/mo total ($315 min + $50 extra)')
+    expect(fill.attributes('style')).not.toContain('scaleX(0)')
+
+    slider.element.value = '11' // $55 custom amount
+    await slider.trigger('input')
+    expect(wrapper.emitted('amount')).toBeUndefined()
+    expect(wrapper.get<HTMLInputElement>('[data-testid="month-custom-input"]').element.value).toBe('$55')
+    expect(wrapper.get('[data-testid="month-body-note"]').text()).toBe('$370/mo total ($315 min + $55 extra)')
+
+    // Release on window (simulating finger lifting off the slider on iOS Safari)
+    window.dispatchEvent(new Event('touchend'))
+    expect(wrapper.emitted('amount')).toEqual([[2, '55', 'nudge']])
+
+    // Simulate parent syncing the committed card amount, then trailing native change event must not double-commit
+    await wrapper.setProps({
+      cards: [
+        { id: 1, kind: 'one-time', amount: '0', enabled: true },
+        { id: 2, kind: 'monthly', amount: '55', enabled: true },
+      ],
+    })
+    await slider.trigger('change')
+    expect(wrapper.emitted('amount')).toHaveLength(1)
+
+    wrapper.unmount()
+  })
+
+  it('tracks one-time and payoff-date slider drags live without firing mid-drag work', async () => {
+    const wrapper = mountAccordion()
+
+    // One-time slider live tracking
+    await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
+    const onceSlider = wrapper.get<HTMLInputElement>('[data-testid="once-slider"]')
+    await onceSlider.trigger('pointerdown')
+    onceSlider.element.value = '20' // $100 preset
+    await onceSlider.trigger('input')
+    expect(wrapper.emitted('amount')).toBeUndefined()
+    expect(wrapper.get('[data-testid="once-preset-100"]').classes()).toContain('on')
+    window.dispatchEvent(new Event('pointerup'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('amount')).toEqual([[1, '100', 'nudge']])
+
+    // Payoff-date slider live tracking: updates selects and hides stale answer while dragging away
+    await wrapper.setProps({
+      goalMonth: '2026-12',
+      displayedGoalMonth: '2026-12',
+      hasFullPayoffQuote: true,
+      fullPayoffTotalCents: 2_559_500,
+    })
+    await wrapper.get('[data-testid="acc-toggle-goal"]').trigger('click')
+    expect(wrapper.get('[data-testid="goal-answer"]').text()).toContain('Pay off everything today')
+    const goalSlider = wrapper.get<HTMLInputElement>('[data-testid="goal-slider"]')
+    await goalSlider.trigger('touchstart')
+    goalSlider.element.value = '12' // 12 months from 2026-12 -> 2027-12
+    await goalSlider.trigger('input')
+    expect(wrapper.emitted('goal')).toBeUndefined()
+    expect(wrapper.find('[data-testid="goal-answer"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLSelectElement>('[data-testid="goal-year-select"]').element.value).toBe('2027')
+    expect(wrapper.get<HTMLSelectElement>('[data-testid="goal-month-select"]').element.value).toBe('12')
+
+    window.dispatchEvent(new Event('touchend'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('goal')).toEqual([['2027-12']])
+
+    wrapper.unmount()
+  })
 })

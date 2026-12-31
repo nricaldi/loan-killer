@@ -184,4 +184,20 @@ describe('LoanTransferDialog', () => {
     expect(wrapper.emitted('importReady')).toBeUndefined()
     wrapper.unmount()
   })
+
+  it('skips controls inside collapsed disclosures when wrapping Shift+Tab from the dialog', async () => {
+    const wrapper = mount(LoanTransferDialog, {
+      props: { open: true, loans: sampleLoans },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const dialog = wrapper.get('dialog')
+    const summary = wrapper.get<HTMLElement>('.import-summary')
+    expect(document.activeElement).toBe(dialog.element)
+
+    await dialog.trigger('keydown', { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(summary.element)
+    wrapper.unmount()
+  })
 })

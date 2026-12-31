@@ -105,8 +105,13 @@ describe('StrategySheetDialog', () => {
     })
     await wrapper.vm.$nextTick()
 
+    const dialog = wrapper.get('dialog')
     const closeBtn = wrapper.get<HTMLButtonElement>('.dialog-close')
     const applyBtn = wrapper.get<HTMLButtonElement>('[data-testid="strategy-apply"]')
+
+    expect(document.activeElement).toBe(dialog.element)
+    await dialog.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(closeBtn.element)
 
     applyBtn.element.focus()
     await applyBtn.trigger('keydown', { key: 'Tab' })

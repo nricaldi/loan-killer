@@ -96,7 +96,7 @@ describe('loan modal', () => {
     expect(document.body.style.overflow).toBe('')
     await wrapper.get('.add-button').trigger('click')
     expect(wrapper.get('dialog').attributes('open')).toBeDefined()
-    expect(document.activeElement).toBe(wrapper.get('#loan-name').element)
+    expect(document.activeElement).toBe(wrapper.get('dialog').element)
     expect(wrapper.get<HTMLInputElement>('#loan-name').element.value).toBe('')
     expect(wrapper.get<HTMLInputElement>('#principal').element.value).toBe('')
     expect(wrapper.get<HTMLInputElement>('#annual-rate').element.value).toBe('')
@@ -137,8 +137,12 @@ describe('loan modal', () => {
 
   it('wraps Tab and Shift+Tab inside the dialog', async () => {
     await wrapper.get('.add-button').trigger('click')
+    const dialog = wrapper.get('dialog')
     const first = wrapper.get<HTMLButtonElement>('.close-button')
     const last = wrapper.get<HTMLButtonElement>('[data-testid="cancel-loan-form"]')
+    expect(document.activeElement).toBe(dialog.element)
+    await dialog.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(first.element)
     last.element.focus()
     await last.trigger('keydown', { key: 'Tab' })
     expect(document.activeElement).toBe(first.element)
@@ -163,6 +167,28 @@ describe('loan modal', () => {
     expect(document.activeElement).toBe(findLoanCard().element)
     expect(wrapper.get('[data-testid="hero-total-repay"]').text()).toBe('$2,025.00')
     expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
+  })
+
+  it('tracks pointer vs keyboard focus modality across modal taps, text entry, and keyboard navigation', async () => {
+    const addBtn = wrapper.get<HTMLButtonElement>('.add-button')
+    document.dispatchEvent(new Event('touchstart'))
+    await addBtn.trigger('click')
+    expect(document.documentElement.dataset.modality).toBe('pointer')
+
+    // Pressing Enter inside a text input must not flip touch modality to keyboard
+    const nameInput = wrapper.get('#loan-name')
+    await nameInput.trigger('keydown', { key: 'Enter' })
+    expect(document.documentElement.dataset.modality).toBe('pointer')
+
+    // Tapping close restores focus while keeping pointer modality so mobile shows no stuck ring
+    document.dispatchEvent(new Event('pointerdown'))
+    await wrapper.get('.close-button').trigger('click')
+    expect(document.activeElement).toBe(addBtn.element)
+    expect(document.documentElement.dataset.modality).toBe('pointer')
+
+    // Keyboard Tab immediately restores keyboard modality
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    expect(document.documentElement.dataset.modality).toBe('keyboard')
   })
 })
 
@@ -459,28 +485,32 @@ describe('unified progressive Plan and synced Loans workspace', () => {
     expect(findLoanCard('Loan X').text()).toContain('$300.00 today')
     expect(findLoanCard('Loan X').text()).toContain('+$50.00 first extra')
 
-    // Opening Why? opens the plain-English HomeWhyDialog explaining Loan X over Loan Y
+    // Opening Why? opens the plain-English HomeWhyDialog explaining Loan X over Loan Y without focusing ×
     await wrapper.get('[data-testid="payment-plan-why-trigger"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="home-why-dialog"]').text()).toContain('Loan X')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="home-why-dialog"]').element)
     await wrapper.get('[data-testid="home-why-close"]').trigger('click')
 
-    // Opening Breakdown opens RepaymentBreakdownDialog with plain-English Total interest label
+    // Opening Breakdown opens RepaymentBreakdownDialog with plain-English Total interest label without focusing ×
     await wrapper.get('[data-testid="action-breakdown-trigger"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="repayment-breakdown-dialog"]').text()).toContain('+ Total interest')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="repayment-breakdown-dialog"]').element)
     await wrapper.get('[data-testid="breakdown-close"]').trigger('click')
 
-    // Opening Payoff timeline via hero sparkline renders BalanceChart inside dialog
+    // Opening Payoff timeline via hero sparkline renders BalanceChart inside dialog without focusing ×
     await wrapper.get('[data-testid="hero-sparkline-trigger"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="payoff-timeline-dialog"]').find('figure').exists()).toBe(true)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="payoff-timeline-dialog"]').element)
     await wrapper.get('[data-testid="timeline-close"]').trigger('click')
 
-    // Opening Strategy sheet shows Auto (Recommended) + Rollover switch
+    // Opening Strategy sheet shows Auto (Recommended) + Rollover switch without focusing ×
     await wrapper.get('[data-testid="strategy-trigger"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="strategy-dialog"]').text()).toContain('Auto (Recommended)')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="strategy-dialog"]').element)
     await wrapper.get('[data-testid="strategy-cancel"]').trigger('click')
 
     // Switching to Loans tab keeps the dark hero card visible and in sync
@@ -622,6 +652,7 @@ describe('share link and JSON backup flows', () => {
     await vi.waitFor(() => {
       expect(wrapper.get<HTMLButtonElement>('[data-testid="copy-share-link"]').element.disabled).toBe(false)
     })
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="loan-transfer-dialog"]').element)
     await wrapper.get('[data-testid="copy-share-link"]').trigger('click')
     await flushPromises()
     expect(writeTextMock).toHaveBeenCalledTimes(1)

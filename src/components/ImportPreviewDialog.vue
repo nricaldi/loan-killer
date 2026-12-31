@@ -18,9 +18,6 @@ const emit = defineEmits<{
 }>()
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
-const primaryActionRef = ref<HTMLButtonElement | null>(null)
-const cancelActionRef = ref<HTMLButtonElement | null>(null)
-const closeErrorButtonRef = ref<HTMLButtonElement | null>(null)
 let previousBodyOverflow = ''
 let bodyLocked = false
 
@@ -86,13 +83,7 @@ watch(() => props.open, async (isOpen) => {
         dialog.setAttribute('open', '')
       }
     }
-    if (props.errorMessage) {
-      closeErrorButtonRef.value?.focus({ preventScroll: true })
-    } else if (wouldExceedLimitOnAdd.value) {
-      cancelActionRef.value?.focus({ preventScroll: true })
-    } else {
-      primaryActionRef.value?.focus({ preventScroll: true })
-    }
+    dialog?.focus({ preventScroll: true })
   } else {
     closeDialogElement()
   }
@@ -125,6 +116,8 @@ onBeforeUnmount(() => {
     v-if="open"
     ref="dialogRef"
     class="import-dialog"
+    tabindex="-1"
+    autofocus
     aria-labelledby="import-preview-title"
     data-testid="import-preview-dialog"
     @cancel.prevent="emit('close')"
@@ -196,7 +189,6 @@ onBeforeUnmount(() => {
       <div class="import-dialog-actions" :class="{ stacked: !errorMessage && existingLoanCount > 0 }">
         <template v-if="errorMessage">
           <button
-            ref="closeErrorButtonRef"
             class="secondary-button full-width"
             type="button"
             data-testid="import-close"
@@ -216,7 +208,6 @@ onBeforeUnmount(() => {
             Cancel
           </button>
           <button
-            ref="primaryActionRef"
             class="primary-button"
             type="button"
             data-testid="import-confirm-empty"
@@ -228,7 +219,6 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <button
-            ref="primaryActionRef"
             class="primary-button"
             type="button"
             :disabled="wouldExceedLimitOnAdd"
@@ -246,7 +236,6 @@ onBeforeUnmount(() => {
             Replace current loans ({{ existingLoanCount }})
           </button>
           <button
-            ref="cancelActionRef"
             class="text-button cancel-link"
             type="button"
             data-testid="import-cancel"
