@@ -13,7 +13,6 @@ const emit = defineEmits<{
 }>()
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
-const closeButtonRef = ref<HTMLButtonElement | null>(null)
 let previousBodyOverflow = ''
 let bodyLocked = false
 
@@ -53,7 +52,7 @@ watch(() => props.open && Boolean(props.why), async (shouldBeOpen) => {
         dialog.setAttribute('open', '')
       }
     }
-    closeButtonRef.value?.focus({ preventScroll: true })
+    dialog?.focus({ preventScroll: true })
   } else {
     closeDialogElement()
   }
@@ -91,6 +90,7 @@ onBeforeUnmount(() => {
     v-if="open && why"
     ref="dialogRef"
     class="why-dialog"
+    tabindex="-1"
     aria-labelledby="home-why-dialog-title"
     data-testid="home-why-dialog"
     @cancel.prevent="handleClose"
@@ -101,7 +101,6 @@ onBeforeUnmount(() => {
       <div class="why-dialog-head">
         <h3 id="home-why-dialog-title">{{ why.title }}</h3>
         <button
-          ref="closeButtonRef"
           class="dialog-close"
           type="button"
           aria-label="Close explanation"
@@ -169,6 +168,10 @@ onBeforeUnmount(() => {
   color: var(--text);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
+}
+
+.why-dialog:focus {
+  outline: none;
 }
 
 .why-dialog::backdrop {

@@ -89,8 +89,7 @@ watch(() => props.open, async (isOpen) => {
         dialog.setAttribute('open', '')
       }
     }
-    const checkedRadio = dialog?.querySelector<HTMLInputElement>('input[type="radio"]:checked')
-    checkedRadio?.focus({ preventScroll: true })
+    dialog?.focus({ preventScroll: true })
   } else {
     closeDialogElement()
   }
@@ -169,6 +168,7 @@ onBeforeUnmount(() => {
     v-if="open"
     ref="dialogRef"
     class="strategy-dialog"
+    tabindex="-1"
     aria-labelledby="strategy-dialog-title"
     data-testid="strategy-dialog"
     @cancel.prevent="handleCancel"
@@ -303,6 +303,10 @@ onBeforeUnmount(() => {
   color: var(--text);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
+}
+
+.strategy-dialog:focus {
+  outline: none;
 }
 
 .strategy-dialog::backdrop {

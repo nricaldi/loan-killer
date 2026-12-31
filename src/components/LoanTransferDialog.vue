@@ -23,7 +23,6 @@ const emit = defineEmits<{
 }>()
 
 const dialogRef = ref<HTMLDialogElement | null>(null)
-const closeButtonRef = ref<HTMLButtonElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
 const manualCopyInputRef = ref<HTMLInputElement | null>(null)
 
@@ -161,7 +160,7 @@ watch(() => props.open, async (isOpen) => {
         dialog.setAttribute('open', '')
       }
     }
-    closeButtonRef.value?.focus({ preventScroll: true })
+    dialog?.focus({ preventScroll: true })
   } else {
     prepareSeq++
     importSeq++
@@ -345,6 +344,7 @@ onBeforeUnmount(() => {
     v-if="open"
     ref="dialogRef"
     class="transfer-dialog"
+    tabindex="-1"
     aria-labelledby="transfer-dialog-title"
     data-testid="loan-transfer-dialog"
     @cancel.prevent="emit('close')"
@@ -357,7 +357,6 @@ onBeforeUnmount(() => {
           <h3 id="transfer-dialog-title">{{ heading }}</h3>
         </div>
         <button
-          ref="closeButtonRef"
           class="dialog-close"
           type="button"
           aria-label="Close share and backup sheet"
@@ -570,6 +569,10 @@ onBeforeUnmount(() => {
   color: var(--text);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
+}
+
+.transfer-dialog:focus {
+  outline: none;
 }
 
 .transfer-dialog::backdrop {

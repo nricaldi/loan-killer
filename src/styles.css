@@ -74,6 +74,7 @@ button { cursor: pointer; }
 a, button, input, select, summary, [tabindex] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 input:focus-visible, select:focus-visible { outline-offset: 1px; }
+dialog[tabindex='-1']:focus { outline: none; }
 ::selection { background: var(--surface-muted); color: var(--text); }
 h2, p { overflow-wrap: break-word; }
 h2 { font-size: 1.2rem; font-weight: 600; letter-spacing: -0.025em; line-height: 1.4; margin: 0; }

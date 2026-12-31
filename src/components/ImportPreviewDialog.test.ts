@@ -60,7 +60,7 @@ describe('ImportPreviewDialog', () => {
     wrapper.unmount()
   })
 
-  it('offers Add vs Replace when existing loans are present and focuses the non-destructive Add action', async () => {
+  it('offers Add vs Replace when existing loans are present and focuses the dialog container on open', async () => {
     const wrapper = mount(ImportPreviewDialog, {
       props: {
         open: true,
@@ -75,7 +75,7 @@ describe('ImportPreviewDialog', () => {
 
     expect(wrapper.get('[data-testid="import-existing-notice"]').text()).toContain('3 loans')
     expect(wrapper.get('[data-testid="import-confirm-replace"]').text()).toBe('Replace current loans (3)')
-    expect(document.activeElement).toBe(wrapper.get('[data-testid="import-confirm-add"]').element)
+    expect(document.activeElement).toBe(wrapper.get('dialog').element)
 
     await wrapper.get('[data-testid="import-confirm-add"]').trigger('click')
     await wrapper.get('[data-testid="import-confirm-replace"]').trigger('click')
@@ -100,7 +100,7 @@ describe('ImportPreviewDialog', () => {
     await wrapper.vm.$nextTick()
 
     expect(wrapper.get('[data-testid="import-error"]').text()).toContain('corrupted or incomplete')
-    expect(document.activeElement).toBe(wrapper.get('[data-testid="import-close"]').element)
+    expect(document.activeElement).toBe(wrapper.get('dialog').element)
     await wrapper.get('dialog').trigger('cancel')
     expect(wrapper.emitted('close')).toHaveLength(1)
     wrapper.unmount()
@@ -121,7 +121,7 @@ describe('ImportPreviewDialog', () => {
 
     expect(wrapper.get<HTMLButtonElement>('[data-testid="import-confirm-add"]').element.disabled).toBe(true)
     expect(wrapper.get('[data-testid="import-existing-notice"]').text()).toContain('100-loan limit')
-    expect(document.activeElement).toBe(wrapper.get('[data-testid="import-cancel"]').element)
+    expect(document.activeElement).toBe(wrapper.get('dialog').element)
     wrapper.unmount()
   })
 })
