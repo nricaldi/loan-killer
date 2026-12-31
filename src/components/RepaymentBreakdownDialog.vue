@@ -91,6 +91,7 @@ onBeforeUnmount(() => {
     ref="dialogRef"
     class="breakdown-dialog"
     tabindex="-1"
+    autofocus
     aria-labelledby="breakdown-dialog-title"
     data-testid="repayment-breakdown-dialog"
     @cancel.prevent="handleClose"
@@ -166,10 +167,6 @@ onBeforeUnmount(() => {
   color: var(--text);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
-}
-
-.breakdown-dialog:focus {
-  outline: none;
 }
 
 .breakdown-dialog::backdrop {

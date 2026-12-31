@@ -117,6 +117,7 @@ onBeforeUnmount(() => {
     ref="dialogRef"
     class="import-dialog"
     tabindex="-1"
+    autofocus
     aria-labelledby="import-preview-title"
     data-testid="import-preview-dialog"
     @cancel.prevent="emit('close')"
@@ -259,10 +260,6 @@ onBeforeUnmount(() => {
   color: var(--text);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
-}
-
-.import-dialog:focus {
-  outline: none;
 }
 
 .import-dialog::backdrop {

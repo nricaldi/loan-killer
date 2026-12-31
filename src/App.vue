@@ -626,7 +626,6 @@ async function confirmImport(mode: 'replace' | 'add') {
                 :errors="errors"
                 :preference-notice="preferenceNotice"
                 @amount="simulator.updateAmount"
-                @dragging="simulator.handleDragging"
                 @commit="simulator.flushComparison"
                 @goal="simulator.setGoal"
                 @clear-goal="simulator.clearGoal"

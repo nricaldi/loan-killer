@@ -43,7 +43,6 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   amount: [id: number, value: string, source: ExtraChangeSource]
-  dragging: [active: boolean]
   commit: []
   goal: [month: string]
   clearGoal: []
@@ -170,6 +169,9 @@ const displayedGoalMonthValue = computed(() => {
 })
 
 const isDraggingMonth = computed(() => activeDrag.value?.mode === 'month')
+const isGoalPreviewStale = computed(() =>
+  activeDrag.value?.mode === 'goal' && displayedGoalOffset.value !== currentGoalOffset.value,
+)
 
 const currentGoalYear = computed(() => Number(displayedGoalMonthValue.value.slice(0, 4)))
 const currentGoalMonthNum = computed(() => Number(displayedGoalMonthValue.value.slice(5, 7)))
@@ -891,11 +893,11 @@ defineExpose({ stop: finishDrag, collapseAll })
         <div v-if="goalBusy" class="goal-answer" role="status" data-testid="goal-answer">
           <span>Calculating monthly extra…</span>
         </div>
-        <div v-else-if="hasFullPayoffQuote && fullPayoffTotalCents !== null" class="goal-answer" data-testid="goal-answer">
+        <div v-else-if="!isGoalPreviewStale && hasFullPayoffQuote && fullPayoffTotalCents !== null" class="goal-answer" data-testid="goal-answer">
           <span>Pay off everything today</span>
           <strong>{{ money(fullPayoffTotalCents) }}</strong>
         </div>
-        <div v-else-if="hasActiveGoal && validMonthCents > 0" class="goal-answer" data-testid="goal-answer">
+        <div v-else-if="!isGoalPreviewStale && hasActiveGoal && validMonthCents > 0" class="goal-answer" data-testid="goal-answer">
           <span>{{ validOnceCents > 0 ? `With ${shortCurrency(validOnceCents)} today, needs` : 'Needs extra monthly' }}</span>
           <strong>+{{ money(validMonthCents) }}/mo</strong>
         </div>

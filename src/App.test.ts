@@ -97,8 +97,6 @@ describe('loan modal', () => {
     await wrapper.get('.add-button').trigger('click')
     expect(wrapper.get('dialog').attributes('open')).toBeDefined()
     expect(document.activeElement).toBe(wrapper.get('dialog').element)
-    expect(document.activeElement).not.toBe(wrapper.get('#loan-name').element)
-    expect(document.activeElement).not.toBe(wrapper.get('.close-button').element)
     expect(wrapper.get<HTMLInputElement>('#loan-name').element.value).toBe('')
     expect(wrapper.get<HTMLInputElement>('#principal').element.value).toBe('')
     expect(wrapper.get<HTMLInputElement>('#annual-rate').element.value).toBe('')

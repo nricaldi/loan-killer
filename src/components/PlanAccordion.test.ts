@@ -143,13 +143,21 @@ describe('PlanAccordion', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('amount')).toEqual([[1, '100', 'nudge']])
 
-    // Payoff-date slider live tracking: updates selects without snapping back or spawning worker searches
+    // Payoff-date slider live tracking: updates selects and hides stale answer while dragging away
+    await wrapper.setProps({
+      goalMonth: '2026-12',
+      displayedGoalMonth: '2026-12',
+      hasFullPayoffQuote: true,
+      fullPayoffTotalCents: 2_559_500,
+    })
     await wrapper.get('[data-testid="acc-toggle-goal"]').trigger('click')
+    expect(wrapper.get('[data-testid="goal-answer"]').text()).toContain('Pay off everything today')
     const goalSlider = wrapper.get<HTMLInputElement>('[data-testid="goal-slider"]')
     await goalSlider.trigger('touchstart')
     goalSlider.element.value = '12' // 12 months from 2026-12 -> 2027-12
     await goalSlider.trigger('input')
     expect(wrapper.emitted('goal')).toBeUndefined()
+    expect(wrapper.find('[data-testid="goal-answer"]').exists()).toBe(false)
     expect(wrapper.get<HTMLSelectElement>('[data-testid="goal-year-select"]').element.value).toBe('2027')
     expect(wrapper.get<HTMLSelectElement>('[data-testid="goal-month-select"]').element.value).toBe('12')
 

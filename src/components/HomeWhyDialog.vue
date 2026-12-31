@@ -91,6 +91,7 @@ onBeforeUnmount(() => {
     ref="dialogRef"
     class="why-dialog"
     tabindex="-1"
+    autofocus
     aria-labelledby="home-why-dialog-title"
     data-testid="home-why-dialog"
     @cancel.prevent="handleClose"
@@ -168,10 +169,6 @@ onBeforeUnmount(() => {
   color: var(--text);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
-}
-
-.why-dialog:focus {
-  outline: none;
 }
 
 .why-dialog::backdrop {

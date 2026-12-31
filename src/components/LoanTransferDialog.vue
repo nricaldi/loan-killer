@@ -315,10 +315,27 @@ async function handlePasteImport() {
   }
 }
 
+function isInsideClosedDetails(element: HTMLElement): boolean {
+  let current: HTMLElement | null = element
+  while (current) {
+    const details: HTMLDetailsElement | null = current.parentElement?.closest('details') ?? null
+    if (!details) return false
+    const isDirectSummary = current.tagName === 'SUMMARY' && current.parentElement === details
+    if (!details.open && !isDirectSummary) return true
+    current = details
+  }
+  return false
+}
+
 function containFocus(event: KeyboardEvent) {
   const tabbable = Array.from(
     dialogRef.value?.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex]') ?? [],
-  ).filter((element) => !element.matches(':disabled') && element.tabIndex >= 0 && !element.classList.contains('sr-only'))
+  ).filter((element) =>
+    !element.matches(':disabled')
+    && element.tabIndex >= 0
+    && !element.classList.contains('sr-only')
+    && !isInsideClosedDetails(element),
+  )
   const first = tabbable[0]
   const last = tabbable[tabbable.length - 1]
   if (!first || !last) return
@@ -345,6 +362,7 @@ onBeforeUnmount(() => {
     ref="dialogRef"
     class="transfer-dialog"
     tabindex="-1"
+    autofocus
     aria-labelledby="transfer-dialog-title"
     data-testid="loan-transfer-dialog"
     @cancel.prevent="emit('close')"
@@ -569,10 +587,6 @@ onBeforeUnmount(() => {
   color: var(--text);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
-}
-
-.transfer-dialog:focus {
-  outline: none;
 }
 
 .transfer-dialog::backdrop {

@@ -95,6 +95,7 @@ onBeforeUnmount(() => {
     ref="dialogRef"
     class="timeline-dialog"
     tabindex="-1"
+    autofocus
     aria-labelledby="timeline-dialog-title"
     data-testid="payoff-timeline-dialog"
     @cancel.prevent="emit('close')"
@@ -139,10 +140,6 @@ onBeforeUnmount(() => {
   color: var(--text);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
-}
-
-.timeline-dialog:focus {
-  outline: none;
 }
 
 .timeline-dialog::backdrop {
