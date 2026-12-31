@@ -715,8 +715,10 @@ defineExpose({ stopMotion })
   line-height: 1;
 }
 
-.inspect-btn:hover:not(:disabled) {
-  background: var(--surface-muted);
+@media (hover: hover) and (pointer: fine) {
+  .inspect-btn:hover:not(:disabled) {
+    background: var(--surface-muted);
+  }
 }
 
 .inspect-btn:disabled {

@@ -51,6 +51,8 @@ describe('RepaymentBreakdownDialog', () => {
     expect(wrapper.get('[data-testid="breakdown-savings"]').text()).toBe(
       'Paying an extra $100 a month saves you $6,120.40.',
     )
+    await wrapper.vm.$nextTick()
+    expect(document.activeElement).toBe(wrapper.get('dialog').element)
 
     await wrapper.get('[data-testid="breakdown-close"]').trigger('click')
     expect(wrapper.emitted('close')).toHaveLength(1)

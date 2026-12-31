@@ -223,9 +223,10 @@ export function usePaymentSimulator(
   const actualPayoff = computed(() =>
     fullPayoff.value?.portfolio.projection ?? selectedPlan.value?.portfolio.projection ?? baselinePortfolio.value?.projection,
   )
-  const displayedGoalMonth = computed(() =>
-    state.value.goalMonth || (actualPayoff.value?.status === 'paid-off' ? actualPayoff.value.payoffDate.slice(0, 7) : ''),
-  )
+  const displayedGoalMonth = computed(() => {
+    if (state.value.goalSearch.status === 'searching') return state.value.goalSearch.targetMonth
+    return state.value.goalMonth || (actualPayoff.value?.status === 'paid-off' ? actualPayoff.value.payoffDate.slice(0, 7) : '')
+  })
   const noGoalQuery = computed(() => {
     const currentLoans = loans()
     if (!currentLoans.length || unavailable.value) return null

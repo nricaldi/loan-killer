@@ -13,6 +13,7 @@ import PayoffTimelineDialog from './components/PayoffTimelineDialog.vue'
 import PlanAccordion from './components/PlanAccordion.vue'
 import PlanHeroCard from './components/PlanHeroCard.vue'
 import StrategySheetDialog from './components/StrategySheetDialog.vue'
+import { useFocusModality } from './composables/useFocusModality'
 import { useLoanStorage } from './composables/useLoanStorage'
 import { usePaymentSimulator } from './composables/usePaymentSimulator'
 import { summarizePortfolioFreshness } from './domain/balanceFreshness'
@@ -35,6 +36,7 @@ import {
   SHARE_HASH_PREFIX,
 } from './storage/loanTransfer'
 
+useFocusModality()
 const { loans: savedLoans, issue: storageIssue, requiresReplacement, setLoans, retrySaving, replaceSavedCopy } = useLoanStorage()
 const currentDate = ref(today())
 const loans = computed(() => savedLoans.value.map(loan => currentLoan(loan, currentDate.value)))
@@ -626,7 +628,6 @@ async function confirmImport(mode: 'replace' | 'add') {
                 :errors="errors"
                 :preference-notice="preferenceNotice"
                 @amount="simulator.updateAmount"
-                @dragging="simulator.handleDragging"
                 @commit="simulator.flushComparison"
                 @goal="simulator.setGoal"
                 @clear-goal="simulator.clearGoal"
@@ -773,7 +774,9 @@ async function confirmImport(mode: 'replace' | 'add') {
 .brand-light { font-weight: 400; }
 .brand-period { color: var(--chart-line); }
 .header-add { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 var(--space-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-md); font: inherit; font-size: var(--font-sm); font-weight: 650; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; white-space: nowrap; }
-.header-add:hover { background: var(--surface-muted); }
+@media (hover: hover) and (pointer: fine) {
+  .header-add:hover { background: var(--surface-muted); }
+}
 main { display: flex; flex-direction: column; gap: var(--space-5); padding-block: var(--space-5); }
 .workspace, .results-area { display: flex; flex-direction: column; gap: var(--space-5); min-width: 0; }
 .storage-status.needs-attention { order: -1; }
@@ -809,9 +812,11 @@ main { display: flex; flex-direction: column; gap: var(--space-5); padding-block
   white-space: nowrap;
 }
 
-.utility-button:hover {
-  background: #ececec;
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .utility-button:hover {
+    background: #ececec;
+    color: var(--text);
+  }
 }
 
 .utility-button.chosen {

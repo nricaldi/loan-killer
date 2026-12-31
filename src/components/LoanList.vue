@@ -178,8 +178,10 @@ defineExpose({ prepareToHide })
   inset: -4px 0;
 }
 
-.share-backup-button:hover {
-  background: var(--surface-muted);
+@media (hover: hover) and (pointer: fine) {
+  .share-backup-button:hover {
+    background: var(--surface-muted);
+  }
 }
 
 ul {

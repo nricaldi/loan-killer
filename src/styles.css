@@ -74,6 +74,9 @@ button { cursor: pointer; }
 a, button, input, select, summary, [tabindex] { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 input:focus-visible, select:focus-visible { outline-offset: 1px; }
+dialog[tabindex='-1']:focus,
+dialog[tabindex='-1']:focus-visible { outline: none; }
+:root[data-modality='pointer'] :focus-visible:not(input:not([type='range']):not([type='checkbox']):not([type='radio'])):not(textarea):not(select) { outline: none; }
 ::selection { background: var(--surface-muted); color: var(--text); }
 h2, p { overflow-wrap: break-word; }
 h2 { font-size: 1.2rem; font-weight: 600; letter-spacing: -0.025em; line-height: 1.4; margin: 0; }
@@ -82,9 +85,11 @@ h2 { font-size: 1.2rem; font-weight: 600; letter-spacing: -0.025em; line-height:
 .primary-button,
 .secondary-button { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 var(--space-4); border-radius: var(--radius-sm); font-size: var(--font-sm); font-weight: 650; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; }
 .primary-button { border: 1px solid var(--border-strong); background: var(--surface-muted); color: var(--text); }
-.primary-button:hover { background: #e8e8e8; border-color: #b8b8b8; }
 .secondary-button { border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); }
-.secondary-button:hover { background: var(--surface-muted); }
+@media (hover: hover) and (pointer: fine) {
+  .primary-button:hover { background: #e8e8e8; border-color: #b8b8b8; }
+  .secondary-button:hover { background: var(--surface-muted); }
+}
 .text-button { display: inline-flex; align-items: center; justify-content: center; padding: var(--space-2) 0; border: 0; background: transparent; color: var(--text-muted); font-size: var(--font-xs); line-height: 1.2; text-decoration: underline; text-underline-offset: 0.2em; }
 @media (any-pointer: coarse), (max-width: 45.999rem) {
   .text-button { min-height: var(--size-touch-target); }

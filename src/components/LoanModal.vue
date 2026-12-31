@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { parseMoney } from '../domain/loanForm'
 
 const props = withDefaults(defineProps<{
   editing: boolean
@@ -10,17 +9,31 @@ const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 let previousOverflow = ''
 
+function isInsideClosedDetails(element: HTMLElement): boolean {
+  let current: HTMLElement | null = element
+  while (current) {
+    const details: HTMLDetailsElement | null = current.parentElement?.closest('details') ?? null
+    if (!details) return false
+    const isDirectSummary = current.tagName === 'SUMMARY' && current.parentElement === details
+    if (!details.open && !isDirectSummary) return true
+    current = details
+  }
+  return false
+}
+
 function containFocus(event: KeyboardEvent) {
-  const elements = Array.from(dialog.value?.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]') ?? [])
-    .filter((element) => !element.matches(':disabled') && element.tabIndex >= 0)
+  const elements = Array.from(dialog.value?.querySelectorAll<HTMLElement>('button, input, select, textarea, summary, a[href], [tabindex]') ?? [])
+    .filter((element) => !element.matches(':disabled') && element.tabIndex >= 0 && !isInsideClosedDetails(element))
   const first = elements[0]
   const last = elements[elements.length - 1]
-  if (event.shiftKey && document.activeElement === first) {
+  if (!first || !last) return
+  const active = document.activeElement as HTMLElement | null
+  if (event.shiftKey && (!active || active === first || !elements.includes(active))) {
     event.preventDefault()
-    last?.focus()
-  } else if (!event.shiftKey && document.activeElement === last) {
+    last.focus()
+  } else if (!event.shiftKey && (!active || active === last || !elements.includes(active))) {
     event.preventDefault()
-    first?.focus()
+    first.focus()
   }
 }
 
@@ -28,12 +41,10 @@ onMounted(() => {
   previousOverflow = document.body.style.overflow
   document.body.style.overflow = 'hidden'
   dialog.value?.showModal()
-  const selector = props.initialFocus === 'payment' ? '#monthly-payment' : '#loan-name'
-  const field = dialog.value?.querySelector<HTMLInputElement>(selector)
-    ?? dialog.value?.querySelector<HTMLInputElement>('#loan-name')
-  field?.focus(props.initialFocus === 'payment' ? undefined : { preventScroll: true })
-  if (props.initialFocus === 'payment' && field && (parseMoney(field.value) ?? 0) > 0) {
-    field.select()
+  dialog.value?.focus({ preventScroll: true })
+  if (props.initialFocus === 'payment') {
+    const paymentField = dialog.value?.querySelector<HTMLInputElement>('#monthly-payment')
+    try { paymentField?.scrollIntoView({ block: 'center' }) } catch { /* Ignore unimplemented jsdom scrollIntoView. */ }
   }
 })
 
@@ -44,7 +55,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="dialog" class="loan-modal" :aria-label="editing ? 'Edit loan' : 'Add loan'" @cancel.prevent="emit('close')" @click.self="emit('close')" @keydown.tab="containFocus">
+  <dialog ref="dialog" class="loan-modal" tabindex="-1" autofocus :aria-label="editing ? 'Edit loan' : 'Add loan'" @cancel.prevent="emit('close')" @click.self="emit('close')" @keydown.tab="containFocus">
     <div class="modal-content">
       <button class="close-button" type="button" aria-label="Close loan form" @click="emit('close')">×</button>
       <slot />
