@@ -7,6 +7,13 @@ export function money(cents: number): string {
   return currency.format(cents / 100)
 }
 
+export function shortMoney(cents: number): string {
+  if (cents % 100 === 0) {
+    return compactCurrency.format(cents / 100)
+  }
+  return money(cents)
+}
+
 const axisCurrency = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 export function chartMoney(cents: number): string {
   return cents >= 100_000 ? `$${axisCurrency.format(cents / 100).toLowerCase()}` : compactCurrency.format(cents / 100)
