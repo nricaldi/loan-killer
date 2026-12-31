@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { addMonths, parseDate } from '../domain/dates'
 import { parseExtraAmount, type ExtraChangeSource } from '../domain/simulatorState'
 import {
   buildSliderSteps,
   centsToSliderFraction,
   formatSliderCents,
-  fractionToSliderCents,
   sliderMaxCents,
 } from '../domain/sliderScale'
 import { money } from '../format'
@@ -53,7 +52,11 @@ const emit = defineEmits<{
 const openRow = ref<AccordionRowKey | ''>('')
 const focusedInput = ref<'once' | 'month' | null>(null)
 const draftInputs = ref<{ once: string; month: string }>({ once: '', month: '' })
-const dragging = ref(false)
+const activeDrag = ref<{ mode: AccordionRowKey; index: number } | null>(null)
+let pointerDragMode: AccordionRowKey | null = null
+let windowReleaseAttached = false
+let lastCommittedSlider: { mode: AccordionRowKey; index: number } | null = null
+let pendingKeyboardSlider: { mode: 'once' | 'month'; index: number } | null = null
 
 const onceCard = computed(() => props.cards.find(c => c.kind === 'one-time')!)
 const monthCard = computed(() => props.cards.find(c => c.kind === 'monthly')!)
@@ -124,8 +127,52 @@ const currentGoalOffset = computed(() =>
   Math.max(0, Math.min(effectiveGoalMaxOffset.value, monthIndexFromAnchor(currentGoalMonth.value))),
 )
 
-const currentGoalYear = computed(() => Number(currentGoalMonth.value.slice(0, 4)))
-const currentGoalMonthNum = computed(() => Number(currentGoalMonth.value.slice(5, 7)))
+const displayedOnceIndex = computed(() => {
+  if (activeDrag.value?.mode === 'once') {
+    return Math.max(0, Math.min(Math.max(0, onceSteps.value.length - 1), activeDrag.value.index))
+  }
+  return onceSliderIndex.value
+})
+
+const displayedMonthIndex = computed(() => {
+  if (activeDrag.value?.mode === 'month') {
+    return Math.max(0, Math.min(Math.max(0, monthSteps.value.length - 1), activeDrag.value.index))
+  }
+  return monthSliderIndex.value
+})
+
+const displayedGoalOffset = computed(() => {
+  if (activeDrag.value?.mode === 'goal') {
+    return Math.max(0, Math.min(effectiveGoalMaxOffset.value, activeDrag.value.index))
+  }
+  return currentGoalOffset.value
+})
+
+const displayedOnceCents = computed(() => {
+  if (activeDrag.value?.mode === 'once') {
+    return onceSteps.value[displayedOnceIndex.value] ?? 0
+  }
+  return validOnceCents.value
+})
+
+const displayedMonthCents = computed(() => {
+  if (activeDrag.value?.mode === 'month') {
+    return monthSteps.value[displayedMonthIndex.value] ?? 0
+  }
+  return validMonthCents.value
+})
+
+const displayedGoalMonthValue = computed(() => {
+  if (activeDrag.value?.mode === 'goal') {
+    return monthAtAnchorOffset(displayedGoalOffset.value)
+  }
+  return currentGoalMonth.value
+})
+
+const isDraggingMonth = computed(() => activeDrag.value?.mode === 'month')
+
+const currentGoalYear = computed(() => Number(displayedGoalMonthValue.value.slice(0, 4)))
+const currentGoalMonthNum = computed(() => Number(displayedGoalMonthValue.value.slice(5, 7)))
 
 const minGoalYear = computed(() => Number(anchorMonth.value.slice(0, 4)))
 const maxGoalYear = computed(() => Number(effectiveMaxMonth.value.slice(0, 4)))
@@ -157,7 +204,7 @@ const oncePill = computed(() => {
   return shortCurrency(validOnceCents.value)
 })
 
-const monthIsAuto = computed(() => hasActiveGoal.value && validMonthCents.value > 0)
+const monthIsAuto = computed(() => hasActiveGoal.value && !isDraggingMonth.value && validMonthCents.value > 0)
 
 const monthPill = computed(() => {
   if (monthIsAuto.value) return `+${shortCurrency(validMonthCents.value)}/mo · from date`
@@ -182,23 +229,30 @@ const monthSliderIndex = computed(() => {
   return Math.round(frac * Math.max(0, steps.length - 1))
 })
 
-const onceProgress = computed(() => {
+const onceFraction = computed(() => {
   const max = Math.max(1, onceSteps.value.length - 1)
-  return `${(onceSliderIndex.value / max) * 100}%`
+  return displayedOnceIndex.value / max
 })
 
-const monthProgress = computed(() => {
+const monthFraction = computed(() => {
   const max = Math.max(1, monthSteps.value.length - 1)
-  return `${(monthSliderIndex.value / max) * 100}%`
+  return displayedMonthIndex.value / max
 })
 
-const goalProgress = computed(() => {
+const goalFraction = computed(() => {
   const max = Math.max(1, effectiveGoalMaxOffset.value)
-  return `${(currentGoalOffset.value / max) * 100}%`
+  return displayedGoalOffset.value / max
 })
 
 function customDisplayValue(mode: 'once' | 'month'): string {
   if (focusedInput.value === mode) return draftInputs.value[mode]
+  if (activeDrag.value?.mode === mode) {
+    const draggedCents = mode === 'once' ? displayedOnceCents.value : displayedMonthCents.value
+    if (draggedCents <= 0) return ''
+    const presets = mode === 'once' ? ONCE_PRESETS : MONTH_PRESETS
+    if ((presets as readonly number[]).includes(draggedCents)) return ''
+    return shortCurrency(draggedCents)
+  }
   const card = mode === 'once' ? onceCard.value : monthCard.value
   const cents = mode === 'once' ? onceCents.value : monthCents.value
   if (cents === null) return card.amount
@@ -209,7 +263,9 @@ function customDisplayValue(mode: 'once' | 'month'): string {
 }
 
 function isCustomHighlighted(mode: 'once' | 'month'): boolean {
-  const cents = mode === 'once' ? onceCents.value : monthCents.value
+  const cents = activeDrag.value?.mode === mode
+    ? (mode === 'once' ? displayedOnceCents.value : displayedMonthCents.value)
+    : (mode === 'once' ? onceCents.value : monthCents.value)
   if (cents === null || cents <= 0) return false
   const presets = mode === 'once' ? ONCE_PRESETS : MONTH_PRESETS
   return !(presets as readonly number[]).includes(cents)
@@ -217,6 +273,7 @@ function isCustomHighlighted(mode: 'once' | 'month'): boolean {
 
 function toggleRow(key: AccordionRowKey) {
   if (props.disabled) return
+  finishDrag()
   if (openRow.value === key) {
     openRow.value = ''
     return
@@ -225,8 +282,17 @@ function toggleRow(key: AccordionRowKey) {
   openRow.value = key
 }
 
+function resetDragTracking() {
+  detachWindowReleaseListeners()
+  pointerDragMode = null
+  activeDrag.value = null
+  lastCommittedSlider = null
+  pendingKeyboardSlider = null
+}
+
 function selectPreset(mode: 'once' | 'month', cents: number) {
   if (props.disabled) return
+  resetDragTracking()
   const card = mode === 'once' ? onceCard.value : monthCard.value
   const formatted = formatSliderCents(cents)
   draftInputs.value[mode] = ''
@@ -234,6 +300,7 @@ function selectPreset(mode: 'once' | 'month', cents: number) {
 }
 
 function handleCustomFocus(mode: 'once' | 'month', event: FocusEvent) {
+  resetDragTracking()
   focusedInput.value = mode
   const cents = mode === 'once' ? onceCents.value : monthCents.value
   const card = mode === 'once' ? onceCard.value : monthCard.value
@@ -259,24 +326,104 @@ function handleCustomBlur(mode: 'once' | 'month') {
   emit('amount', card.id, cleaned === '' ? '0' : cleaned, 'blur')
 }
 
+function attachWindowReleaseListeners() {
+  if (windowReleaseAttached || typeof window === 'undefined') return
+  windowReleaseAttached = true
+  window.addEventListener('pointerup', handleWindowRelease)
+  window.addEventListener('pointercancel', handleWindowRelease)
+  window.addEventListener('touchend', handleWindowRelease)
+  window.addEventListener('touchcancel', handleWindowRelease)
+}
+
+function detachWindowReleaseListeners() {
+  if (!windowReleaseAttached || typeof window === 'undefined') return
+  windowReleaseAttached = false
+  window.removeEventListener('pointerup', handleWindowRelease)
+  window.removeEventListener('pointercancel', handleWindowRelease)
+  window.removeEventListener('touchend', handleWindowRelease)
+  window.removeEventListener('touchcancel', handleWindowRelease)
+}
+
+function startPointerDrag(mode: AccordionRowKey) {
+  if (props.disabled || (mode === 'goal' && props.goalDisabled)) return
+  if (pointerDragMode && pointerDragMode !== mode) {
+    finishDrag()
+  }
+  pointerDragMode = mode
+  lastCommittedSlider = null
+  pendingKeyboardSlider = null
+  attachWindowReleaseListeners()
+}
+
+function sliderCentsForIndex(mode: 'once' | 'month', idx: number): number {
+  const steps = mode === 'once' ? onceSteps.value : monthSteps.value
+  const clamped = Math.max(0, Math.min(Math.max(0, steps.length - 1), idx))
+  return steps[clamped] ?? 0
+}
+
+function commitSliderValue(mode: AccordionRowKey, index: number) {
+  lastCommittedSlider = { mode, index }
+  pendingKeyboardSlider = null
+  if (mode === 'goal') {
+    commitGoalOffset(index)
+    return
+  }
+  const cents = sliderCentsForIndex(mode, index)
+  const card = mode === 'once' ? onceCard.value : monthCard.value
+  draftInputs.value[mode] = ''
+  emit('amount', card.id, formatSliderCents(cents), 'nudge')
+}
+
 function handleSliderInput(mode: 'once' | 'month', event: Event) {
   const idx = Number((event.target as HTMLInputElement).value)
-  const steps = mode === 'once' ? onceSteps.value : monthSteps.value
-  const max = Math.max(1, steps.length - 1)
-  const cents = fractionToSliderCents(idx / max, steps)
-  const card = mode === 'once' ? onceCard.value : monthCard.value
-  if (!dragging.value) {
-    dragging.value = true
-    emit('dragging', true)
+  if (!Number.isFinite(idx)) return
+  if (pointerDragMode === mode) {
+    activeDrag.value = { mode, index: idx }
+    return
   }
-  emit('amount', card.id, formatSliderCents(cents), 'ruler')
+  // Keyboard or discrete input without an active pointer drag updates immediately (debounced).
+  lastCommittedSlider = null
+  pendingKeyboardSlider = { mode, index: idx }
+  const cents = sliderCentsForIndex(mode, idx)
+  const card = mode === 'once' ? onceCard.value : monthCard.value
+  draftInputs.value[mode] = ''
+  emit('amount', card.id, formatSliderCents(cents), 'input')
+}
+
+function handleSliderChange(mode: AccordionRowKey, event: Event) {
+  const idx = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(idx)) {
+    finishDrag()
+    return
+  }
+  if (activeDrag.value?.mode === mode || pointerDragMode === mode) {
+    activeDrag.value = { mode, index: idx }
+    finishDrag()
+    return
+  }
+  if (pendingKeyboardSlider?.mode === mode && pendingKeyboardSlider.index === idx) {
+    pendingKeyboardSlider = null
+    emit('commit')
+    return
+  }
+  if (lastCommittedSlider?.mode === mode && lastCommittedSlider.index === idx) {
+    lastCommittedSlider = null
+    return
+  }
+  commitSliderValue(mode, idx)
+}
+
+function handleWindowRelease() {
+  finishDrag()
 }
 
 function finishDrag() {
-  if (!dragging.value) return
-  dragging.value = false
-  emit('dragging', false)
-  emit('commit')
+  detachWindowReleaseListeners()
+  const drag = activeDrag.value
+  pointerDragMode = null
+  activeDrag.value = null
+  if (!drag) return
+  commitSliderValue(drag.mode, drag.index)
 }
 
 function commitGoalOffset(offset: number) {
@@ -292,16 +439,19 @@ function commitGoalOffset(offset: number) {
 
 function handleGoalStep(delta: -1 | 1) {
   if (props.goalDisabled) return
+  resetDragTracking()
   commitGoalOffset(currentGoalOffset.value + delta)
 }
 
 function handleGoalMonthSelect(event: Event) {
+  resetDragTracking()
   const m = Number((event.target as HTMLSelectElement).value)
   const ym = `${currentGoalYear.value}-${String(m).padStart(2, '0')}`
   commitGoalOffset(monthIndexFromAnchor(ym))
 }
 
 function handleGoalYearSelect(event: Event) {
+  resetDragTracking()
   const y = Number((event.target as HTMLSelectElement).value)
   const { min, max } = monthBoundsForYear(y)
   const m = Math.max(min, Math.min(max, currentGoalMonthNum.value))
@@ -311,10 +461,17 @@ function handleGoalYearSelect(event: Event) {
 
 function handleGoalSliderInput(event: Event) {
   const offset = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(offset)) return
+  if (pointerDragMode === 'goal') {
+    activeDrag.value = { mode: 'goal', index: offset }
+    return
+  }
+  lastCommittedSlider = { mode: 'goal', index: offset }
   commitGoalOffset(offset)
 }
 
 function clearRow(key: AccordionRowKey) {
+  resetDragTracking()
   if (key === 'once') {
     draftInputs.value.once = ''
     emit('amount', onceCard.value.id, '0', 'nudge')
@@ -336,6 +493,10 @@ function collapseAll() {
 
 watch(() => props.disabled, (isDisabled) => {
   if (isDisabled) collapseAll()
+})
+
+onBeforeUnmount(() => {
+  detachWindowReleaseListeners()
 })
 
 defineExpose({ stop: finishDrag, collapseAll })
@@ -392,10 +553,10 @@ defineExpose({ stop: finishDrag, collapseAll })
             v-for="preset in ONCE_PRESETS"
             :key="preset"
             class="preset"
-            :class="{ on: validOnceCents === preset }"
+            :class="{ on: displayedOnceCents === preset }"
             type="button"
             :disabled="disabled || preset > balanceCents"
-            :aria-pressed="validOnceCents === preset"
+            :aria-pressed="displayedOnceCents === preset"
             :data-testid="`once-preset-${preset / 100}`"
             @click="selectPreset('once', preset)"
           >
@@ -420,21 +581,29 @@ defineExpose({ stop: finishDrag, collapseAll })
           />
         </div>
 
-        <div class="rangebox">
+        <div class="rangebox" :class="{ 'is-disabled': disabled || onceSteps.length <= 1 }">
+          <div class="slider-track" aria-hidden="true">
+            <div
+              class="slider-fill"
+              data-testid="once-slider-fill"
+              :style="{ transform: `scaleX(${onceFraction})` }"
+            />
+          </div>
           <input
             class="slider"
             type="range"
             min="0"
             :max="Math.max(0, onceSteps.length - 1)"
             step="1"
-            :value="onceSliderIndex"
-            :style="{ '--progress': onceProgress }"
+            :value="displayedOnceIndex"
             :disabled="disabled || onceSteps.length <= 1"
             aria-label="Extra payment today"
             data-testid="once-slider"
+            @pointerdown="startPointerDrag('once')"
+            @touchstart.passive="startPointerDrag('once')"
             @input="handleSliderInput('once', $event)"
-            @change="finishDrag"
-            @pointerup="finishDrag"
+            @change="handleSliderChange('once', $event)"
+            @blur="finishDrag"
           />
         </div>
 
@@ -443,7 +612,7 @@ defineExpose({ stop: finishDrag, collapseAll })
         <div class="body-foot">
           <span class="body-note">One-time payment applied today</span>
           <button
-            v-if="validOnceCents > 0 || errors.amount"
+            v-if="displayedOnceCents > 0 || errors.amount"
             class="text-btn"
             type="button"
             data-testid="once-body-clear"
@@ -515,10 +684,10 @@ defineExpose({ stop: finishDrag, collapseAll })
             v-for="preset in MONTH_PRESETS"
             :key="preset"
             class="preset"
-            :class="{ on: !hasActiveGoal && validMonthCents === preset }"
+            :class="{ on: (!hasActiveGoal || isDraggingMonth) && displayedMonthCents === preset }"
             type="button"
             :disabled="disabled || preset > balanceCents"
-            :aria-pressed="!hasActiveGoal && validMonthCents === preset"
+            :aria-pressed="(!hasActiveGoal || isDraggingMonth) && displayedMonthCents === preset"
             :data-testid="`month-preset-${preset / 100}`"
             @click="selectPreset('month', preset)"
           >
@@ -527,7 +696,7 @@ defineExpose({ stop: finishDrag, collapseAll })
           <input
             id="extra-monthly-amount"
             class="custom"
-            :class="{ on: !hasActiveGoal && isCustomHighlighted('month'), invalid: Boolean(errors.monthly) }"
+            :class="{ on: (!hasActiveGoal || isDraggingMonth) && isCustomHighlighted('month'), invalid: Boolean(errors.monthly) }"
             type="text"
             inputmode="decimal"
             placeholder="Other"
@@ -543,37 +712,45 @@ defineExpose({ stop: finishDrag, collapseAll })
           />
         </div>
 
-        <div class="rangebox">
+        <div class="rangebox" :class="{ 'is-disabled': disabled || monthSteps.length <= 1 }">
+          <div class="slider-track" aria-hidden="true">
+            <div
+              class="slider-fill"
+              data-testid="month-slider-fill"
+              :style="{ transform: `scaleX(${monthFraction})` }"
+            />
+          </div>
           <input
             class="slider"
             type="range"
             min="0"
             :max="Math.max(0, monthSteps.length - 1)"
             step="1"
-            :value="monthSliderIndex"
-            :style="{ '--progress': monthProgress }"
+            :value="displayedMonthIndex"
             :disabled="disabled || monthSteps.length <= 1"
             aria-label="Extra monthly payment"
             data-testid="month-slider"
+            @pointerdown="startPointerDrag('month')"
+            @touchstart.passive="startPointerDrag('month')"
             @input="handleSliderInput('month', $event)"
-            @change="finishDrag"
-            @pointerup="finishDrag"
+            @change="handleSliderChange('month', $event)"
+            @blur="finishDrag"
           />
         </div>
 
         <p v-if="errors.monthly" class="row-error" role="alert">{{ errors.monthly }}</p>
 
         <div class="body-foot">
-          <span class="body-note">
-            <template v-if="validMonthCents > 0">
-              {{ shortCurrency(minimumCents + validMonthCents) }}/mo total ({{ shortCurrency(minimumCents) }} min + {{ shortCurrency(validMonthCents) }} extra)
+          <span class="body-note" data-testid="month-body-note">
+            <template v-if="displayedMonthCents > 0">
+              {{ shortCurrency(minimumCents + displayedMonthCents) }}/mo total ({{ shortCurrency(minimumCents) }} min + {{ shortCurrency(displayedMonthCents) }} extra)
             </template>
             <template v-else>
               Added on top of {{ shortCurrency(minimumCents) }}/mo minimums
             </template>
           </span>
           <button
-            v-if="validMonthCents > 0 || errors.monthly"
+            v-if="displayedMonthCents > 0 || errors.monthly"
             class="text-btn"
             type="button"
             data-testid="month-body-clear"
@@ -685,19 +862,29 @@ defineExpose({ stop: finishDrag, collapseAll })
           </button>
         </div>
 
-        <div class="rangebox">
+        <div class="rangebox" :class="{ 'is-disabled': goalDisabled || effectiveGoalMaxOffset <= 0 }">
+          <div class="slider-track" aria-hidden="true">
+            <div
+              class="slider-fill"
+              data-testid="goal-slider-fill"
+              :style="{ transform: `scaleX(${goalFraction})` }"
+            />
+          </div>
           <input
             class="slider"
             type="range"
             min="0"
             :max="Math.max(0, effectiveGoalMaxOffset)"
             step="1"
-            :value="currentGoalOffset"
-            :style="{ '--progress': goalProgress }"
+            :value="displayedGoalOffset"
             :disabled="goalDisabled || effectiveGoalMaxOffset <= 0"
             aria-label="Target payoff date"
             data-testid="goal-slider"
+            @pointerdown="startPointerDrag('goal')"
+            @touchstart.passive="startPointerDrag('goal')"
             @input="handleGoalSliderInput"
+            @change="handleSliderChange('goal', $event)"
+            @blur="finishDrag"
           />
         </div>
 
@@ -996,30 +1183,75 @@ defineExpose({ stop: finishDrag, collapseAll })
 }
 
 .rangebox {
-  height: 3rem;
+  position: relative;
+  height: var(--size-touch-target);
+  margin-top: var(--space-1);
   display: flex;
   align-items: center;
-  padding-top: var(--space-1);
+}
+
+.rangebox.is-disabled {
+  opacity: 0.42;
+}
+
+.slider-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+  border-radius: var(--radius-full);
+  background: #e5e5e5;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.slider-fill {
+  width: 100%;
+  height: 100%;
+  background: var(--highlight-background);
+  transform-origin: left center;
+  will-change: transform;
 }
 
 .slider {
+  position: relative;
+  z-index: 1;
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
   width: 100%;
   height: var(--size-touch-target);
-  background: linear-gradient(to right, var(--highlight-background) var(--progress), #e5e5e5 var(--progress)) center / 100% 4px no-repeat;
+  margin: 0;
+  background: transparent;
   touch-action: pan-y;
+}
+
+.slider:disabled {
+  cursor: not-allowed;
+}
+
+.slider::-webkit-slider-runnable-track {
+  height: 4px;
+  background: transparent;
 }
 
 .slider::-webkit-slider-thumb {
   appearance: none;
+  -webkit-appearance: none;
   height: 1.5rem;
   width: 1.5rem;
+  margin-top: -0.625rem;
   border-radius: 50%;
   border: 3px solid var(--highlight-background);
   background: var(--surface);
   box-shadow: 0 2px 4px rgba(32, 32, 32, 0.14);
+}
+
+.slider::-moz-range-track {
+  height: 4px;
+  background: transparent;
 }
 
 .slider::-moz-range-thumb {
@@ -1028,6 +1260,7 @@ defineExpose({ stop: finishDrag, collapseAll })
   border-radius: 50%;
   border: 3px solid var(--highlight-background);
   background: var(--surface);
+  box-shadow: 0 2px 4px rgba(32, 32, 32, 0.14);
 }
 
 .goal-answer {
