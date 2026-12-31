@@ -635,8 +635,11 @@ label, .loan-type-field legend { display: block; padding: 0; margin-bottom: var(
 .loan-type-field { border: 0; padding: 0; margin: 0 0 var(--space-4); }
 .loan-type-toggle { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-1); padding: var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-muted); }
 .loan-type-toggle.has-error { border-color: var(--danger); }
-.loan-type-option { position: relative; display: flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); margin-bottom: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font-size: var(--font-sm); font-weight: 600; line-height: 1.25; text-align: center; cursor: pointer; touch-action: manipulation; transition: background-color 140ms ease, color 140ms ease; }
+.loan-type-option { position: relative; display: flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); margin-bottom: 0; padding: var(--space-2) var(--space-3); border: 2px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font-size: var(--font-sm); font-weight: 600; line-height: 1.25; text-align: center; cursor: pointer; touch-action: manipulation; transition: background-color 140ms ease, color 140ms ease; }
 .loan-type-option.selected { background: var(--highlight-background); color: var(--highlight-text); font-weight: 650; }
+@media (forced-colors: active) {
+  .loan-type-option.selected { border-color: Highlight; }
+}
 .loan-type-option:has(> .loan-type-input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
 @media (hover: hover) and (pointer: fine) {
   .loan-type-option:not(.selected):hover { background: #e8e8e8; color: var(--text); }
@@ -648,7 +651,7 @@ label, .loan-type-field legend { display: block; padding: 0; margin-bottom: var(
   .no-minimum-toggle::after { inset: -14px -6px; }
 }
 /* Keep form fields at least 16px so iOS Safari never auto-zooms on focus. */
-input:not([type='checkbox']):not([type='radio']) { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
+input:where(:not([type='checkbox'], [type='radio'])) { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
 input::placeholder { color: var(--text-placeholder); opacity: 1; }
 input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger); }
 .input-affix { position: relative; }
@@ -701,10 +704,6 @@ input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger);
 }
 .remove-confirmation { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3); }
 .remove-confirmation p { margin: 0 0 var(--space-3); font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.5; }
-@media (max-width: 60rem), (any-pointer: coarse) {
-  /* Keep mobile inputs at least 16px to prevent iOS Safari focus zoom. */
-  input:not([type='checkbox']):not([type='radio']), .date-field input { font-size: max(16px, 1rem); }
-}
 .payment-warning-text { margin-top: var(--space-2); font-size: var(--font-sm); color: var(--danger); line-height: 1.5; }
 .payment-warning-text p { margin: var(--space-1) 0 0; }
 .payment-warning-detail { color: var(--text-secondary); font-size: var(--font-xs); }

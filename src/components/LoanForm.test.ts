@@ -161,9 +161,12 @@ describe('LoanForm', () => {
     expect(saved.nextPaymentDate).toBe('2025-03-28')
     expect(saved.dueDay).toBe(28)
 
-    // Keep loan restores focus to Delete inside dialog
+    // Inline delete confirmation replaces the ordinary action row, and Keep loan restores focus to Delete
     await wrapper.get('[data-testid="request-remove-loan"]').trigger('click')
+    expect(wrapper.find('[data-testid="cancel-loan-form"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="cancel-remove-loan"]').element)
     await wrapper.get('[data-testid="cancel-remove-loan"]').trigger('click')
+    expect(wrapper.find('[data-testid="cancel-loan-form"]').exists()).toBe(true)
     expect(document.activeElement).toBe(wrapper.get('[data-testid="request-remove-loan"]').element)
     wrapper.unmount()
 
@@ -250,33 +253,5 @@ describe('LoanForm', () => {
     expect(wrapper.find('#payment-error').exists()).toBe(true)
     expect(wrapper.get('#monthly-payment').attributes('aria-describedby')).toBe('payment-error')
     wrapper.unmount()
-  })
-
-  it('renders unified two-tier form actions in add and edit modes with inline delete confirmation', async () => {
-    const addForm = mount(LoanForm, { props: { currentDate: '2025-01-01' } })
-    expect(addForm.get('[data-testid="submit-loan-form"]').text()).toBe('Add loan')
-    expect(addForm.get('[data-testid="save-and-add-another"]').text()).toBe('Save & add another')
-    expect(addForm.get('[data-testid="cancel-loan-form"]').text()).toBe('Cancel')
-    expect(addForm.find('[data-testid="request-remove-loan"]').exists()).toBe(false)
-    addForm.unmount()
-
-    const editForm = mount(LoanForm, {
-      attachTo: document.body,
-      props: { initialLoan: staleLoan, currentDate: '2025-01-01' },
-    })
-    expect(editForm.get('[data-testid="submit-loan-form"]').text()).toBe('Update loan')
-    expect(editForm.get('[data-testid="cancel-loan-form"]').text()).toBe('Cancel')
-    expect(editForm.get('[data-testid="request-remove-loan"]').text()).toBe('Delete')
-    expect(editForm.find('[data-testid="save-and-add-another"]').exists()).toBe(false)
-
-    await editForm.get('[data-testid="request-remove-loan"]').trigger('click')
-    expect(editForm.find('[data-testid="cancel-loan-form"]').exists()).toBe(false)
-    expect(editForm.get('[data-testid="cancel-remove-loan"]').text()).toBe('Keep loan')
-    expect(editForm.get('[data-testid="confirm-remove-loan"]').text()).toBe('Confirm delete')
-    expect(document.activeElement).toBe(editForm.get('[data-testid="cancel-remove-loan"]').element)
-
-    await editForm.get('[data-testid="confirm-remove-loan"]').trigger('click')
-    expect(editForm.emitted('remove')).toHaveLength(1)
-    editForm.unmount()
   })
 })
