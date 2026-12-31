@@ -991,8 +991,10 @@ defineExpose({ stop: finishDrag, collapseAll })
   transition: background 150ms ease;
 }
 
-.acc-trigger:hover:not(:disabled) {
-  background: #efefef;
+@media (hover: hover) and (pointer: fine) {
+  .acc-trigger:hover:not(:disabled) {
+    background: #efefef;
+  }
 }
 
 .acc-trigger:disabled {
@@ -1077,9 +1079,11 @@ defineExpose({ stop: finishDrag, collapseAll })
   flex-shrink: 0;
 }
 
-.acc-clear:hover {
-  background: var(--surface-muted);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .acc-clear:hover {
+    background: var(--surface-muted);
+    color: var(--text);
+  }
 }
 
 .acc-body {
@@ -1309,9 +1313,11 @@ defineExpose({ stop: finishDrag, collapseAll })
   font-weight: 600;
 }
 
-.text-btn:hover {
-  background: var(--surface-muted);
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .text-btn:hover {
+    background: var(--surface-muted);
+    color: var(--text);
+  }
 }
 
 .row-error {

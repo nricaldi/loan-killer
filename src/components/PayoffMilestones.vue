@@ -311,12 +311,14 @@ function rowAriaLabel(item: MilestoneRowView): string {
   transition: background 120ms ease;
 }
 
-.milestone-row:hover {
-  background: #fafafa;
-}
+@media (hover: hover) and (pointer: fine) {
+  .milestone-row:hover {
+    background: #fafafa;
+  }
 
-.milestone-row-static:hover {
-  background: transparent;
+  .milestone-row-static:hover {
+    background: transparent;
+  }
 }
 
 .milestone-row.selected {
@@ -438,8 +440,10 @@ function rowAriaLabel(item: MilestoneRowView): string {
   gap: var(--space-2);
 }
 
-.milestone-expand-button:hover {
-  background: var(--surface-muted);
+@media (hover: hover) and (pointer: fine) {
+  .milestone-expand-button:hover {
+    background: var(--surface-muted);
+  }
 }
 
 .milestone-expand-button.has-pinned {
@@ -465,8 +469,10 @@ function rowAriaLabel(item: MilestoneRowView): string {
   text-align: left;
 }
 
-.milestone-collapse-button:hover {
-  background: var(--surface-muted);
+@media (hover: hover) and (pointer: fine) {
+  .milestone-collapse-button:hover {
+    background: var(--surface-muted);
+  }
 }
 
 .milestones-unresolved {

@@ -495,8 +495,10 @@ async function closeBreakdown() {
   text-decoration: none;
 }
 
-.metric-btn:hover:not(:disabled) .breakdown-cta {
-  color: var(--highlight-text);
+@media (hover: hover) and (pointer: fine) {
+  .metric-btn:hover:not(:disabled) .breakdown-cta {
+    color: var(--highlight-text);
+  }
 }
 
 @media (min-width: 64rem) {

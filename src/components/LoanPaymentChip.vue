@@ -129,8 +129,10 @@ const accessibleLabel = computed(() => {
   transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 
-.loan-chip:hover {
-  border-color: var(--border-strong);
+@media (hover: hover) and (pointer: fine) {
+  .loan-chip:hover {
+    border-color: var(--border-strong);
+  }
 }
 
 .loan-chip.is-target {
@@ -146,9 +148,14 @@ const accessibleLabel = computed(() => {
   opacity: 0.78;
 }
 
-.loan-chip.hidden:hover,
 .loan-chip.hidden:focus-visible {
   opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .loan-chip.hidden:hover {
+    opacity: 1;
+  }
 }
 
 .chip-row-top,
