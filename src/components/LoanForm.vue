@@ -641,6 +641,7 @@ label, .loan-type-field legend { display: block; padding: 0; margin-bottom: var(
   .loan-type-option.selected { border-color: Highlight; }
 }
 .loan-type-option:has(> .loan-type-input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+:global(:root[data-modality='pointer']) .loan-type-option:has(> .loan-type-input:focus-visible) { outline: none; }
 @media (hover: hover) and (pointer: fine) {
   .loan-type-option:not(.selected):hover { background: #e8e8e8; color: var(--text); }
 }
