@@ -1,18 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { PortfolioProjection } from '../domain/portfolio'
-import { formatDate, money } from '../format'
-import type { PaymentInstructionsModel } from '../presenters/actionPlan'
+import { shortMoney } from '../format'
+import type { ActionRecipientItem, ActionStepRow, PaymentInstructionsModel } from '../presenters/actionPlan'
 
 const props = withDefaults(defineProps<{
   model: PaymentInstructionsModel
   canOpenWhy?: boolean
-  nextScheduledPayment?: { date: string; amountCents: number } | null
-  activePortfolio?: PortfolioProjection | null
 }>(), {
   canOpenWhy: false,
-  nextScheduledPayment: null,
-  activePortfolio: null,
 })
 
 const emit = defineEmits<{
@@ -20,16 +15,31 @@ const emit = defineEmits<{
   openWhy: []
 }>()
 
-const hasPrimaryStep = computed(() =>
-  Boolean(props.model.steps?.some(step =>
-    step.label === 'Today' || step.label.startsWith('First monthly extra'),
-  )),
-)
-const isPaidOffToday = computed(() =>
-  props.model.kind === 'full-payoff'
-  || (props.activePortfolio?.projection.status === 'paid-off'
-    && props.activePortfolio.projection.payoffDate <= props.activePortfolio.balanceDate),
-)
+const renderedSteps = computed<ActionStepRow[]>(() => {
+  if (props.model.steps?.length) return props.model.steps
+  return [{
+    kind: props.model.kind === 'full-payoff' ? 'full-payoff' : 'status',
+    label: props.model.kind === 'full-payoff' ? 'Today' : 'Plan',
+    headline: props.model.headline,
+    paysOffBadge: props.model.paysOffBadge,
+    recipients: props.model.fullPayoffAllocations ?? props.model.inlineFullPayoffAllocations ?? [],
+  }]
+})
+
+function singleRecipient(step: ActionStepRow): ActionRecipientItem | null {
+  return step.recipients.length === 1 ? step.recipients[0]! : null
+}
+
+function iconKind(step: ActionStepRow): 'repeat' | 'redirect' | 'calendar' {
+  if (step.kind === 'redirect') return 'redirect'
+  if (step.kind === 'monthly' || step.kind === 'minimums') return 'repeat'
+  if (step.kind === 'status' && step.label === 'Monthly') return 'repeat'
+  return 'calendar'
+}
+
+function keepOrdinalTogether(name: string): string {
+  return name.replace(/ #(\d+)$/, '\u00A0#$1')
+}
 </script>
 
 <template>
@@ -40,8 +50,8 @@ const isPaidOffToday = computed(() =>
     aria-labelledby="payment-plan-heading"
     data-testid="payment-plan-card"
   >
-    <div class="plan-head">
-      <h2 id="payment-plan-heading" tabindex="-1">Your payment plan</h2>
+    <div class="plan-lip">
+      <h2 id="payment-plan-heading" tabindex="-1">Payment plan</h2>
       <button
         v-if="canOpenWhy"
         class="why-trigger"
@@ -50,89 +60,204 @@ const isPaidOffToday = computed(() =>
         data-testid="payment-plan-why-trigger"
         @click="emit('openWhy')"
       >
-        Why? <span aria-hidden="true">›</span>
+        Why? <span class="why-chevron" aria-hidden="true">›</span>
       </button>
     </div>
 
-    <div class="plan-ledger">
-      <div v-if="!hasPrimaryStep" class="ledger-row">
-        <span class="ledger-when">{{ isPaidOffToday ? 'Today' : 'Action' }}</span>
-        <div class="ledger-move">
-          <p class="ledger-headline">
-            {{ model.headline }}
-            <span v-if="model.paysOffBadge" class="pays-off-pill">{{ model.paysOffBadge }}</span>
-          </p>
-          <p v-if="model.subline" class="ledger-note">{{ model.subline }}</p>
-          <ul v-if="model.inlineFullPayoffAllocations?.length" class="split-list">
-            <li v-for="item in model.inlineFullPayoffAllocations" :key="item.loanId">
-              <button class="loan-link" type="button" @click="emit('inspectLoan', item.loanId)">
-                {{ item.loanName }}
-              </button>
-              <strong class="split-amount">{{ money(item.amountCents) }}</strong>
-            </li>
-          </ul>
-          <ul v-else-if="model.fullPayoffAllocations?.length" class="split-list">
-            <li v-for="item in model.fullPayoffAllocations" :key="item.loanId">
-              <button class="loan-link" type="button" @click="emit('inspectLoan', item.loanId)">
-                {{ item.loanName }}
-              </button>
-              <strong class="split-amount">{{ money(item.amountCents) }}</strong>
-            </li>
-          </ul>
-        </div>
-      </div>
+    <div class="plan-body">
+      <ol class="plan-list">
+        <li
+          v-for="(step, idx) in renderedSteps"
+          :key="`${step.kind}-${step.label}-${idx}`"
+          class="plan-step"
+        >
+          <h3 class="step-when" :class="{ 'is-muted': step.kind === 'scheduled' || step.kind === 'status' }">
+            <svg
+              v-if="iconKind(step) === 'repeat'"
+              viewBox="0 0 20 20"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 9a7 7 0 0 1 12-4l2 2m0-4v4h-4M17 11a7 7 0 0 1-12 4l-2-2m0 4v-4h4" />
+            </svg>
+            <svg
+              v-else-if="iconKind(step) === 'redirect'"
+              viewBox="0 0 20 20"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 15V9a4 4 0 0 1 4-4h8m0 0-3-3m3 3-3 3" />
+            </svg>
+            <svg
+              v-else
+              viewBox="0 0 20 20"
+              width="15"
+              height="15"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="4" width="14" height="13" rx="3" />
+              <path d="M6.5 2v4m7-4v4M3 8.5h14m-10.5 4H9" />
+            </svg>
+            <span>{{ step.label }}</span>
+            <span v-if="step.paysOffBadge" class="pays-off-pill">{{ step.paysOffBadge }}</span>
+            <span v-else-if="step.dateLabel" class="step-date">{{ step.dateLabel }}</span>
+          </h3>
 
-      <template v-if="model.steps?.length">
-        <div v-for="step in model.steps" :key="step.label" class="ledger-row">
-          <span class="ledger-when">{{ step.label }}</span>
-          <div class="ledger-move">
-            <p class="ledger-headline">
-              {{ step.headline }}
-              <span v-if="step.paysOffBadge" class="pays-off-pill">{{ step.paysOffBadge }}</span>
-            </p>
-            <ul v-if="step.recipients.length > 1" class="split-list">
-              <li v-for="recipient in step.recipients" :key="recipient.loanId">
-                <button class="loan-link" type="button" @click="emit('inspectLoan', recipient.loanId)">
-                  {{ recipient.loanName }}
+          <p class="step-line">
+            <template v-if="step.verb === 'send-extra' && step.amountCents !== undefined && singleRecipient(step)">
+              Send
+              <strong class="step-amount">{{ shortMoney(step.amountCents) }}<small v-if="step.amountPerMonth">/mo</small></strong>
+              extra to
+              <button
+                class="loan-link"
+                type="button"
+                @click="emit('inspectLoan', singleRecipient(step)!.loanId)"
+              >
+                {{ keepOrdinalTogether(singleRecipient(step)!.loanName) }}
+              </button>
+            </template>
+
+            <template v-else-if="step.verb === 'send' && step.amountCents !== undefined && singleRecipient(step)">
+              Send
+              <strong class="step-amount">{{ shortMoney(step.amountCents) }}<small v-if="step.amountPerMonth">/mo</small></strong>
+              to
+              <button
+                class="loan-link"
+                type="button"
+                @click="emit('inspectLoan', singleRecipient(step)!.loanId)"
+              >
+                {{ keepOrdinalTogether(singleRecipient(step)!.loanName) }}
+              </button>
+            </template>
+
+            <template v-else-if="step.verb === 'redirect' && step.amountCents !== undefined && singleRecipient(step)">
+              Redirect
+              <strong class="step-amount">{{ shortMoney(step.amountCents) }}</strong>
+              to
+              <button
+                class="loan-link"
+                type="button"
+                @click="emit('inspectLoan', singleRecipient(step)!.loanId)"
+              >
+                {{ keepOrdinalTogether(singleRecipient(step)!.loanName) }}
+              </button>
+            </template>
+
+            <template v-else-if="step.verb === 'pay' && step.amountCents !== undefined && singleRecipient(step)">
+              Pay
+              <strong class="step-amount">{{ shortMoney(step.amountCents) }}</strong>
+              to
+              <button
+                class="loan-link"
+                type="button"
+                @click="emit('inspectLoan', singleRecipient(step)!.loanId)"
+              >
+                {{ keepOrdinalTogether(singleRecipient(step)!.loanName) }}
+              </button>
+            </template>
+
+            <template v-else-if="step.verb === 'pay-off' && step.amountCents !== undefined">
+              <template v-if="singleRecipient(step)">
+                Pay off
+                <button
+                  class="loan-link"
+                  type="button"
+                  @click="emit('inspectLoan', singleRecipient(step)!.loanId)"
+                >
+                  {{ keepOrdinalTogether(singleRecipient(step)!.loanName) }}
                 </button>
-                <span class="split-amount">
-                  <strong>{{ money(recipient.amountCents) }}</strong>
-                  <span v-if="recipient.paidOff" class="pays-off-pill">Pays off</span>
-                </span>
-              </li>
-            </ul>
-            <p v-if="step.note" class="ledger-note">{{ step.note }}</p>
+                for
+                <strong class="step-amount">{{ shortMoney(step.amountCents) }}</strong>
+              </template>
+              <template v-else>
+                Pay off {{ step.scopeLabel }} for
+                <strong class="step-amount">{{ shortMoney(step.amountCents) }}</strong>
+              </template>
+            </template>
+
+            <template v-else-if="step.verb === 'split' && step.amountCents !== undefined && step.scopeLabel">
+              Split
+              <strong class="step-amount">{{ shortMoney(step.amountCents) }}</strong>
+              across {{ step.scopeLabel }}
+            </template>
+
+            <template v-else-if="step.verb === 'keep-paying' && step.amountCents !== undefined">
+              Keep paying
+              <strong class="step-amount">{{ shortMoney(step.amountCents) }}<small v-if="step.amountPerMonth">/mo</small></strong>
+            </template>
+
+            <template v-else>
+              {{ step.headline }}
+            </template>
+          </p>
+
+          <ul v-if="step.recipients.length > 1" class="split-list">
+            <li v-for="recipient in step.recipients" :key="recipient.loanId">
+              <button
+                class="loan-link"
+                type="button"
+                @click="emit('inspectLoan', recipient.loanId)"
+              >
+                {{ keepOrdinalTogether(recipient.loanName) }}
+              </button>
+              <span class="split-value">
+                <strong>{{ shortMoney(recipient.amountCents) }}</strong>
+                <span v-if="recipient.paidOff" class="pays-off-pill">Pays off</span>
+              </span>
+            </li>
+          </ul>
+
+          <div v-if="step.breakdown" class="step-parts">
+            <template v-if="step.breakdown.extraCents > 0">
+              <span>{{ shortMoney(step.breakdown.extraCents) }} extra</span>
+              <b aria-hidden="true">+</b>
+            </template>
+            <span>
+              {{ shortMoney(step.breakdown.rolloverCents) }} from
+              <button
+                v-if="step.breakdown.sourceLoanId && step.breakdown.sourceLoanName"
+                class="loan-link"
+                type="button"
+                @click="emit('inspectLoan', step.breakdown.sourceLoanId)"
+              >{{ keepOrdinalTogether(step.breakdown.sourceLoanName) }}</button>
+              <template v-else>freed minimums</template>
+            </span>
           </div>
-        </div>
-      </template>
-    </div>
-
-    <p v-for="note in model.notes" :key="note" class="plan-note">{{ note }}</p>
-    <p v-if="model.tieNote" class="plan-note">{{ model.tieNote }}</p>
-    <p v-if="model.tradeoffNote" class="plan-note tradeoff">{{ model.tradeoffNote }}</p>
-
-    <div class="plan-meta" data-testid="payment-plan-meta">
-      <template v-if="isPaidOffToday">
-        <span>Remaining balance</span>
-        <strong>$0.00</strong>
-      </template>
-      <template v-else-if="nextScheduledPayment !== null">
-        <span>Next scheduled payment · {{ formatDate(nextScheduledPayment.date) }}</span>
-        <strong>{{ money(nextScheduledPayment.amountCents) }}</strong>
-      </template>
+        </li>
+      </ol>
     </div>
   </section>
 </template>
 
 <style scoped>
 .payment-plan-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 1.25rem;
+  --frame: 2px;
+  --outer-radius: 1.25rem;
+  --inner-radius: calc(var(--outer-radius) - var(--frame));
+  background: var(--savings-text);
+  border-radius: var(--outer-radius);
+  padding: 0 var(--frame) var(--frame);
   box-shadow: var(--shadow-sm);
-  padding: var(--space-3) var(--space-4) var(--space-4);
   font-variant-numeric: tabular-nums;
   min-width: 0;
+  overflow: hidden;
 }
 
 .payment-plan-card.is-updating {
@@ -140,169 +265,246 @@ const isPaidOffToday = computed(() =>
   transition: opacity 120ms ease;
 }
 
-.plan-head {
+.plan-lip {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  min-height: 2.25rem;
-  margin-bottom: var(--space-1);
+  min-height: 2.875rem;
+  padding: 0.375rem 0.25rem 0.375rem 0.875rem;
+  color: var(--highlight-text);
 }
 
-.plan-head h2 {
+.plan-lip :focus-visible {
+  outline: 3px solid var(--focus-on-dark);
+  outline-offset: 2px;
+}
+
+.plan-lip h2 {
   margin: 0;
-  font-size: 1.125rem;
-  line-height: 1.5rem;
+  font-size: 0.96875rem;
+  line-height: 1.375rem;
   font-weight: 700;
-  letter-spacing: -0.025em;
-  color: var(--text);
+  letter-spacing: -0.02em;
+  color: var(--highlight-text);
 }
 
+/* Concentric 14px pill (20px outer radius - 6px inset) with 44px+ hit target via ::after */
 .why-trigger {
-  min-height: var(--size-touch-target);
-  margin: -0.25rem -0.25rem -0.25rem 0;
-  padding: 0 var(--space-2);
+  position: relative;
+  min-height: 2.125rem;
+  padding: 0 0.625rem;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 0.875rem;
   background: transparent;
-  color: var(--savings-text);
-  font-size: var(--font-sm);
+  color: var(--savings-surface);
+  font-size: 0.84375rem;
   font-weight: 700;
+  line-height: 1;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  justify-content: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.why-trigger::after {
+  content: '';
+  position: absolute;
+  inset: -0.375rem -0.25rem;
+}
+
+.why-chevron {
+  font-size: 1.15rem;
+  line-height: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .why-trigger:hover {
+    background: rgba(255, 255, 255, 0.16);
+    color: var(--highlight-text);
+  }
+}
+
+.plan-body {
+  background: var(--surface);
+  border-radius: var(--inner-radius);
+  overflow: hidden;
+}
+
+.plan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plan-step {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.plan-step + .plan-step {
+  border-top: 1px solid var(--border);
+  background: #fafafa;
+}
+
+.step-when {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  min-height: 1.25rem;
+  color: var(--savings-text);
+  font-size: var(--font-xs);
+  line-height: 1rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+}
+
+.step-when.is-muted {
+  color: var(--text-secondary);
+}
+
+.step-when svg {
+  flex-shrink: 0;
+}
+
+.step-date {
+  margin-left: auto;
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: none;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 
-.why-trigger:hover {
+.pays-off-pill {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
   background: var(--savings-surface);
+  color: var(--savings-text);
+  font-size: 0.71875rem;
+  line-height: 1rem;
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
-.plan-ledger {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.ledger-row {
-  display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr);
-  gap: var(--space-2);
-  align-items: baseline;
-  padding: var(--space-2) 0;
-}
-
-.ledger-row + .ledger-row {
-  box-shadow: inset 0 1px #f0f0f0;
-}
-
-.ledger-when {
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  color: var(--text-secondary);
-  font-weight: 500;
-}
-
-.ledger-move {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.ledger-headline {
+.step-line {
   margin: 0;
-  font-size: 0.9375rem;
-  line-height: 1.25rem;
-  font-weight: 600;
+  font-size: var(--font-md);
+  line-height: 1.5rem;
+  font-weight: 500;
   letter-spacing: -0.015em;
   color: var(--text);
   overflow-wrap: break-word;
 }
 
-.ledger-note {
-  margin: 0;
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  color: var(--text-secondary);
+.step-amount {
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  white-space: nowrap;
+  color: var(--text);
 }
 
-.pays-off-pill {
-  display: inline-flex;
-  align-items: center;
-  margin-left: var(--space-1);
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-full);
-  background: var(--savings-surface);
-  color: var(--savings-text);
-  font-size: var(--font-xs);
-  font-weight: 650;
-  vertical-align: middle;
-}
-
-.split-list {
-  list-style: none;
-  margin: var(--space-1) 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.split-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
+.step-amount small {
   font-size: var(--font-sm);
+  font-weight: 700;
+  letter-spacing: 0;
 }
 
 .loan-link {
   border: 0;
-  padding: 0;
+  padding: 0.625rem 0;
+  margin: -0.625rem 0;
+  min-height: var(--size-touch-target);
   background: transparent;
   color: var(--text-link);
+  font: inherit;
   font-weight: 600;
   text-align: left;
-  min-height: 1.75rem;
-}
-
-.loan-link:hover {
   text-decoration: underline;
-  text-underline-offset: 0.2em;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 0.25em;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
 }
 
-.split-amount {
+@media (hover: hover) and (pointer: fine) {
+  .loan-link:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+.split-list {
+  list-style: none;
+  margin: var(--space-1) 0 calc(-1 * var(--space-1));
+  padding: 0;
+}
+
+.split-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: var(--space-3);
+  border-top: 1px solid var(--border);
+  padding: var(--space-1) 0;
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+}
+
+.split-list .loan-link {
+  padding: 0.625rem 0;
+  margin: calc(-1 * var(--space-1)) 0;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+}
+
+.split-value {
+  display: grid;
+  justify-items: end;
+  gap: 3px;
   white-space: nowrap;
 }
 
-.plan-note {
-  margin: var(--space-2) 0 0;
-  font-size: 0.8125rem;
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-.plan-note.tradeoff {
+.split-value strong {
+  font-weight: 700;
   color: var(--text);
 }
 
-.plan-meta {
-  margin-top: var(--space-2);
-  padding-top: var(--space-3);
-  box-shadow: inset 0 1px var(--border);
+.split-value .pays-off-pill {
+  margin-left: 0;
+  padding: 1px 7px;
+  font-size: 0.6875rem;
+}
+
+.step-parts {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  font-size: var(--font-sm);
+  flex-wrap: wrap;
+  gap: 0.4375rem;
+  margin-top: 2px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+  font-size: 0.84375rem;
+  line-height: 1.25rem;
+  font-weight: 600;
   color: var(--text-secondary);
 }
 
-.plan-meta strong {
-  color: var(--text);
-  font-weight: 700;
+.step-parts b {
+  color: var(--savings-text);
+  font-weight: 800;
 }
 </style>
