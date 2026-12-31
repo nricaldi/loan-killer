@@ -72,7 +72,6 @@ const clampedOverrideAnchorDate = ref<string | null>(null)
 const balancesConfirmed = ref(false)
 const confirmingRemoval = ref(false)
 const form = ref<HTMLFormElement | null>(null)
-const savedSnapshot = ref<string | null>(props.initialLoan ? JSON.stringify(values) : null)
 
 // Keep untouched nextPaymentDate fresh if the editor stays open across midnight.
 watch(effectiveToday, (nextToday) => {
@@ -93,11 +92,6 @@ watch(useClampedDay, (checked) => {
     }
   }
 })
-
-const hasChanges = computed(() =>
-  savedSnapshot.value !== null
-  && (savedSnapshot.value !== JSON.stringify(values) || balancesConfirmed.value || useClampedDay.value),
-)
 
 const displayedDay = computed(() => parseDate(values.nextPaymentDate)?.getUTCDate() ?? null)
 const isClampedDueDay = computed(() =>
@@ -270,12 +264,10 @@ async function submit(addAnother = false) {
     dateEdited.value = false
     useClampedDay.value = false
     balancesConfirmed.value = false
-    savedSnapshot.value = null
     await nextTick()
     form.value?.querySelector<HTMLInputElement>('#loan-name')?.focus()
     return
   }
-  savedSnapshot.value = JSON.stringify(values)
   balancesConfirmed.value = false
   useClampedDay.value = false
   emit('submit', loanToSave, false)
@@ -445,10 +437,9 @@ async function cancelRemoval() {
               required
               :class="{ 'payment-warning': minimumWarning }"
               :aria-invalid="!!errors.monthlyPayment"
-              :aria-describedby="errors.monthlyPayment ? 'payment-error' : minimumWarning ? 'payment-warning' : 'minimum-help'"
+              :aria-describedby="errors.monthlyPayment ? 'payment-error' : minimumWarning ? 'payment-warning' : undefined"
             />
           </div>
-          <p id="minimum-help" class="field-hint">Use your servicer’s required amount. Put voluntary extra in Plan.</p>
           <p v-if="errors.monthlyPayment" id="payment-error" class="field-error">{{ errors.monthlyPayment }}</p>
 
           <div v-if="noMinimumOpen" class="no-minimum-drawer" data-testid="no-minimum-drawer">
@@ -556,7 +547,6 @@ async function cancelRemoval() {
       </div>
 
       <p v-if="Object.keys(errors).length" class="form-message field-error" role="alert">Check the highlighted fields to calculate your estimate.</p>
-      <p v-else-if="hasChanges" class="form-message" role="status">You have changes. Update to refresh your estimate.</p>
       <div class="form-actions">
         <button class="primary-button" type="submit">{{ initialLoan ? 'Update loan' : 'Add loan' }} <span aria-hidden="true">→</span></button>
         <button v-if="!initialLoan" class="secondary-button" type="button" @click="submit(true)">Save &amp; add another</button>

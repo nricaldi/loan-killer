@@ -227,4 +227,28 @@ describe('LoanForm', () => {
     expect(editSub.get<HTMLInputElement>('[data-testid="loan-type-unsubsidized"]').element.checked).toBe(false)
     editSub.unmount()
   })
+
+  it('omits monthly minimum helper text and dirty-state notice while keeping actionable warnings and errors', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2025, 1, 15, 12, 0))
+    const wrapper = mount(LoanForm, {
+      props: { initialLoan: staleLoan, currentDate: '2025-02-15' },
+    })
+
+    expect(wrapper.find('#minimum-help').exists()).toBe(false)
+    expect(wrapper.get('#monthly-payment').attributes('aria-describedby')).toBeUndefined()
+
+    await wrapper.get('#monthly-payment').setValue('250')
+    expect(wrapper.text()).not.toContain('You have changes.')
+
+    await wrapper.get('#monthly-payment').setValue('10')
+    expect(wrapper.find('#payment-warning').exists()).toBe(true)
+    expect(wrapper.get('#monthly-payment').attributes('aria-describedby')).toBe('payment-warning')
+
+    await wrapper.get('#monthly-payment').setValue('bad')
+    await wrapper.get('form').trigger('submit')
+    expect(wrapper.find('#payment-error').exists()).toBe(true)
+    expect(wrapper.get('#monthly-payment').attributes('aria-describedby')).toBe('payment-error')
+    wrapper.unmount()
+  })
 })

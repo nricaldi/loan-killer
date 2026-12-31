@@ -223,11 +223,9 @@ describe('loan management', () => {
     await enterLoan()
     await editLoan()
     await wrapper.get('#monthly-payment').setValue('1000')
-    expect(wrapper.text()).toContain('You have changes.')
     expect(wrapper.get('#plan-heading').text()).toBe('May 2025')
     await wrapper.get('form').trigger('submit')
     expect(wrapper.get('#plan-heading').text()).toBe('Mar 2025')
-    expect(wrapper.text()).not.toContain('You have changes.')
   })
 
   it('prevents invalid edits from replacing a valid estimate', async () => {
