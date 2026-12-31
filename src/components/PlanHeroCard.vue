@@ -317,8 +317,12 @@ async function closeBreakdown() {
   font-variant-numeric: tabular-nums;
 }
 
-.plan-hero :focus-visible {
-  outline: 3px solid var(--focus-on-dark);
+.plan-hero > :not(dialog) {
+  --focus: var(--focus-on-dark);
+}
+
+.plan-hero > :not(dialog):focus-visible,
+.plan-hero > :not(dialog) :focus-visible {
   outline-offset: 2px;
 }
 

@@ -168,6 +168,28 @@ describe('loan modal', () => {
     expect(wrapper.get('[data-testid="hero-total-repay"]').text()).toBe('$2,025.00')
     expect(wrapper.findAll('[data-loan-id]')).toHaveLength(1)
   })
+
+  it('tracks pointer vs keyboard focus modality across modal taps, text entry, and keyboard navigation', async () => {
+    const addBtn = wrapper.get<HTMLButtonElement>('.add-button')
+    document.dispatchEvent(new Event('touchstart'))
+    await addBtn.trigger('click')
+    expect(document.documentElement.dataset.modality).toBe('pointer')
+
+    // Pressing Enter inside a text input must not flip touch modality to keyboard
+    const nameInput = wrapper.get('#loan-name')
+    await nameInput.trigger('keydown', { key: 'Enter' })
+    expect(document.documentElement.dataset.modality).toBe('pointer')
+
+    // Tapping close restores focus while keeping pointer modality so mobile shows no stuck ring
+    document.dispatchEvent(new Event('pointerdown'))
+    await wrapper.get('.close-button').trigger('click')
+    expect(document.activeElement).toBe(addBtn.element)
+    expect(document.documentElement.dataset.modality).toBe('pointer')
+
+    // Keyboard Tab immediately restores keyboard modality
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    expect(document.documentElement.dataset.modality).toBe('keyboard')
+  })
 })
 
 describe('loan management', () => {

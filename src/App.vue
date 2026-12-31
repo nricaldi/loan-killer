@@ -13,6 +13,7 @@ import PayoffTimelineDialog from './components/PayoffTimelineDialog.vue'
 import PlanAccordion from './components/PlanAccordion.vue'
 import PlanHeroCard from './components/PlanHeroCard.vue'
 import StrategySheetDialog from './components/StrategySheetDialog.vue'
+import { useFocusModality } from './composables/useFocusModality'
 import { useLoanStorage } from './composables/useLoanStorage'
 import { usePaymentSimulator } from './composables/usePaymentSimulator'
 import { summarizePortfolioFreshness } from './domain/balanceFreshness'
@@ -35,6 +36,7 @@ import {
   SHARE_HASH_PREFIX,
 } from './storage/loanTransfer'
 
+useFocusModality()
 const { loans: savedLoans, issue: storageIssue, requiresReplacement, setLoans, retrySaving, replaceSavedCopy } = useLoanStorage()
 const currentDate = ref(today())
 const loans = computed(() => savedLoans.value.map(loan => currentLoan(loan, currentDate.value)))
