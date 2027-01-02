@@ -8,7 +8,6 @@ import { projectPortfolio, type LoanRecord, type PortfolioProjection } from '../
 import type { RecurringExtraEvent } from '../domain/recurringPayments'
 import {
   createSimulatorState,
-  formatCentsForDraft,
   goalAnchorDate,
   isPlanActive,
   monthDistance,
@@ -131,6 +130,7 @@ export function usePaymentSimulator(
   const preferences = computed(() => state.value.intent.preferences)
   const preferenceNotice = computed(() => state.value.preferenceNotice)
   const goalDeltaNotice = computed(() => state.value.goalDeltaNotice)
+  const generation = computed(() => state.value.generation)
 
   const userOneTimeCents = computed(() => state.value.intent.userOneTimeCents)
   const userMonthlyCents = computed(() => state.value.intent.userMonthlyCents)
@@ -246,7 +246,7 @@ export function usePaymentSimulator(
       || isPlanActive(effectiveOneTimeCents.value, effectiveMonthlyCents.value, eff, currentLoans.length)
   })
 
-  // Published verified goal (kept coherent with settled instructions while recalculating)
+  // Published verified goal stays coherent with settled instructions while a new calculation runs.
   const publishedGoal = computed<PlanGoal>(() => state.value.verified?.intent.goal ?? state.value.intent.goal)
 
   const actionPlan = computed(() => buildActionPlan({
@@ -275,39 +275,6 @@ export function usePaymentSimulator(
     return undefined
   })
 
-  // Temporary compatibility computeds for App.vue/PlanAccordion.vue (removed in next commit)
-  const cards = computed(() => [
-    {
-      id: 1,
-      kind: 'one-time' as const,
-      amount: state.value.drafts.oneTime.error
-        ? state.value.drafts.oneTime.raw
-        : formatCentsForDraft(state.value.intent.userOneTimeCents),
-      enabled: true,
-    },
-    {
-      id: 2,
-      kind: 'monthly' as const,
-      amount: state.value.drafts.monthly.error
-        ? state.value.drafts.monthly.raw
-        : formatCentsForDraft(effectiveMonthlyCents.value),
-      enabled: true,
-    },
-  ])
-  const goalMonth = computed(() => {
-    const g = state.value.intent.goal
-    if (g.kind === 'by-month') return g.month
-    if (g.kind === 'today') return state.value.anchorDate.slice(0, 7)
-    return ''
-  })
-  const displayedGoalMonth = computed(() => goalMonth.value || currentProjectedPayoffMonth.value)
-  const goalBusy = computed(() => isCalculating.value && state.value.calculation.status === 'calculating' && state.value.calculation.stage === 'goal')
-  const goalStatus = computed(() => goalFailure.value?.message ?? '')
-  const hasFullPayoffQuote = computed(() => fullPayoff.value !== null)
-  const isUpdating = isCalculating
-  const noGoalPayoffMonth = baselinePayoffMonth
-  const noGoalPending = computed(() => false)
-
   function editOneTime(value: string, source: ExtraChangeSource) {
     dispatch({ type: 'OneTimeEdited', value, source })
   }
@@ -324,11 +291,8 @@ export function usePaymentSimulator(
     dispatch({ type: 'AdoptSolvedMonthly' })
   }
 
-  function setGoal(nextGoal: Exclude<PlanGoal, { kind: 'none' }> | string) {
-    const normalized: Exclude<PlanGoal, { kind: 'none' }> = typeof nextGoal === 'string'
-      ? { kind: 'by-month', month: nextGoal }
-      : nextGoal
-    dispatch({ type: 'GoalRequested', goal: normalized })
+  function setGoal(nextGoal: Exclude<PlanGoal, { kind: 'none' }>) {
+    dispatch({ type: 'GoalRequested', goal: nextGoal })
   }
 
   function clearGoal() {
@@ -353,15 +317,6 @@ export function usePaymentSimulator(
     dispatch({ type: 'LoansUpdated', loans: loans(), replacePortfolio: true })
   }
 
-  function updateAmount(cardId: number, value: string, source: ExtraChangeSource) {
-    if (cardId === 1) editOneTime(value, source)
-    else editMonthly(value, source)
-  }
-
-  function stopMotion() {
-    flushComparison()
-  }
-
   function resetExtras() {
     dispatch({ type: 'Reset' })
   }
@@ -379,6 +334,7 @@ export function usePaymentSimulator(
     preferences,
     preferenceNotice,
     goalDeltaNotice,
+    generation,
     userOneTimeCents,
     userMonthlyCents,
     effectiveOneTimeCents,
@@ -411,17 +367,6 @@ export function usePaymentSimulator(
     planIsActive,
     actionPlan,
     chartStaleReason,
-    // Compatibility props until Commit 3 UI upgrade
-    cards,
-    goalMonth,
-    displayedGoalMonth,
-    goalBusy,
-    goalStatus,
-    hasFullPayoffQuote,
-    isUpdating,
-    noGoalPayoffMonth,
-    noGoalPending,
-    // Actions
     editOneTime,
     editMonthly,
     clearRow,
@@ -432,8 +377,6 @@ export function usePaymentSimulator(
     flushComparison,
     notifyDateRollover,
     notifyPortfolioReplaced,
-    updateAmount,
-    stopMotion,
     resetExtras,
     dispose,
   }

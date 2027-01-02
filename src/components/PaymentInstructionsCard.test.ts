@@ -141,16 +141,24 @@ describe('PaymentInstructionsCard', () => {
     expect(card.attributes('aria-busy')).toBe('true')
   })
 
-  it('supports a dynamic goal header and accessible info trigger', () => {
+  it('supports a dynamic goal header, updating pill, surplus banner, and tradeoff notes', () => {
     const wrapper = mount(PaymentInstructionsCard, {
       props: {
-        model: makeModel(),
+        model: makeModel({
+          kind: 'full-payoff',
+          updating: true,
+          subline: 'Only $1,525.00 of your $2,000.00 is needed',
+          tradeoffNote: 'Matches the lowest projected interest and payoff date.',
+        }),
         canOpenWhy: true,
         goalTitle: 'To pay off by Oct 2032',
       },
     })
 
     expect(wrapper.get('#payment-plan-heading').text()).toBe('To pay off by Oct 2032')
+    expect(wrapper.get('[data-testid="payment-plan-updating"]').text()).toBe('Updating…')
+    expect(wrapper.get('[data-testid="payment-plan-surplus"]').text()).toContain('Only $1,525.00 of your $2,000.00 is needed')
+    expect(wrapper.get('[data-testid="payment-plan-tradeoff"]').text()).toContain('Matches the lowest projected interest')
     expect(wrapper.get('[data-testid="payment-plan-why-trigger"]').attributes('aria-label')).toBe('Why this payment plan?')
   })
 })

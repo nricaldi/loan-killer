@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { addMonths, parseDate } from '../domain/dates'
-import { parseExtraAmount, type ExtraChangeSource } from '../domain/simulatorState'
+import type {
+  ExtraChangeSource,
+  GoalFailure,
+  PlanDrafts,
+  PlanGoal,
+  SavingCardKind,
+} from '../domain/simulatorState'
 import {
   buildSliderSteps,
   centsToSliderFraction,
@@ -17,41 +23,55 @@ const SHORT_MONTHS = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ] as const
 
-const ONCE_PRESETS = [10_000, 30_000, 50_000] as const // $100, $300, $500
-const MONTH_PRESETS = [2_500, 5_000, 10_000] as const // $25, $50, $100
+const ONCE_PRESETS = [10_000, 30_000, 50_000] as const
+const MONTH_PRESETS = [2_500, 5_000, 10_000] as const
 
 const props = withDefaults(defineProps<{
-  cards: { id: number; kind: 'monthly' | 'one-time'; amount: string; enabled: boolean }[]
+  userOneTimeCents: number
+  userMonthlyCents: number
+  effectiveMonthlyCents: number
+  solvedMonthlyCents: number | null
+  goal: PlanGoal
+  goalPayoffDate?: string | null
+  goalFailure?: GoalFailure | null
+  drafts: PlanDrafts
+  isCoveredBudget?: boolean
+  fullPayoffTotalCents?: number | null
   disabled: boolean
   balanceCents: number
   minimumCents: number
-  goalMonth: string
-  displayedGoalMonth: string
-  noGoalPayoffMonth: string
   goalAnchor: string
   goalMaxMonths: number
-  goalBusy: boolean
-  goalStatus: string
+  currentProjectedPayoffMonth: string
+  isCalculating: boolean
   goalDisabled: boolean
-  hasFullPayoffQuote: boolean
-  hasValidPlan?: boolean
+  hasValidPlan: boolean
   errors: { amount?: string; monthly?: string; general?: string }
   preferenceNotice?: string
+  goalDeltaNotice?: string
 }>(), {
-  hasValidPlan: false,
+  goalPayoffDate: null,
+  goalFailure: null,
+  isCoveredBudget: false,
+  fullPayoffTotalCents: null,
   preferenceNotice: '',
+  goalDeltaNotice: '',
 })
 
 const emit = defineEmits<{
-  amount: [id: number, value: string, source: ExtraChangeSource]
-  commit: []
-  goal: [month: string]
+  editOneTime: [value: string, source: ExtraChangeSource]
+  editMonthly: [value: string, source: ExtraChangeSource]
+  clearRow: [field: SavingCardKind]
+  adoptSolvedMonthly: []
+  setGoal: [goal: Exclude<PlanGoal, { kind: 'none' }>]
   clearGoal: []
+  commit: []
   open: []
   reveal: []
 }>()
 
 const openRow = ref<AccordionRowKey | ''>('')
+const rowTouched = ref(false)
 const focusedInput = ref<'once' | 'month' | null>(null)
 const draftInputs = ref<{ once: string; month: string }>({ once: '', month: '' })
 const activeDrag = ref<{ mode: AccordionRowKey; index: number } | null>(null)
@@ -60,20 +80,9 @@ let windowReleaseAttached = false
 let lastCommittedSlider: { mode: AccordionRowKey; index: number } | null = null
 let pendingKeyboardSlider: { mode: 'once' | 'month'; index: number } | null = null
 
-const onceCard = computed(() => props.cards.find(c => c.kind === 'one-time')!)
-const monthCard = computed(() => props.cards.find(c => c.kind === 'monthly')!)
-
-const onceCents = computed(() => parseExtraAmount(onceCard.value.amount))
-const monthCents = computed(() => parseExtraAmount(monthCard.value.amount))
-
-const validOnceCents = computed(() => onceCents.value ?? 0)
-const validMonthCents = computed(() => monthCents.value ?? 0)
-
-// A date goal is only "active" if it actually changes the plan (full payoff today or needs >$0/mo extra)
-const hasActiveGoal = computed(() =>
-  Boolean(props.goalMonth)
-  && (props.goalBusy || props.hasFullPayoffQuote || validMonthCents.value > 0),
-)
+const isTodayGoal = computed(() => props.goal.kind === 'today')
+const isByMonthGoal = computed(() => props.goal.kind === 'by-month')
+const hasActiveGoal = computed(() => props.goal.kind !== 'none')
 
 const onceSteps = computed(() =>
   buildSliderSteps(sliderMaxCents('one-time', props.balanceCents, props.minimumCents)),
@@ -94,7 +103,10 @@ function formatMonthLabel(ym: string): string {
   return `${SHORT_MONTHS[monthIdx] ?? ''} ${year}`
 }
 
-// Goal month range bounded to anchorMonth .. effectiveMaxMonth
+// Goal slider positions:
+//   0 = explicit "Today" ({ kind: 'today' })
+//   1 = anchorMonth ({ kind: 'by-month', month: anchorMonth })
+//   1 + k = addMonths(goalAnchor, k) up to 1 + goalMaxMonths
 const anchorMonth = computed(() => props.goalAnchor.slice(0, 7))
 
 function monthIndexFromAnchor(ym: string): number {
@@ -103,31 +115,92 @@ function monthIndexFromAnchor(ym: string): number {
     + Number(ym.slice(5, 7)) - Number(anchorMonth.value.slice(5, 7))
 }
 
-function monthAtAnchorOffset(offset: number): string {
-  return addMonths(props.goalAnchor, offset).slice(0, 7)
+function monthAtAnchorOffset(monthOffset: number): string {
+  return addMonths(props.goalAnchor, monthOffset).slice(0, 7)
 }
 
-const effectiveGoalMaxOffset = computed(() => {
-  if (props.noGoalPayoffMonth && parseDate(`${props.noGoalPayoffMonth}-01`)) {
-    const noGoalOffset = monthIndexFromAnchor(props.noGoalPayoffMonth)
-    if (noGoalOffset >= 0) return Math.min(props.goalMaxMonths, noGoalOffset)
+const maxSliderPos = computed(() => 1 + Math.max(0, props.goalMaxMonths))
+const maxCalendarMonth = computed(() => monthAtAnchorOffset(Math.max(0, props.goalMaxMonths)))
+
+const currentGoalSliderPos = computed(() => {
+  if (props.goal.kind === 'today') return 0
+  if (props.goal.kind === 'by-month') {
+    const idx = monthIndexFromAnchor(props.goal.month)
+    return Math.max(1, Math.min(maxSliderPos.value, 1 + idx))
   }
-  return props.goalMaxMonths
+  // No active goal: initialize thumb at current projected payoff without creating a goal.
+  const proj = props.currentProjectedPayoffMonth
+  if (proj && parseDate(`${proj}-01`)) {
+    const idx = monthIndexFromAnchor(proj)
+    if (idx >= 0) return Math.max(1, Math.min(maxSliderPos.value, 1 + idx))
+  }
+  return maxSliderPos.value
 })
 
-const effectiveMaxMonth = computed(() => monthAtAnchorOffset(effectiveGoalMaxOffset.value))
-
-const currentGoalMonth = computed(() => {
-  const candidate = props.displayedGoalMonth || effectiveMaxMonth.value
-  if (!candidate || !parseDate(`${candidate}-01`)) return effectiveMaxMonth.value
-  if (candidate < anchorMonth.value) return anchorMonth.value
-  if (candidate > effectiveMaxMonth.value) return effectiveMaxMonth.value
-  return candidate
+const displayedGoalPos = computed(() => {
+  if (activeDrag.value?.mode === 'goal') {
+    return Math.max(0, Math.min(maxSliderPos.value, activeDrag.value.index))
+  }
+  return currentGoalSliderPos.value
 })
 
-const currentGoalOffset = computed(() =>
-  Math.max(0, Math.min(effectiveGoalMaxOffset.value, monthIndexFromAnchor(currentGoalMonth.value))),
+const displayedGoalIsToday = computed(() => displayedGoalPos.value === 0)
+
+const displayedGoalMonthValue = computed(() => {
+  if (displayedGoalPos.value <= 0) return anchorMonth.value
+  return monthAtAnchorOffset(displayedGoalPos.value - 1)
+})
+
+const currentGoalYear = computed(() => Number(displayedGoalMonthValue.value.slice(0, 4)))
+const currentGoalMonthSelectValue = computed(() =>
+  displayedGoalIsToday.value ? 'today' : String(Number(displayedGoalMonthValue.value.slice(5, 7))),
 )
+
+const minGoalYear = computed(() => Number(anchorMonth.value.slice(0, 4)))
+const maxGoalYear = computed(() => Number(maxCalendarMonth.value.slice(0, 4)))
+
+const availableYears = computed(() => {
+  const list: number[] = []
+  for (let y = minGoalYear.value; y <= maxGoalYear.value; y++) list.push(y)
+  return list
+})
+
+function monthBoundsForYear(year: number): { min: number; max: number } {
+  const min = year === minGoalYear.value ? Number(anchorMonth.value.slice(5, 7)) : 1
+  const max = year === maxGoalYear.value ? Number(maxCalendarMonth.value.slice(5, 7)) : 12
+  return { min, max }
+}
+
+const availableMonths = computed(() => {
+  const { min, max } = monthBoundsForYear(currentGoalYear.value)
+  const list: Array<{ value: string; label: string }> = []
+  if (currentGoalYear.value === minGoalYear.value) {
+    list.push({ value: 'today', label: 'Today' })
+  }
+  for (let m = min; m <= max; m++) {
+    list.push({ value: String(m), label: SHORT_MONTHS[m - 1]! })
+  }
+  return list
+})
+
+const activeMonthlyDisplayCents = computed(() => {
+  if (isTodayGoal.value) return props.userMonthlyCents
+  if (props.isCoveredBudget) return props.userMonthlyCents
+  if (isByMonthGoal.value) return props.effectiveMonthlyCents
+  return props.userMonthlyCents
+})
+
+const onceSliderIndex = computed(() => {
+  const steps = onceSteps.value
+  const frac = centsToSliderFraction(props.userOneTimeCents, steps)
+  return Math.round(frac * Math.max(0, steps.length - 1))
+})
+
+const monthSliderIndex = computed(() => {
+  const steps = monthSteps.value
+  const frac = centsToSliderFraction(activeMonthlyDisplayCents.value, steps)
+  return Math.round(frac * Math.max(0, steps.length - 1))
+})
 
 const displayedOnceIndex = computed(() => {
   if (activeDrag.value?.mode === 'once') {
@@ -143,97 +216,18 @@ const displayedMonthIndex = computed(() => {
   return monthSliderIndex.value
 })
 
-const displayedGoalOffset = computed(() => {
-  if (activeDrag.value?.mode === 'goal') {
-    return Math.max(0, Math.min(effectiveGoalMaxOffset.value, activeDrag.value.index))
-  }
-  return currentGoalOffset.value
-})
-
 const displayedOnceCents = computed(() => {
   if (activeDrag.value?.mode === 'once') {
     return onceSteps.value[displayedOnceIndex.value] ?? 0
   }
-  return validOnceCents.value
+  return props.userOneTimeCents
 })
 
 const displayedMonthCents = computed(() => {
   if (activeDrag.value?.mode === 'month') {
     return monthSteps.value[displayedMonthIndex.value] ?? 0
   }
-  return validMonthCents.value
-})
-
-const displayedGoalMonthValue = computed(() => {
-  if (activeDrag.value?.mode === 'goal') {
-    return monthAtAnchorOffset(displayedGoalOffset.value)
-  }
-  return currentGoalMonth.value
-})
-
-const isDraggingMonth = computed(() => activeDrag.value?.mode === 'month')
-
-const currentGoalYear = computed(() => Number(displayedGoalMonthValue.value.slice(0, 4)))
-const currentGoalMonthNum = computed(() => Number(displayedGoalMonthValue.value.slice(5, 7)))
-
-const minGoalYear = computed(() => Number(anchorMonth.value.slice(0, 4)))
-const maxGoalYear = computed(() => Number(effectiveMaxMonth.value.slice(0, 4)))
-
-const availableYears = computed(() => {
-  const list: number[] = []
-  for (let y = minGoalYear.value; y <= maxGoalYear.value; y++) list.push(y)
-  return list
-})
-
-function monthBoundsForYear(year: number): { min: number; max: number } {
-  const min = year === minGoalYear.value ? Number(anchorMonth.value.slice(5, 7)) : 1
-  const max = year === maxGoalYear.value ? Number(effectiveMaxMonth.value.slice(5, 7)) : 12
-  return { min, max }
-}
-
-const availableMonths = computed(() => {
-  const { min, max } = monthBoundsForYear(currentGoalYear.value)
-  const list: { value: number; label: string }[] = []
-  for (let m = min; m <= max; m++) {
-    list.push({ value: m, label: SHORT_MONTHS[m - 1]! })
-  }
-  return list
-})
-
-// Pills
-const oncePill = computed(() => {
-  if (validOnceCents.value <= 0) return ''
-  return shortCurrency(validOnceCents.value)
-})
-
-const monthPill = computed(() => {
-  if (validMonthCents.value <= 0) return ''
-  return `+${shortCurrency(validMonthCents.value)}/mo`
-})
-
-const goalPill = computed(() => {
-  if (!hasActiveGoal.value) return ''
-  return formatMonthLabel(props.goalMonth)
-})
-
-const canSavePlan = computed(() =>
-  !props.disabled
-  && !props.goalBusy
-  && !props.errors.amount
-  && !props.errors.monthly
-  && props.hasValidPlan,
-)
-
-const onceSliderIndex = computed(() => {
-  const steps = onceSteps.value
-  const frac = centsToSliderFraction(validOnceCents.value, steps)
-  return Math.round(frac * Math.max(0, steps.length - 1))
-})
-
-const monthSliderIndex = computed(() => {
-  const steps = monthSteps.value
-  const frac = centsToSliderFraction(validMonthCents.value, steps)
-  return Math.round(frac * Math.max(0, steps.length - 1))
+  return activeMonthlyDisplayCents.value
 })
 
 const onceFraction = computed(() => {
@@ -247,46 +241,122 @@ const monthFraction = computed(() => {
 })
 
 const goalFraction = computed(() => {
-  const max = Math.max(1, effectiveGoalMaxOffset.value)
-  return displayedGoalOffset.value / max
+  const max = Math.max(1, maxSliderPos.value)
+  return displayedGoalPos.value / max
 })
+
+// Collapsed row pills
+const oncePill = computed<{ text: string; tone: 'active' | 'muted' | 'error' } | null>(() => {
+  if (props.errors.amount) return { text: 'Fix amount', tone: 'error' }
+  if (isTodayGoal.value) {
+    return props.userOneTimeCents > 0
+      ? { text: `${shortCurrency(props.userOneTimeCents)} · Paused`, tone: 'muted' }
+      : null
+  }
+  if (props.userOneTimeCents <= 0) return null
+  return { text: shortCurrency(props.userOneTimeCents), tone: 'active' }
+})
+
+const monthPill = computed<{ text: string; tone: 'active' | 'muted' | 'error' } | null>(() => {
+  if (props.errors.monthly) return { text: 'Fix amount', tone: 'error' }
+  if (isTodayGoal.value) {
+    return props.userMonthlyCents > 0
+      ? { text: `+${shortCurrency(props.userMonthlyCents)}/mo · Paused`, tone: 'muted' }
+      : null
+  }
+  if (props.isCoveredBudget) {
+    return { text: '$0 needed', tone: 'muted' }
+  }
+  if (isByMonthGoal.value) {
+    if (props.solvedMonthlyCents === 0) return { text: '$0 needed', tone: 'muted' }
+    if (props.effectiveMonthlyCents > 0) {
+      return { text: `+${shortCurrency(props.effectiveMonthlyCents)}/mo · from date`, tone: 'active' }
+    }
+    return null
+  }
+  if (props.userMonthlyCents <= 0) return null
+  return { text: `+${shortCurrency(props.userMonthlyCents)}/mo`, tone: 'active' }
+})
+
+const goalPill = computed<{ text: string; tone: 'active' | 'muted' | 'error' } | null>(() => {
+  if (props.goalFailure) return { text: 'Needs date', tone: 'error' }
+  if (props.goal.kind === 'today') return { text: 'Today', tone: 'active' }
+  if (props.goal.kind === 'by-month') {
+    return { text: formatMonthLabel(props.goal.month), tone: 'active' }
+  }
+  return null
+})
+
+const goalOnTrackText = computed(() => {
+  if (props.goal.kind !== 'by-month' || props.goalFailure || props.isCalculating) return ''
+  if (props.solvedMonthlyCents !== 0) return ''
+  if (props.isCoveredBudget) return 'Already on track · Today'
+  if (props.goalPayoffDate) return `Already on track · ${formatMonthLabel(props.goalPayoffDate.slice(0, 7))}`
+  return 'Already on track'
+})
+
+const goalRestoreHint = computed(() => {
+  if (!hasActiveGoal.value || props.userMonthlyCents <= 0) return ''
+  if (props.goal.kind === 'by-month' && props.userMonthlyCents === props.effectiveMonthlyCents) return ''
+  return `Back to ${shortCurrency(props.userMonthlyCents)}/mo`
+})
+
+const canAdoptSolvedMonthly = computed(() =>
+  isByMonthGoal.value
+  && !props.isCoveredBudget
+  && !props.goalFailure
+  && !props.isCalculating
+  && props.solvedMonthlyCents !== null
+  && props.solvedMonthlyCents > 0,
+)
+
+const isPresetSelectable = (preset: number) => !props.disabled && preset <= props.balanceCents
+
+function isPresetOn(mode: 'once' | 'month', preset: number): boolean {
+  if (!isPresetSelectable(preset)) return false
+  if (mode === 'once') return displayedOnceCents.value === preset
+  return displayedMonthCents.value === preset
+}
 
 function customDisplayValue(mode: 'once' | 'month'): string {
   if (focusedInput.value === mode) return draftInputs.value[mode]
-  if (activeDrag.value?.mode === mode) {
-    const draggedCents = mode === 'once' ? displayedOnceCents.value : displayedMonthCents.value
-    if (draggedCents <= 0) return ''
-    const presets = mode === 'once' ? ONCE_PRESETS : MONTH_PRESETS
-    if ((presets as readonly number[]).includes(draggedCents)) return ''
-    return shortCurrency(draggedCents)
-  }
-  const card = mode === 'once' ? onceCard.value : monthCard.value
-  const cents = mode === 'once' ? onceCents.value : monthCents.value
-  if (cents === null) return card.amount
+  const draft = mode === 'once' ? props.drafts.oneTime : props.drafts.monthly
+  if (draft.error) return draft.raw
+  const cents = mode === 'once' ? displayedOnceCents.value : displayedMonthCents.value
   if (cents <= 0) return ''
   const presets = mode === 'once' ? ONCE_PRESETS : MONTH_PRESETS
-  if ((presets as readonly number[]).includes(cents)) return ''
+  if ((presets as readonly number[]).includes(cents) && cents <= props.balanceCents) return ''
   return shortCurrency(cents)
 }
 
 function isCustomHighlighted(mode: 'once' | 'month'): boolean {
-  const cents = activeDrag.value?.mode === mode
-    ? (mode === 'once' ? displayedOnceCents.value : displayedMonthCents.value)
-    : (mode === 'once' ? onceCents.value : monthCents.value)
-  if (cents === null || cents <= 0) return false
+  const draft = mode === 'once' ? props.drafts.oneTime : props.drafts.monthly
+  if (draft.error) return false
+  const cents = mode === 'once' ? displayedOnceCents.value : displayedMonthCents.value
+  if (cents <= 0) return false
   const presets = mode === 'once' ? ONCE_PRESETS : MONTH_PRESETS
-  return !(presets as readonly number[]).includes(cents)
+  return !((presets as readonly number[]).includes(cents) && cents <= props.balanceCents)
 }
 
 function toggleRow(key: AccordionRowKey) {
-  if (props.disabled) return
+  if (props.disabled || (key === 'goal' && props.goalDisabled)) return
   finishDrag()
   if (openRow.value === key) {
     openRow.value = ''
+    rowTouched.value = false
     return
   }
   // Never inject default values when opening a form — start strictly from current state.
   openRow.value = key
+  rowTouched.value = false
+  emit('open')
+}
+
+function openRowDirectly(key: AccordionRowKey) {
+  if (props.disabled || (key === 'goal' && props.goalDisabled)) return
+  finishDrag()
+  openRow.value = key
+  rowTouched.value = false
   emit('open')
 }
 
@@ -301,18 +371,19 @@ function resetDragTracking() {
 function selectPreset(mode: 'once' | 'month', cents: number) {
   if (props.disabled) return
   resetDragTracking()
-  const card = mode === 'once' ? onceCard.value : monthCard.value
+  rowTouched.value = true
   const formatted = formatSliderCents(cents)
   draftInputs.value[mode] = ''
-  emit('amount', card.id, formatted, 'nudge')
+  if (mode === 'once') emit('editOneTime', formatted, 'nudge')
+  else emit('editMonthly', formatted, 'nudge')
 }
 
 function handleCustomFocus(mode: 'once' | 'month', event: FocusEvent) {
   resetDragTracking()
   focusedInput.value = mode
-  const cents = mode === 'once' ? onceCents.value : monthCents.value
-  const card = mode === 'once' ? onceCard.value : monthCard.value
-  draftInputs.value[mode] = cents === null ? card.amount : cents > 0 ? formatSliderCents(cents) : ''
+  const draft = mode === 'once' ? props.drafts.oneTime : props.drafts.monthly
+  const cents = mode === 'once' ? props.userOneTimeCents : activeMonthlyDisplayCents.value
+  draftInputs.value[mode] = draft.error ? draft.raw : cents > 0 ? formatSliderCents(cents) : ''
   const input = event.target as HTMLInputElement | null
   if (input) {
     requestAnimationFrame(() => input.select())
@@ -320,18 +391,21 @@ function handleCustomFocus(mode: 'once' | 'month', event: FocusEvent) {
 }
 
 function handleCustomInput(mode: 'once' | 'month', event: Event) {
+  rowTouched.value = true
   const raw = (event.target as HTMLInputElement).value
   draftInputs.value[mode] = raw
   const cleaned = raw.replace(/[$,\s]/g, '')
-  const card = mode === 'once' ? onceCard.value : monthCard.value
-  emit('amount', card.id, cleaned === '' ? '0' : cleaned, 'input')
+  const val = cleaned === '' ? '0' : cleaned
+  if (mode === 'once') emit('editOneTime', val, 'input')
+  else emit('editMonthly', val, 'input')
 }
 
 function handleCustomBlur(mode: 'once' | 'month') {
   focusedInput.value = null
-  const card = mode === 'once' ? onceCard.value : monthCard.value
   const cleaned = draftInputs.value[mode].replace(/[$,\s]/g, '')
-  emit('amount', card.id, cleaned === '' ? '0' : cleaned, 'blur')
+  const val = cleaned === '' ? '0' : cleaned
+  if (mode === 'once') emit('editOneTime', val, 'blur')
+  else emit('editMonthly', val, 'blur')
 }
 
 function attachWindowReleaseListeners() {
@@ -354,6 +428,7 @@ function detachWindowReleaseListeners() {
 
 function startPointerDrag(mode: AccordionRowKey) {
   if (props.disabled || (mode === 'goal' && props.goalDisabled)) return
+  if (mode === 'month' && props.isCoveredBudget) return
   if (pointerDragMode && pointerDragMode !== mode) {
     finishDrag()
   }
@@ -372,14 +447,16 @@ function sliderCentsForIndex(mode: 'once' | 'month', idx: number): number {
 function commitSliderValue(mode: AccordionRowKey, index: number) {
   lastCommittedSlider = { mode, index }
   pendingKeyboardSlider = null
+  rowTouched.value = true
   if (mode === 'goal') {
-    commitGoalOffset(index)
+    commitGoalPos(index)
     return
   }
   const cents = sliderCentsForIndex(mode, index)
-  const card = mode === 'once' ? onceCard.value : monthCard.value
   draftInputs.value[mode] = ''
-  emit('amount', card.id, formatSliderCents(cents), 'nudge')
+  const formatted = formatSliderCents(cents)
+  if (mode === 'once') emit('editOneTime', formatted, 'nudge')
+  else emit('editMonthly', formatted, 'nudge')
 }
 
 function handleSliderInput(mode: 'once' | 'month', event: Event) {
@@ -389,13 +466,14 @@ function handleSliderInput(mode: 'once' | 'month', event: Event) {
     activeDrag.value = { mode, index: idx }
     return
   }
-  // Keyboard or discrete input without an active pointer drag updates immediately (debounced).
+  rowTouched.value = true
   lastCommittedSlider = null
   pendingKeyboardSlider = { mode, index: idx }
   const cents = sliderCentsForIndex(mode, idx)
-  const card = mode === 'once' ? onceCard.value : monthCard.value
   draftInputs.value[mode] = ''
-  emit('amount', card.id, formatSliderCents(cents), 'input')
+  const formatted = formatSliderCents(cents)
+  if (mode === 'once') emit('editOneTime', formatted, 'input')
+  else emit('editMonthly', formatted, 'input')
 }
 
 function handleSliderChange(mode: AccordionRowKey, event: Event) {
@@ -434,90 +512,125 @@ function finishDrag() {
   commitSliderValue(drag.mode, drag.index)
 }
 
-function commitGoalOffset(offset: number) {
-  const clamped = Math.max(0, Math.min(effectiveGoalMaxOffset.value, offset))
-  const targetMonth = monthAtAnchorOffset(clamped)
-  // Choosing the same month (or later) as the user's current no-goal finish date clears the date goal.
-  if (props.noGoalPayoffMonth && targetMonth >= props.noGoalPayoffMonth) {
-    emit('clearGoal')
+function commitGoalPos(pos: number) {
+  const clamped = Math.max(0, Math.min(maxSliderPos.value, pos))
+  rowTouched.value = true
+  if (clamped === 0) {
+    emit('setGoal', { kind: 'today' })
     return
   }
-  emit('goal', targetMonth)
+  emit('setGoal', { kind: 'by-month', month: monthAtAnchorOffset(clamped - 1) })
 }
 
 function handleGoalStep(delta: -1 | 1) {
   if (props.goalDisabled) return
   resetDragTracking()
-  commitGoalOffset(currentGoalOffset.value + delta)
+  commitGoalPos(currentGoalSliderPos.value + delta)
 }
 
 function handleGoalMonthSelect(event: Event) {
   resetDragTracking()
-  const m = Number((event.target as HTMLSelectElement).value)
+  const val = (event.target as HTMLSelectElement).value
+  if (val === 'today') {
+    commitGoalPos(0)
+    return
+  }
+  const m = Number(val)
   const ym = `${currentGoalYear.value}-${String(m).padStart(2, '0')}`
-  commitGoalOffset(monthIndexFromAnchor(ym))
+  commitGoalPos(1 + monthIndexFromAnchor(ym))
 }
 
 function handleGoalYearSelect(event: Event) {
   resetDragTracking()
   const y = Number((event.target as HTMLSelectElement).value)
   const { min, max } = monthBoundsForYear(y)
-  const m = Math.max(min, Math.min(max, currentGoalMonthNum.value))
+  const baseMonthNum = displayedGoalIsToday.value
+    ? Number(anchorMonth.value.slice(5, 7))
+    : Number(displayedGoalMonthValue.value.slice(5, 7))
+  const m = Math.max(min, Math.min(max, baseMonthNum))
   const ym = `${y}-${String(m).padStart(2, '0')}`
-  commitGoalOffset(monthIndexFromAnchor(ym))
+  commitGoalPos(1 + monthIndexFromAnchor(ym))
 }
 
 function handleGoalSliderInput(event: Event) {
-  const offset = Number((event.target as HTMLInputElement).value)
-  if (!Number.isFinite(offset)) return
+  const pos = Number((event.target as HTMLInputElement).value)
+  if (!Number.isFinite(pos)) return
   if (pointerDragMode === 'goal') {
-    activeDrag.value = { mode: 'goal', index: offset }
+    activeDrag.value = { mode: 'goal', index: pos }
     return
   }
-  lastCommittedSlider = { mode: 'goal', index: offset }
-  commitGoalOffset(offset)
+  lastCommittedSlider = { mode: 'goal', index: pos }
+  commitGoalPos(pos)
 }
 
-function clearRow(key: AccordionRowKey) {
+function handleClearRow(key: AccordionRowKey) {
   resetDragTracking()
+  rowTouched.value = true
   if (key === 'once') {
     draftInputs.value.once = ''
-    emit('amount', onceCard.value.id, '0', 'nudge')
+    emit('clearRow', 'one-time')
   } else if (key === 'month') {
     draftInputs.value.month = ''
-    emit('amount', monthCard.value.id, '0', 'nudge')
+    emit('clearRow', 'monthly')
   } else {
     emit('clearGoal')
   }
-  if (openRow.value === key) {
-    openRow.value = ''
-  }
+  // Clear applies immediately and keeps the row open so replacing a value takes zero re-opening.
 }
 
-function saveAndReveal() {
-  if (!canSavePlan.value) return
+function handleAdoptSolved() {
+  rowTouched.value = true
+  emit('adoptSolvedMonthly')
+}
+
+function handleChooseLaterDate() {
+  openRowDirectly('goal')
+  const nextPos = Math.min(maxSliderPos.value, Math.max(2, currentGoalSliderPos.value + 1))
+  commitGoalPos(nextPos)
+}
+
+function canClickDone(key: AccordionRowKey): boolean {
+  if (props.disabled) return false
+  if (key === 'once') return !props.errors.amount
+  if (key === 'month') return !props.errors.monthly
+  return !props.goalDisabled
+}
+
+function doneAndMaybeReveal(key: AccordionRowKey) {
+  if (!canClickDone(key)) return
   finishDrag()
   if (focusedInput.value) {
     handleCustomBlur(focusedInput.value)
   }
+  const shouldReveal = rowTouched.value && (props.hasValidPlan || props.isCalculating)
   openRow.value = ''
-  emit('reveal')
+  rowTouched.value = false
+  if (shouldReveal) {
+    emit('reveal')
+  } else {
+    emit('commit')
+  }
 }
 
 function collapseAll() {
   finishDrag()
   openRow.value = ''
+  rowTouched.value = false
 }
 
 watch(() => props.disabled, (isDisabled) => {
   if (isDisabled) collapseAll()
 })
 
+watch(() => props.goalDisabled, (isGoalDisabled) => {
+  if (isGoalDisabled && openRow.value === 'goal') collapseAll()
+})
+
 onBeforeUnmount(() => {
   detachWindowReleaseListeners()
 })
 
-defineExpose({ stop: finishDrag, collapseAll })
+defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
 </script>
 
 <template>
@@ -525,7 +638,7 @@ defineExpose({ stop: finishDrag, collapseAll })
     <!-- Row 1: Pay extra today -->
     <div
       class="acc-item"
-      :class="{ 'is-open': openRow === 'once', 'is-active': validOnceCents > 0 }"
+      :class="{ 'is-open': openRow === 'once', 'is-active': !isTodayGoal && userOneTimeCents > 0 }"
       data-testid="acc-row-once"
     >
       <div class="acc-head">
@@ -544,7 +657,14 @@ defineExpose({ stop: finishDrag, collapseAll })
             </svg>
           </span>
           <span class="acc-title">Pay extra today</span>
-          <span v-if="oncePill && openRow !== 'once'" class="acc-pill" data-testid="acc-pill-once">{{ oncePill }}</span>
+          <span
+            v-if="oncePill && openRow !== 'once'"
+            class="acc-pill"
+            :class="`is-${oncePill.tone}`"
+            data-testid="acc-pill-once"
+          >
+            {{ oncePill.text }}
+          </span>
           <span class="acc-chev" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <path d="m9 6 6 6-6 6" />
@@ -554,15 +674,19 @@ defineExpose({ stop: finishDrag, collapseAll })
       </div>
 
       <div v-if="openRow === 'once'" id="acc-body-once" class="acc-body">
+        <p v-if="isTodayGoal && fullPayoffTotalCents" class="row-context" data-testid="once-today-context">
+          Estimated payoff today is {{ shortCurrency(fullPayoffTotalCents) }}. Editing this amount removes the payoff goal.
+        </p>
+
         <div class="picks">
           <button
             v-for="preset in ONCE_PRESETS"
             :key="preset"
             class="preset"
-            :class="{ on: displayedOnceCents === preset }"
+            :class="{ on: isPresetOn('once', preset) }"
             type="button"
-            :disabled="disabled || preset > balanceCents"
-            :aria-pressed="displayedOnceCents === preset"
+            :disabled="!isPresetSelectable(preset)"
+            :aria-pressed="isPresetOn('once', preset)"
             :data-testid="`once-preset-${preset / 100}`"
             @click="selectPreset('once', preset)"
           >
@@ -621,18 +745,18 @@ defineExpose({ stop: finishDrag, collapseAll })
             type="button"
             :disabled="displayedOnceCents <= 0 && !errors.amount"
             data-testid="once-body-clear"
-            @click="clearRow('once')"
+            @click="handleClearRow('once')"
           >
             Clear
           </button>
           <button
             class="btn-save"
             type="button"
-            :disabled="!canSavePlan"
-            data-testid="once-body-save"
-            @click="saveAndReveal"
+            :disabled="!canClickDone('once')"
+            data-testid="once-body-done"
+            @click="doneAndMaybeReveal('once')"
           >
-            Save
+            Done
           </button>
         </div>
       </div>
@@ -643,7 +767,7 @@ defineExpose({ stop: finishDrag, collapseAll })
       class="acc-item"
       :class="{
         'is-open': openRow === 'month',
-        'is-active': validMonthCents > 0,
+        'is-active': !isTodayGoal && !isCoveredBudget && effectiveMonthlyCents > 0,
       }"
       data-testid="acc-row-month"
     >
@@ -666,9 +790,10 @@ defineExpose({ stop: finishDrag, collapseAll })
           <span
             v-if="monthPill && openRow !== 'month'"
             class="acc-pill"
+            :class="`is-${monthPill.tone}`"
             data-testid="acc-pill-month"
           >
-            {{ monthPill }}
+            {{ monthPill.text }}
           </span>
           <span class="acc-chev" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -679,15 +804,35 @@ defineExpose({ stop: finishDrag, collapseAll })
       </div>
 
       <div v-if="openRow === 'month'" id="acc-body-month" class="acc-body">
+        <p v-if="isCoveredBudget" class="row-context" data-testid="month-covered-context">
+          Today’s payment already covers your balance.
+          <button class="inline-action" type="button" @click="openRowDirectly('once')">Edit today’s payment</button>
+        </p>
+        <p v-else-if="isTodayGoal && fullPayoffTotalCents" class="row-context" data-testid="month-today-context">
+          Estimated payoff today is {{ shortCurrency(fullPayoffTotalCents) }}. Editing this amount removes the payoff goal.
+        </p>
+        <div v-else-if="isByMonthGoal" class="row-context-bar" data-testid="month-goal-context">
+          <span class="row-context">Changing this removes your payoff date.</span>
+          <button
+            v-if="canAdoptSolvedMonthly"
+            class="inline-action"
+            type="button"
+            data-testid="adopt-solved-monthly"
+            @click="handleAdoptSolved"
+          >
+            Keep {{ shortCurrency(solvedMonthlyCents!) }}/mo without date
+          </button>
+        </div>
+
         <div class="picks">
           <button
             v-for="preset in MONTH_PRESETS"
             :key="preset"
             class="preset"
-            :class="{ on: (!hasActiveGoal || isDraggingMonth) && displayedMonthCents === preset }"
+            :class="{ on: !isCoveredBudget && isPresetOn('month', preset) }"
             type="button"
-            :disabled="disabled || preset > balanceCents"
-            :aria-pressed="(!hasActiveGoal || isDraggingMonth) && displayedMonthCents === preset"
+            :disabled="isCoveredBudget || !isPresetSelectable(preset)"
+            :aria-pressed="!isCoveredBudget && isPresetOn('month', preset)"
             :data-testid="`month-preset-${preset / 100}`"
             @click="selectPreset('month', preset)"
           >
@@ -696,12 +841,13 @@ defineExpose({ stop: finishDrag, collapseAll })
           <input
             id="extra-monthly-amount"
             class="custom"
-            :class="{ on: (!hasActiveGoal || isDraggingMonth) && isCustomHighlighted('month'), invalid: Boolean(errors.monthly) }"
+            :class="{ on: !isCoveredBudget && isCustomHighlighted('month'), invalid: Boolean(errors.monthly) }"
             type="text"
             inputmode="decimal"
             placeholder="Other"
             aria-label="Other monthly amount in dollars"
             :aria-invalid="Boolean(errors.monthly)"
+            :disabled="isCoveredBudget"
             :value="customDisplayValue('month')"
             autocomplete="off"
             data-testid="month-custom-input"
@@ -712,7 +858,7 @@ defineExpose({ stop: finishDrag, collapseAll })
           />
         </div>
 
-        <div class="rangebox" :class="{ 'is-disabled': disabled || monthSteps.length <= 1 }">
+        <div class="rangebox" :class="{ 'is-disabled': disabled || isCoveredBudget || monthSteps.length <= 1 }">
           <div class="slider-track" aria-hidden="true">
             <div
               class="slider-fill"
@@ -727,7 +873,7 @@ defineExpose({ stop: finishDrag, collapseAll })
             :max="Math.max(0, monthSteps.length - 1)"
             step="1"
             :value="displayedMonthIndex"
-            :disabled="disabled || monthSteps.length <= 1"
+            :disabled="disabled || isCoveredBudget || monthSteps.length <= 1"
             aria-label="Extra monthly payment"
             data-testid="month-slider"
             @pointerdown="startPointerDrag('month')"
@@ -744,20 +890,20 @@ defineExpose({ stop: finishDrag, collapseAll })
           <button
             class="btn-clear"
             type="button"
-            :disabled="displayedMonthCents <= 0 && !errors.monthly"
+            :disabled="isCoveredBudget || (displayedMonthCents <= 0 && !errors.monthly && !isByMonthGoal)"
             data-testid="month-body-clear"
-            @click="clearRow('month')"
+            @click="handleClearRow('month')"
           >
-            Clear
+            {{ isByMonthGoal ? 'Clear monthly & date' : 'Clear' }}
           </button>
           <button
             class="btn-save"
             type="button"
-            :disabled="!canSavePlan"
-            data-testid="month-body-save"
-            @click="saveAndReveal"
+            :disabled="!canClickDone('month')"
+            data-testid="month-body-done"
+            @click="doneAndMaybeReveal('month')"
           >
-            Save
+            Done
           </button>
         </div>
       </div>
@@ -766,7 +912,7 @@ defineExpose({ stop: finishDrag, collapseAll })
     <!-- Row 3: Pick a payoff date -->
     <div
       class="acc-item"
-      :class="{ 'is-open': openRow === 'goal', 'is-active': hasActiveGoal }"
+      :class="{ 'is-open': openRow === 'goal', 'is-active': hasActiveGoal && !goalFailure }"
       data-testid="acc-row-goal"
     >
       <div class="acc-head">
@@ -785,7 +931,14 @@ defineExpose({ stop: finishDrag, collapseAll })
             </svg>
           </span>
           <span class="acc-title">Pick a payoff date</span>
-          <span v-if="goalPill && openRow !== 'goal'" class="acc-pill" data-testid="acc-pill-goal">{{ goalPill }}</span>
+          <span
+            v-if="goalPill && openRow !== 'goal'"
+            class="acc-pill"
+            :class="`is-${goalPill.tone}`"
+            data-testid="acc-pill-goal"
+          >
+            {{ goalPill.text }}
+          </span>
           <span class="acc-chev" aria-hidden="true">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <path d="m9 6 6 6-6 6" />
@@ -794,13 +947,13 @@ defineExpose({ stop: finishDrag, collapseAll })
         </button>
       </div>
 
-      <div v-if="openRow === 'goal'" id="acc-body-goal" class="acc-body" :aria-busy="goalBusy || undefined">
+      <div v-if="openRow === 'goal'" id="acc-body-goal" class="acc-body" :aria-busy="isCalculating || undefined">
         <div class="goal-controls">
           <button
             class="goal-step"
             type="button"
             aria-label="Pay off one month earlier"
-            :disabled="goalDisabled || currentGoalOffset <= 0"
+            :disabled="goalDisabled || currentGoalSliderPos <= 0"
             data-testid="goal-prev-month"
             @click="handleGoalStep(-1)"
           >
@@ -814,7 +967,7 @@ defineExpose({ stop: finishDrag, collapseAll })
             class="goal-select"
             aria-label="Payoff month"
             :disabled="goalDisabled"
-            :value="currentGoalMonthNum"
+            :value="currentGoalMonthSelectValue"
             data-testid="goal-month-select"
             @change="handleGoalMonthSelect"
           >
@@ -841,7 +994,7 @@ defineExpose({ stop: finishDrag, collapseAll })
             class="goal-step"
             type="button"
             aria-label="Pay off one month later"
-            :disabled="goalDisabled || currentGoalOffset >= effectiveGoalMaxOffset"
+            :disabled="goalDisabled || currentGoalSliderPos >= maxSliderPos"
             data-testid="goal-next-month"
             @click="handleGoalStep(1)"
           >
@@ -851,7 +1004,7 @@ defineExpose({ stop: finishDrag, collapseAll })
           </button>
         </div>
 
-        <div class="rangebox" :class="{ 'is-disabled': goalDisabled || effectiveGoalMaxOffset <= 0 }">
+        <div class="rangebox" :class="{ 'is-disabled': goalDisabled || maxSliderPos <= 0 }">
           <div class="slider-track" aria-hidden="true">
             <div
               class="slider-fill"
@@ -863,10 +1016,10 @@ defineExpose({ stop: finishDrag, collapseAll })
             class="slider"
             type="range"
             min="0"
-            :max="Math.max(0, effectiveGoalMaxOffset)"
+            :max="Math.max(0, maxSliderPos)"
             step="1"
-            :value="displayedGoalOffset"
-            :disabled="goalDisabled || effectiveGoalMaxOffset <= 0"
+            :value="displayedGoalPos"
+            :disabled="goalDisabled || maxSliderPos <= 0"
             aria-label="Target payoff date"
             data-testid="goal-slider"
             @pointerdown="startPointerDrag('goal')"
@@ -877,32 +1030,46 @@ defineExpose({ stop: finishDrag, collapseAll })
           />
         </div>
 
-        <p v-if="goalStatus && !goalBusy" class="row-error" role="alert">{{ goalStatus }}</p>
+        <p v-if="goalOnTrackText" class="row-answer" data-testid="goal-answer">{{ goalOnTrackText }}</p>
 
         <div class="editor-actions">
           <button
             class="btn-clear"
             type="button"
-            :disabled="!hasActiveGoal"
+            :disabled="goalDisabled || (!hasActiveGoal && !goalFailure)"
             data-testid="goal-body-clear"
-            @click="clearRow('goal')"
+            @click="handleClearRow('goal')"
           >
-            Clear
+            <span>Clear</span>
+            <span v-if="goalRestoreHint" class="clear-hint" data-testid="goal-restore-hint">{{ goalRestoreHint }}</span>
           </button>
           <button
             class="btn-save"
             type="button"
-            :disabled="!canSavePlan"
-            data-testid="goal-body-save"
-            @click="saveAndReveal"
+            :disabled="!canClickDone('goal')"
+            data-testid="goal-body-done"
+            @click="doneAndMaybeReveal('goal')"
           >
-            Save
+            Done
           </button>
         </div>
       </div>
     </div>
 
+    <!-- Persistent feedback visible even when rows are collapsed -->
     <p v-if="errors.general" class="accordion-feedback error" role="alert">{{ errors.general }}</p>
+    <div v-else-if="goalFailure && !isCalculating" class="accordion-feedback error" role="alert" data-testid="goal-failure-banner">
+      <p class="feedback-line">{{ goalFailure.message }}</p>
+      <div class="feedback-actions">
+        <button class="inline-action" type="button" data-testid="goal-choose-later" @click="handleChooseLaterDate">
+          Choose later date
+        </button>
+        <button class="inline-action" type="button" data-testid="goal-clear-failure" @click="handleClearRow('goal')">
+          Clear goal
+        </button>
+      </div>
+    </div>
+    <p v-else-if="goalDeltaNotice" class="accordion-feedback" role="status" data-testid="goal-delta-notice">{{ goalDeltaNotice }}</p>
     <p v-else-if="preferenceNotice" class="accordion-feedback" role="status" data-testid="preference-notice">{{ preferenceNotice }}</p>
   </div>
 </template>
@@ -1026,6 +1193,16 @@ defineExpose({ stop: finishDrag, collapseAll })
   font-variant-numeric: tabular-nums;
 }
 
+.acc-pill.is-muted {
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+
+.acc-pill.is-error {
+  background: #fdecec;
+  color: var(--danger);
+}
+
 .acc-chev {
   color: var(--text-muted);
   display: inline-flex;
@@ -1050,6 +1227,46 @@ defineExpose({ stop: finishDrag, collapseAll })
 
 .acc-body {
   padding: var(--space-1) var(--space-3) var(--space-3);
+}
+
+.row-context {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-xs);
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.row-context-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  margin: 0 0 var(--space-2);
+}
+
+.row-context-bar .row-context {
+  margin: 0;
+}
+
+.inline-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--savings-text);
+  font: inherit;
+  font-size: var(--font-xs);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.row-answer {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-xs);
+  font-weight: 650;
+  color: var(--savings-text);
 }
 
 .picks {
@@ -1081,7 +1298,8 @@ defineExpose({ stop: finishDrag, collapseAll })
   font-weight: 600;
 }
 
-.preset:disabled {
+.preset:disabled,
+.custom:disabled {
   opacity: 0.38;
   cursor: not-allowed;
 }
@@ -1232,22 +1450,31 @@ defineExpose({ stop: finishDrag, collapseAll })
 .editor-actions {
   margin-top: var(--space-2);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.7fr);
   gap: var(--space-2);
 }
 
 .btn-clear,
 .btn-save {
   min-height: var(--size-touch-target);
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--inner-radius);
   font-family: inherit;
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   font-weight: 600;
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  line-height: 1.2;
   transition: background 120ms ease, filter 120ms ease, opacity 120ms ease;
+}
+
+.clear-hint {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--text-secondary);
 }
 
 .btn-clear {
@@ -1294,5 +1521,16 @@ defineExpose({ stop: finishDrag, collapseAll })
 
 .accordion-feedback.error {
   color: var(--danger);
+}
+
+.feedback-line {
+  margin: 0;
+}
+
+.feedback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
 }
 </style>

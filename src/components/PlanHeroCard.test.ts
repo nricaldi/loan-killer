@@ -70,4 +70,37 @@ describe('PlanHeroCard', () => {
     expect(wrapper.get('[data-testid="hero-interest-savings"]').text()).toMatch(/^Saves \$/)
     wrapper.unmount()
   })
+
+  it('shows Debt-free today with Left over surplus and dims with Last valid estimate on invalid drafts', () => {
+    const baseline = projectPortfolio(loans)!
+    const fullPayoff = projectPortfolio(loans, { loanId: 'l1', date: '2026-12-30', amountCents: 1_246_500 })!
+
+    const covered = mount(PlanHeroCard, {
+      props: {
+        baseline,
+        activePortfolio: fullPayoff,
+        isActivePlan: true,
+        leftoverCents: 80_000,
+        breakdown: null,
+      },
+    })
+    expect(covered.get('[data-testid="hero-finish-date"]').text()).toBe('Debt-free today')
+    expect(covered.text()).not.toContain('Debt-free by')
+    expect(covered.get('[data-testid="hero-leftover"]').text()).toContain('Left over $800.00')
+    covered.unmount()
+
+    const invalid = mount(PlanHeroCard, {
+      props: {
+        baseline,
+        activePortfolio: fullPayoff,
+        isActivePlan: true,
+        invalidDraft: true,
+        invalidMessage: 'Enter a valid amount.',
+        breakdown: null,
+      },
+    })
+    expect(invalid.get('[data-testid="plan-hero-card"]').classes()).toContain('is-updating')
+    expect(invalid.get('[data-testid="hero-stale-badge"]').text()).toBe('Last valid estimate')
+    invalid.unmount()
+  })
 })

@@ -25,8 +25,9 @@ let previousBodyOverflow = ''
 let bodyLocked = false
 
 const sortedLoans = computed(() =>
-  [...props.loans].sort((a, b) =>
-    b.annualRatePercent - a.annualRatePercent || a.id.localeCompare(b.id),
+  [...props.loans].sort((left, right) =>
+    left.name.localeCompare(right.name, 'en', { numeric: true, sensitivity: 'base' })
+    || left.id.localeCompare(right.id),
   ),
 )
 
