@@ -308,7 +308,8 @@ defineExpose({
   top: 0;
   z-index: 10;
   background: var(--background);
-  padding: 0 0 var(--space-3);
+  margin-top: -6px;
+  padding: 6px 0 var(--space-3);
 }
 
 .segmented-tabs {
@@ -322,6 +323,7 @@ defineExpose({
 }
 
 .segmented-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -335,6 +337,13 @@ defineExpose({
   font-size: 0.9375rem;
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* Expand 36px borderless tab to 44px effective touch height */
+.segmented-tab::after {
+  content: '';
+  position: absolute;
+  inset: -4px 0;
 }
 
 .segmented-tab[aria-selected='true'] {

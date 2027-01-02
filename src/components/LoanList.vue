@@ -160,7 +160,7 @@ defineExpose({ prepareToHide })
   min-height: 2.25rem;
   padding: 0 var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text-link);
   font-size: var(--font-sm);
@@ -172,10 +172,11 @@ defineExpose({ prepareToHide })
   touch-action: manipulation;
 }
 
+/* 34px padding box + 2×5px = 44px exact touch target */
 .share-backup-button::after {
   content: '';
   position: absolute;
-  inset: -4px 0;
+  inset: -5px 0;
 }
 
 @media (hover: hover) and (pointer: fine) {

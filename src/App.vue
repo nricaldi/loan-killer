@@ -825,14 +825,14 @@ async function confirmImport(mode: 'replace' | 'add') {
 </template>
 
 <style scoped>
-.app-shell { max-width: 78rem; margin: 0 auto; padding: 0 var(--space-8); }
+.app-shell { max-width: 78rem; margin: 0 auto; padding: 0 clamp(1.5rem, 10vw - 5rem, 2.5rem); }
 .site-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
-.brand { display: flex; align-items: center; gap: var(--space-3); color: var(--text); text-decoration: none; font-size: 1.5rem; letter-spacing: -0.055em; font-weight: 700; }
-.brand-icon { width: 2.5rem; height: 2.5rem; display: grid; place-items: center; background: var(--surface-muted); border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
+.brand { display: flex; align-items: center; gap: var(--space-3); min-height: var(--size-touch-target); color: var(--text); text-decoration: none; font-size: 1.5rem; letter-spacing: -0.055em; font-weight: 700; }
+.brand-icon { width: 2.5rem; height: 2.5rem; display: grid; place-items: center; background: var(--surface-muted); border: 1px solid var(--border-strong); border-radius: var(--radius-control); }
 .brand-icon svg { width: 1.75rem; height: 1.75rem; }
 .brand-light { font-weight: 400; }
 .brand-period { color: var(--chart-line); }
-.header-add { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 var(--space-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-md); font: inherit; font-size: var(--font-sm); font-weight: 650; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; white-space: nowrap; }
+.header-add { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 var(--space-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-control); font: inherit; font-size: var(--font-sm); font-weight: 650; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) {
   .header-add:hover { background: var(--surface-muted); }
 }
@@ -852,7 +852,7 @@ main { display: flex; flex-direction: column; gap: var(--space-5); padding-block
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
 
 .strategy-pill-wrap {
@@ -883,11 +883,11 @@ main { display: flex; flex-direction: column; gap: var(--space-5); padding-block
   transition: border-color 140ms ease, background 140ms ease;
 }
 
-/* Expand hit target to >=44px vertically */
+/* Expand hit target to >=44px vertically (34px padding box + 2×5px = 44px) */
 .strategy-pill::after {
   content: '';
   position: absolute;
-  inset: -0.25rem;
+  inset: -5px -4px;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1003,7 +1003,6 @@ main { display: flex; flex-direction: column; gap: var(--space-5); padding-block
 .empty-state > p:not(.eyebrow) { max-width: 30rem; color: var(--text-muted); font-size: var(--font-sm); line-height: 1.8; margin: var(--space-3) 0 var(--space-5); }
 .empty-secondary-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-1) var(--space-5); margin-top: var(--space-3); }
 
-@media (max-width: 65rem) { .app-shell { padding-inline: var(--space-6); } }
 @media (max-width: 35rem) {
   .app-shell { padding-inline: var(--space-4); }
   .site-header { padding: var(--space-1) 0; }

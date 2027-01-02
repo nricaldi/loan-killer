@@ -310,7 +310,7 @@ async function closeBreakdown() {
   width: 100%;
   background: var(--highlight-background);
   color: var(--highlight-text);
-  border-radius: 1.375rem;
+  border-radius: var(--radius-xl);
   padding: var(--space-4);
   overflow: hidden;
   scroll-margin-top: 4.5rem;
@@ -409,6 +409,7 @@ async function closeBreakdown() {
 }
 
 .review-min-inline {
+  position: relative;
   padding: 0;
   border: 0;
   background: transparent;
@@ -418,6 +419,16 @@ async function closeBreakdown() {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+
+.review-min-inline::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: -0.5rem;
+  right: -0.5rem;
+  min-height: var(--size-touch-target);
+  transform: translateY(-50%);
 }
 
 .hero-metrics {
@@ -466,7 +477,7 @@ async function closeBreakdown() {
 
 .metric-value {
   display: flex;
-  font-size: clamp(1.1875rem, 4.8vw, 1.375rem);
+  font-size: clamp(1.0625rem, 4.6vw, 1.375rem);
   line-height: 1.75rem;
   font-weight: 700;
   letter-spacing: -0.025em;
@@ -477,13 +488,13 @@ async function closeBreakdown() {
 .metric-subline {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-1);
   margin-top: var(--space-1);
   min-height: 1rem;
   font-size: var(--font-xs);
-  line-height: 1rem;
+  line-height: 1.25;
   font-weight: 600;
-  white-space: nowrap;
   color: #cfcfcf;
 }
 

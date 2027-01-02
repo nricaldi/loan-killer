@@ -117,15 +117,15 @@ const accessibleLabel = computed(() => {
   width: 100%;
   min-width: 0;
   min-height: 4.5rem;
-  padding: 14px 16px;
+  padding: 14px 15px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   text-align: left;
   background: var(--surface);
   color: var(--text);
-  border: 1.5px solid var(--border);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 
@@ -137,6 +137,7 @@ const accessibleLabel = computed(() => {
 
 .loan-chip.is-target {
   border-color: var(--highlight-background);
+  box-shadow: inset 0 0 0 0.5px var(--highlight-background);
 }
 
 .loan-chip.highlighted {
