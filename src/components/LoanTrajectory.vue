@@ -105,55 +105,30 @@ const inWindowMilestoneDates = computed(() =>
     .map((item) => item.date),
 )
 
-function findScrollContainer(element: HTMLElement): HTMLElement | null {
-  let current = element.parentElement
-  while (current && current !== document.body && current !== document.documentElement) {
-    if (current.hasAttribute('data-scroll-container')) return current
-    const overflowY = typeof window.getComputedStyle === 'function'
-      ? window.getComputedStyle(current).overflowY
-      : ''
-    if (overflowY === 'auto' || overflowY === 'scroll') return current
-    current = current.parentElement
-  }
-  return null
-}
-
 function scrollChartIntoViewIfNeeded() {
   const panel = chartPanelRef.value
-  if (!panel) return
+  const container = panel?.closest<HTMLElement>('[data-scroll-container]')
+  if (!panel || !container) return
+
   const rect = panel.getBoundingClientRect()
+  const containerRect = container.getBoundingClientRect()
+  const clearance = 8
+  const topBound = containerRect.top + clearance
+  const bottomBound = containerRect.bottom - clearance
+  if (rect.top >= topBound && rect.bottom <= bottomBound) return
+
+  const fitsInContainer = rect.height <= bottomBound - topBound
+  const delta = !fitsInContainer || rect.top < topBound
+    ? rect.top - topBound
+    : rect.bottom - bottomBound
   const prefersReduced = typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const behavior = prefersReduced ? 'auto' : 'smooth'
 
-  const container = findScrollContainer(panel)
-  if (container) {
-    const containerRect = container.getBoundingClientRect()
-    const clearance = 8
-    const topBound = containerRect.top + clearance
-    const bottomBound = containerRect.bottom - clearance
-    const fitsInContainer = rect.height <= bottomBound - topBound
-    if (rect.top >= topBound && rect.bottom <= bottomBound) return
-    const delta = !fitsInContainer || rect.top < topBound
-      ? rect.top - topBound
-      : rect.bottom - bottomBound
-    if (typeof container.scrollBy === 'function') {
-      container.scrollBy({ top: delta, behavior })
-    } else {
-      container.scrollTop += delta
-    }
-    return
-  }
-
-  const stickyClearance = 64
-  const viewportHeight = window.innerHeight || 0
-  if (viewportHeight > 0 && rect.top >= stickyClearance && rect.bottom <= viewportHeight) {
-    return
-  }
-  try {
-    panel.scrollIntoView({ behavior, block: 'nearest' })
-  } catch {
-    /* Ignore unimplemented jsdom scrollIntoView. */
+  if (typeof container.scrollBy === 'function') {
+    container.scrollBy({ top: delta, behavior })
+  } else {
+    container.scrollTop += delta
   }
 }
 

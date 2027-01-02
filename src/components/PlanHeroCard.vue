@@ -409,7 +409,7 @@ async function closeBreakdown() {
 }
 
 .review-min-inline {
-  position: relative;
+  min-height: var(--size-touch-target);
   padding: 0;
   border: 0;
   background: transparent;
@@ -419,16 +419,6 @@ async function closeBreakdown() {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-}
-
-.review-min-inline::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: -0.5rem;
-  right: -0.5rem;
-  min-height: var(--size-touch-target);
-  transform: translateY(-50%);
 }
 
 .hero-metrics {
