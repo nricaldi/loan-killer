@@ -97,6 +97,7 @@ const timelineOpen = ref(false)
 const strategyOpen = ref(false)
 const whyOpen = ref(false)
 const planJustRevealed = ref(false)
+const pendingReveal = ref(false)
 
 const importPreview = ref<{
   open: boolean
@@ -206,7 +207,7 @@ const hasValidPlan = computed(() =>
 )
 
 const paymentPlanTitle = computed(() => {
-  if (hasFullPayoffQuote.value) return 'To pay off today'
+  if (actionPlan.value.instructions?.kind === 'full-payoff') return 'To pay off today'
   if (goalMonth.value && !goalBusy.value && actionPlan.value.instructions) {
     return `To pay off by ${formatDate(`${goalMonth.value}-01`, true)}`
   }
@@ -286,14 +287,16 @@ async function closeWhy() {
 }
 
 function handleResetPlan() {
+  pendingReveal.value = false
   planJustRevealed.value = false
   clearTimeout(revealTimer)
   accordionRef.value?.collapseAll()
   simulator.resetExtras()
 }
 
-function handleRevealPlan() {
-  simulator.flushComparison()
+function completeReveal() {
+  pendingReveal.value = false
+  if (!actionPlan.value.instructions) return
   planJustRevealed.value = true
   clearTimeout(revealTimer)
   revealTimer = setTimeout(() => { planJustRevealed.value = false }, 350)
@@ -303,11 +306,30 @@ function handleRevealPlan() {
     document.getElementById('payment-plan-heading')?.focus({ preventScroll: true })
     const rect = card.getBoundingClientRect()
     const overflow = rect.bottom - (window.innerHeight - 12)
-    if (overflow > 0 && typeof window.scrollBy === 'function') {
+    const maxScroll = Math.max(0, rect.top - 72)
+    const scrollDelta = Math.min(overflow, maxScroll)
+    if (scrollDelta > 0 && typeof window.scrollBy === 'function') {
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-      window.scrollBy({ top: overflow, behavior: reduced ? 'instant' : 'smooth' })
+      window.scrollBy({ top: scrollDelta, behavior: reduced ? 'instant' : 'smooth' })
     }
   })
+}
+
+watch(
+  [isUpdating, goalBusy, () => actionPlan.value.instructions],
+  ([updating, busy]) => {
+    if (!pendingReveal.value || updating || busy) return
+    completeReveal()
+  },
+)
+
+function handleRevealPlan() {
+  simulator.flushComparison()
+  if (isUpdating.value || goalBusy.value) {
+    pendingReveal.value = true
+    return
+  }
+  completeReveal()
 }
 
 async function closeEditor() {

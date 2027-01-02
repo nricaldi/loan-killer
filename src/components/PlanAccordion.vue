@@ -499,7 +499,6 @@ function saveAndReveal() {
     handleCustomBlur(focusedInput.value)
   }
   openRow.value = ''
-  emit('commit')
   emit('reveal')
 }
 

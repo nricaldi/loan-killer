@@ -489,6 +489,23 @@ describe('unified progressive Plan and synced Loans workspace', () => {
     expect(wrapper.find('[data-testid="acc-clear-once"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="payment-plan-card"]').classes()).toContain('is-highlighted')
 
+    // Saving a pending custom edit flushes and highlights once the updated recommendation settles
+    await vi.advanceTimersByTimeAsync(400)
+    expect(wrapper.get('[data-testid="payment-plan-card"]').classes()).not.toContain('is-highlighted')
+    await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
+    const customInput = wrapper.get('[data-testid="once-custom-input"]')
+    await customInput.trigger('focus')
+    await customInput.setValue('450')
+    await wrapper.get('[data-testid="once-body-save"]').trigger('click')
+    await settleExtras()
+    expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$450')
+    expect(wrapper.get('[data-testid="acc-pill-once"]').text()).toBe('$450')
+
+    // Resetting back to $300 for the combined flow assertions below
+    await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
+    await wrapper.get('[data-testid="once-preset-300"]').trigger('click')
+    await settleExtras()
+
     // Opening Pay extra each month keeps the $300 pill visible, with NO default monthly amount
     await wrapper.get('[data-testid="acc-toggle-month"]').trigger('click')
     expect(wrapper.get('[data-testid="acc-pill-once"]').text()).toBe('$300')

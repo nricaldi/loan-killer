@@ -141,18 +141,16 @@ describe('PaymentInstructionsCard', () => {
     expect(card.attributes('aria-busy')).toBe('true')
   })
 
-  it('supports a dynamic goal header, accessible info trigger, and reveal highlight ring', () => {
+  it('supports a dynamic goal header and accessible info trigger', () => {
     const wrapper = mount(PaymentInstructionsCard, {
       props: {
         model: makeModel(),
         canOpenWhy: true,
         goalTitle: 'To pay off by Oct 2032',
-        highlighted: true,
       },
     })
 
     expect(wrapper.get('#payment-plan-heading').text()).toBe('To pay off by Oct 2032')
     expect(wrapper.get('[data-testid="payment-plan-why-trigger"]').attributes('aria-label')).toBe('Why this payment plan?')
-    expect(wrapper.get('[data-testid="payment-plan-card"]').classes()).toContain('is-highlighted')
   })
 })

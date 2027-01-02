@@ -95,7 +95,6 @@ describe('PlanAccordion', () => {
     await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
     await wrapper.get('[data-testid="once-body-save"]').trigger('click')
     expect(wrapper.find('#acc-body-once').exists()).toBe(false)
-    expect(wrapper.emitted('commit')).toHaveLength(1)
     expect(wrapper.emitted('reveal')).toHaveLength(1)
 
     await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')

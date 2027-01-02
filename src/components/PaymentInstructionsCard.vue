@@ -269,10 +269,6 @@ function keepOrdinalTogether(name: string): string {
   .payment-plan-card {
     transition: none;
   }
-
-  .payment-plan-card.is-highlighted {
-    box-shadow: var(--shadow-sm);
-  }
 }
 
 .plan-lip {
