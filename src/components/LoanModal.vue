@@ -3,8 +3,9 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 const props = withDefaults(defineProps<{
   editing: boolean
+  fromExample?: boolean
   initialFocus?: 'name' | 'payment'
-}>(), { initialFocus: 'name' })
+}>(), { fromExample: false, initialFocus: 'name' })
 const emit = defineEmits<{ close: [] }>()
 const dialog = ref<HTMLDialogElement | null>(null)
 let previousOverflow = ''
@@ -55,17 +56,31 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <dialog ref="dialog" class="loan-modal" tabindex="-1" autofocus :aria-label="editing ? 'Edit loan' : 'Add loan'" @cancel.prevent="emit('close')" @click.self="emit('close')" @keydown.tab="containFocus">
-    <div class="modal-content">
-      <button class="close-button" type="button" aria-label="Close loan form" @click="emit('close')">×</button>
-      <slot />
+  <dialog ref="dialog" class="dialog-sheet loan-modal" tabindex="-1" autofocus aria-labelledby="loan-details-heading" @cancel.prevent="emit('close')" @click.self="emit('close')" @keydown.tab="containFocus">
+    <div class="dialog-shell loan-modal-shell">
+      <div class="dialog-head">
+        <h2 id="loan-details-heading" class="dialog-title">
+          {{ editing ? 'Edit loan' : 'Add a loan' }}
+          <small v-if="fromExample" class="loan-example-badge">Example</small>
+        </h2>
+        <button class="dialog-close close-button" type="button" aria-label="Close loan form" @click="emit('close')">
+          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M4.5 4.5 13.5 13.5M13.5 4.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+      </div>
+      <div class="loan-modal-body">
+        <slot />
+      </div>
     </div>
   </dialog>
 </template>
 
 <style scoped>
-.loan-modal { width: min(36rem, calc(100% - var(--space-6))); max-height: calc(100dvh - var(--space-6)); padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); box-shadow: var(--shadow-modal); overflow: auto; }
-.loan-modal::backdrop { background: #20202080; }
-.modal-content { position: relative; }
-.close-button { position: absolute; top: var(--space-4); right: var(--space-4); display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-secondary); font-size: 1.5rem; line-height: 1; }
+.loan-modal { --dialog-width: 36rem; }
+.loan-example-badge { margin-left: var(--space-2); font-size: var(--font-xs); font-weight: 400; color: var(--text-muted); }
+.loan-modal-body { padding: var(--space-4); overflow-y: auto; min-height: 0; }
+@media (max-width: 39.999rem) {
+  .loan-modal-body { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px)); }
+}
 </style>

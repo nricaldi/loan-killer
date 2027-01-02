@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { daysBetween } from '../domain/dates'
 import { comparePaymentScenarios } from '../domain/paymentScenarios'
 import { projectPortfolio, type LoanRecord } from '../domain/portfolio'
@@ -127,5 +127,51 @@ describe('unpaid balance projection', () => {
     await wrapper.setProps({ comparison: { portfolio: oneTimePlan, label: 'With one-time payment' } })
     expect(wrapper.get('[data-testid="chart-inspect-header"]').classes()).toContain('is-hidden')
     wrapper.unmount()
+  })
+
+  it('scrolls the enclosing dialog container instead of window when a milestone reveals an obscured chart', async () => {
+    const twoLoans: LoanRecord[] = [
+      { ...loans[0]!, id: 'first', name: 'Loan A', principalCents: 60_000, monthlyPaymentCents: 30_000, annualRatePercent: 0 },
+      { ...loans[1]!, id: 'second', name: 'Loan B', principalCents: 150_000, monthlyPaymentCents: 30_000, annualRatePercent: 0 },
+    ]
+    const portfolio = projectPortfolio(twoLoans)!
+    const scrollHost = document.createElement('div')
+    scrollHost.setAttribute('data-scroll-container', '')
+    document.body.appendChild(scrollHost)
+
+    const scrollBySpy = vi.fn()
+    scrollHost.scrollBy = scrollBySpy
+    vi.spyOn(scrollHost, 'getBoundingClientRect').mockReturnValue({
+      top: 100, bottom: 500, left: 0, right: 400, width: 400, height: 400, x: 0, y: 100, toJSON: () => ({}),
+    })
+
+    const wrapper = mount(LoanTrajectory, { attachTo: scrollHost, props: { portfolio } })
+    const chartPanel = wrapper.get('.chart-panel').element as HTMLElement
+    const panelRect = vi.spyOn(chartPanel, 'getBoundingClientRect')
+
+    // Case 1: chart top obscured behind dialog header -> scroll container up by -68px (40 - 108)
+    panelRect.mockReturnValue({
+      top: 40, bottom: 320, left: 0, right: 368, width: 368, height: 280, x: 0, y: 40, toJSON: () => ({}),
+    })
+    await wrapper.findAll('.milestone-row')[0]!.trigger('click')
+    expect(scrollBySpy).toHaveBeenLastCalledWith({ top: -68, behavior: 'smooth' })
+
+    // Case 2: chart already fully visible inside dialog body -> no scroll
+    scrollBySpy.mockClear()
+    panelRect.mockReturnValue({
+      top: 112, bottom: 392, left: 0, right: 368, width: 368, height: 280, x: 0, y: 112, toJSON: () => ({}),
+    })
+    await wrapper.findAll('.milestone-row')[1]!.trigger('click')
+    expect(scrollBySpy).not.toHaveBeenCalled()
+
+    // Case 3: chart taller than container -> align top to container top + 8px clearance
+    panelRect.mockReturnValue({
+      top: 150, bottom: 620, left: 0, right: 368, width: 368, height: 470, x: 0, y: 150, toJSON: () => ({}),
+    })
+    await wrapper.findAll('.milestone-row')[0]!.trigger('click')
+    expect(scrollBySpy).toHaveBeenLastCalledWith({ top: 42, behavior: 'smooth' })
+
+    wrapper.unmount()
+    scrollHost.remove()
   })
 })

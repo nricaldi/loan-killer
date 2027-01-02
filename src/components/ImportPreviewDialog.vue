@@ -115,7 +115,7 @@ onBeforeUnmount(() => {
   <dialog
     v-if="open"
     ref="dialogRef"
-    class="import-dialog"
+    class="dialog-sheet import-dialog"
     tabindex="-1"
     autofocus
     aria-labelledby="import-preview-title"
@@ -124,10 +124,10 @@ onBeforeUnmount(() => {
     @click.self="emit('close')"
     @keydown.tab="containFocus"
   >
-    <div class="import-dialog-shell">
-      <div class="import-dialog-head">
+    <div class="dialog-shell import-dialog-shell">
+      <div class="dialog-head">
         <div class="head-copy">
-          <h3 id="import-preview-title">{{ heading }}</h3>
+          <h3 id="import-preview-title" class="dialog-title">{{ heading }}</h3>
           <p v-if="subtitle" class="head-subtitle">{{ subtitle }}</p>
         </div>
         <button
@@ -136,7 +136,9 @@ onBeforeUnmount(() => {
           aria-label="Close import preview"
           @click="emit('close')"
         >
-          ×
+          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M4.5 4.5 13.5 13.5M13.5 4.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
         </button>
       </div>
 
@@ -208,7 +210,7 @@ onBeforeUnmount(() => {
             Cancel
           </button>
           <button
-            class="primary-button"
+            class="primary-button primary-button--solid"
             type="button"
             data-testid="import-confirm-empty"
             @click="emit('confirm', 'replace')"
@@ -219,7 +221,7 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <button
-            class="primary-button"
+            class="primary-button primary-button--solid"
             type="button"
             :disabled="wouldExceedLimitOnAdd"
             data-testid="import-confirm-add"
@@ -251,35 +253,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .import-dialog {
-  width: min(27rem, calc(100% - var(--space-6)));
-  max-height: calc(100dvh - var(--space-6));
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-modal);
-  overflow: hidden;
-}
-
-.import-dialog::backdrop {
-  background: #20202080;
-}
-
-.import-dialog-shell {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(100dvh - var(--space-6));
-}
-
-.import-dialog-head {
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-shrink: 0;
+  --dialog-width: 27rem;
 }
 
 .head-copy {
@@ -289,35 +263,11 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.import-dialog-head h3 {
-  margin: 0;
-  font-size: 1.0625rem;
-  line-height: 1.25;
-  font-weight: 700;
-}
-
 .head-subtitle {
   margin: 0;
   font-size: var(--font-xs);
   color: var(--text-secondary);
   line-height: 1.45;
-}
-
-.dialog-close {
-  width: var(--size-touch-target);
-  height: var(--size-touch-target);
-  margin: -6px -6px -6px 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 1.375rem;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  touch-action: manipulation;
 }
 
 .import-dialog-body {
@@ -453,44 +403,9 @@ onBeforeUnmount(() => {
   grid-column: 1 / -1;
 }
 
-.secondary-button,
-.primary-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--size-touch-target);
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-sm);
-  font-family: inherit;
-  font-size: var(--font-sm);
-  font-weight: 650;
-  line-height: 1;
-  text-box-trim: trim-both;
-  text-box-edge: cap alphabetic;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.secondary-button {
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
-}
-
 .replace-button {
   border-color: var(--danger);
   color: var(--danger);
-}
-
-.primary-button {
-  border: 0;
-  background: var(--highlight-background);
-  color: var(--highlight-text);
-}
-
-.primary-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .cancel-link {
@@ -505,18 +420,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 39.999rem) {
-  .import-dialog {
-    width: 100%;
-    max-width: 100%;
-    margin: auto 0 0;
-    border-radius: 20px 20px 0 0;
-    border-bottom: 0;
-  }
-
-  .import-dialog-shell {
-    max-height: 88dvh;
-  }
-
   .import-dialog-actions {
     padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
   }

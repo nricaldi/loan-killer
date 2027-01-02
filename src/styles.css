@@ -36,6 +36,7 @@
   --focus-on-dark: #ffffff;
   --shadow-sm: 0 0.125rem 0.25rem #20202003;
   --shadow-modal: 0 1.5rem 5rem #20202033;
+  --backdrop: #20202080;
 
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -54,8 +55,10 @@
   --size-icon-button: 2rem;
   --size-touch-target: 2.75rem;
   --radius-sm: 0.5rem;
+  --radius-control: 0.625rem;
   --radius-md: 0.75rem;
   --radius-lg: 1rem;
+  --radius-xl: 1.375rem;
   --radius-full: 999rem;
 }
 
@@ -83,18 +86,36 @@ h2 { font-size: 1.2rem; font-weight: 600; letter-spacing: -0.025em; line-height:
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); }
 .eyebrow { margin: 0 0 var(--space-2); font-size: 0.6rem; font-weight: 650; letter-spacing: 0.12em; color: var(--text-muted); line-height: 1.6; }
 .primary-button,
-.secondary-button { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 var(--space-4); border-radius: var(--radius-sm); font-size: var(--font-sm); font-weight: 650; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; }
+.secondary-button { display: inline-flex; align-items: center; justify-content: center; min-height: var(--size-touch-target); padding: 0 var(--space-4); border-radius: var(--radius-control); font-size: var(--font-sm); font-weight: 650; line-height: 1; text-box-trim: trim-both; text-box-edge: cap alphabetic; }
 .primary-button { border: 1px solid var(--border-strong); background: var(--surface-muted); color: var(--text); }
+.primary-button--solid { border: 0; background: var(--highlight-background); color: var(--highlight-text); }
+.primary-button--solid:disabled,
+.secondary-button:disabled { opacity: 0.45; cursor: not-allowed; }
 .secondary-button { border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); }
 @media (hover: hover) and (pointer: fine) {
-  .primary-button:hover { background: #e8e8e8; border-color: #b8b8b8; }
-  .secondary-button:hover { background: var(--surface-muted); }
+  .primary-button:hover:not(:disabled) { background: #e8e8e8; border-color: #b8b8b8; }
+  .primary-button--solid:hover:not(:disabled) { background: #383838; border-color: transparent; }
+  .secondary-button:hover:not(:disabled) { background: var(--surface-muted); }
+}
+.dialog-sheet { width: min(var(--dialog-width, 26rem), calc(100% - var(--space-6))); max-height: calc(100dvh - var(--space-6)); padding: 0; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); color: var(--text); box-shadow: var(--shadow-modal); overflow: hidden; }
+.dialog-sheet::backdrop { background: var(--backdrop); }
+.dialog-shell { display: flex; flex-direction: column; max-height: calc(100dvh - var(--space-6)); }
+.dialog-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.dialog-title { margin: 0; min-width: 0; font-size: 1.0625rem; line-height: 1.25; font-weight: 700; letter-spacing: -0.02em; color: var(--text); overflow-wrap: anywhere; }
+.dialog-close { display: grid; place-items: center; flex: 0 0 var(--size-touch-target); width: var(--size-touch-target); height: var(--size-touch-target); padding: 0; margin: 0; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); color: var(--text-secondary); cursor: pointer; touch-action: manipulation; }
+.dialog-close svg { width: 1.125rem; height: 1.125rem; display: block; }
+@media (hover: hover) and (pointer: fine) {
+  .dialog-close:hover { background: var(--surface-muted); color: var(--text); }
+}
+@media (max-width: 39.999rem) {
+  .dialog-sheet { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: var(--radius-xl) var(--radius-xl) 0 0; border-bottom: 0; }
+  .dialog-shell { max-height: 88dvh; }
 }
 .text-button { display: inline-flex; align-items: center; justify-content: center; padding: var(--space-2) 0; border: 0; background: transparent; color: var(--text-muted); font-size: var(--font-xs); line-height: 1.2; text-decoration: underline; text-underline-offset: 0.2em; }
 @media (any-pointer: coarse), (max-width: 45.999rem) {
   .text-button { min-height: var(--size-touch-target); }
 }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.skip-link { position: fixed; left: var(--space-4); top: var(--space-4); z-index: 10; padding: var(--space-3) var(--space-4); background: var(--surface); color: var(--text-link); border: 1px solid var(--focus); border-radius: var(--radius-sm); clip-path: inset(50%); }
+.skip-link { position: fixed; left: var(--space-4); top: var(--space-4); z-index: 10; padding: var(--space-3) var(--space-4); background: var(--surface); color: var(--text-link); border: 1px solid var(--focus); border-radius: var(--radius-control); clip-path: inset(50%); }
 .skip-link:focus { clip-path: none; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

@@ -93,7 +93,7 @@ onBeforeUnmount(() => {
   <dialog
     v-if="open && portfolio"
     ref="dialogRef"
-    class="timeline-dialog"
+    class="dialog-sheet timeline-dialog"
     tabindex="-1"
     autofocus
     aria-labelledby="timeline-dialog-title"
@@ -102,9 +102,9 @@ onBeforeUnmount(() => {
     @click.self="emit('close')"
     @keydown.tab="containFocus"
   >
-    <div class="timeline-dialog-shell">
-      <div class="timeline-dialog-head">
-        <h3 id="timeline-dialog-title">Payoff timeline</h3>
+    <div class="dialog-shell timeline-dialog-shell">
+      <div class="dialog-head">
+        <h3 id="timeline-dialog-title" class="dialog-title">Payoff timeline</h3>
         <button
           class="dialog-close"
           type="button"
@@ -112,11 +112,13 @@ onBeforeUnmount(() => {
           data-testid="timeline-close"
           @click="emit('close')"
         >
-          ×
+          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M4.5 4.5 13.5 13.5M13.5 4.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
         </button>
       </div>
 
-      <div class="timeline-dialog-body">
+      <div class="timeline-dialog-body" data-scroll-container>
         <LoanTrajectory
           ref="trajectoryRef"
           :portfolio="portfolio"
@@ -131,62 +133,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .timeline-dialog {
-  width: min(32rem, calc(100% - var(--space-6)));
-  max-height: calc(100dvh - var(--space-6));
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 1.5rem;
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-modal);
-  overflow: hidden;
-}
-
-.timeline-dialog::backdrop {
-  background: #20202080;
-}
-
-.timeline-dialog-shell {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(100dvh - var(--space-6));
-}
-
-.timeline-dialog-head {
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-shrink: 0;
-}
-
-.timeline-dialog-head h3 {
-  margin: 0;
-  font-size: 1.0625rem;
-  line-height: 1.25;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-
-.dialog-close {
-  width: var(--size-touch-target);
-  height: var(--size-touch-target);
-  margin: calc(var(--space-1) * -1) calc(var(--space-1) * -1) calc(var(--space-1) * -1) 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-full);
-  background: var(--surface-muted);
-  color: var(--text);
-  font-size: 1.375rem;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  flex-shrink: 0;
+  --dialog-width: 32rem;
 }
 
 .timeline-dialog-body {
+  container: timeline / inline-size;
   padding: var(--space-4);
   overflow-y: auto;
   min-height: 0;
@@ -197,20 +148,8 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 39.999rem) {
-  .timeline-dialog {
-    width: 100%;
-    max-width: 100%;
-    margin: auto 0 0;
-    border-radius: 1.5rem 1.5rem 0 0;
-    border-bottom: 0;
-  }
-
-  .timeline-dialog-shell {
-    max-height: 88dvh;
-  }
-
   .timeline-dialog-body {
-    padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
   }
 }
 </style>

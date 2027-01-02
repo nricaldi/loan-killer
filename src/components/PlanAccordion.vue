@@ -909,7 +909,7 @@ defineExpose({ stop: finishDrag, collapseAll })
 
 <style scoped>
 .accordion {
-  --card-radius: 1.375rem;
+  --card-radius: var(--radius-xl);
   --row-inset: 0.5rem;
   --row-radius: calc(var(--card-radius) - var(--row-inset));
   --inner-radius: calc(var(--card-radius) - var(--space-3));
@@ -1032,12 +1032,20 @@ defineExpose({ stop: finishDrag, collapseAll })
   align-items: center;
   justify-content: center;
   padding-right: var(--space-1);
+  transition: color 180ms ease;
+}
+
+.acc-chev svg {
+  display: block;
   transition: transform 180ms ease;
 }
 
 .acc-item.is-open .acc-chev {
-  transform: rotate(90deg);
   color: var(--text);
+}
+
+.acc-item.is-open .acc-chev svg {
+  transform: rotate(90deg);
 }
 
 .acc-body {

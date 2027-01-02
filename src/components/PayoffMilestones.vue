@@ -485,7 +485,7 @@ function rowAriaLabel(item: MilestoneRowView): string {
   line-height: 1.38;
 }
 
-@container plan (max-width: 21rem) {
+@container timeline (max-width: 21rem) {
   .milestones-header {
     padding: 12px 12px 6px;
   }

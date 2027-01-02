@@ -245,8 +245,9 @@ function keepOrdinalTogether(name: string): string {
 <style scoped>
 .payment-plan-card {
   --frame: 2px;
-  --outer-radius: 1.375rem;
+  --outer-radius: var(--radius-xl);
   --inner-radius: calc(var(--outer-radius) - var(--frame));
+  --content-inset: calc(var(--space-4) - var(--frame));
   background: var(--savings-text);
   border-radius: var(--outer-radius);
   padding: 0 var(--frame) var(--frame);
@@ -277,7 +278,7 @@ function keepOrdinalTogether(name: string): string {
   justify-content: space-between;
   gap: var(--space-2);
   min-height: 2.875rem;
-  padding: 0.375rem 0.375rem 0.375rem 1rem;
+  padding: 0.375rem 0.375rem 0.375rem var(--content-inset);
   color: var(--highlight-text);
 }
 
@@ -342,7 +343,7 @@ function keepOrdinalTogether(name: string): string {
 }
 
 .plan-step {
-  padding: var(--space-4);
+  padding: var(--space-4) var(--content-inset);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);

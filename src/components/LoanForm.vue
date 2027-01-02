@@ -20,6 +20,7 @@ const props = defineProps<{
   fromExample?: boolean
   currentDate?: string
   freshness?: LoanFreshness | null
+  embedded?: boolean
 }>()
 const emit = defineEmits<{
   submit: [loan: Loan, addAnother: boolean]
@@ -287,8 +288,8 @@ async function cancelRemoval() {
 </script>
 
 <template>
-  <section class="panel loan-panel" aria-labelledby="loan-details-heading">
-    <div class="panel-heading">
+  <section class="panel loan-panel" :class="{ 'is-embedded': embedded }" aria-labelledby="loan-details-heading">
+    <div v-if="!embedded" class="panel-heading">
       <div>
         <h2 id="loan-details-heading">{{ initialLoan ? 'Edit loan' : 'Add a loan' }} <small v-if="fromExample">Example</small></h2>
       </div>
@@ -623,13 +624,16 @@ async function cancelRemoval() {
 
 <style scoped>
 .loan-panel { padding: var(--space-4); border: 0; box-shadow: none; }
+.loan-panel.is-embedded { padding: 0; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-right: var(--space-9); }
 .panel-heading small { margin-left: var(--space-2); font-size: var(--font-xs); font-weight: 400; color: var(--text-muted); }
-.example-button { color: var(--text-link); background: var(--surface-muted); width: 100%; min-height: var(--size-touch-target); padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); font-size: var(--font-sm); font-weight: 600; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-3); touch-action: manipulation; }
+.example-button { color: var(--text-link); background: var(--surface-muted); width: 100%; min-height: var(--size-touch-target); padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-control); font-size: var(--font-sm); font-weight: 600; text-align: left; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-3); touch-action: manipulation; }
+.loan-panel.is-embedded .example-button { margin-top: 0; }
 form { margin-top: var(--space-4); }
+.loan-panel.is-embedded form:first-child { margin-top: 0; }
 .field { min-width: 0; margin-bottom: var(--space-4); }
 .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-3); align-items: start; }
-.field-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); }
+.field-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); min-height: 1.25rem; margin-bottom: var(--space-2); }
 .field-label-row label { margin-bottom: 0; }
 label, .loan-type-field legend { display: block; padding: 0; margin-bottom: var(--space-2); font-size: var(--font-sm); font-weight: 650; line-height: 1.4; color: var(--text); }
 .loan-type-field { border: 0; padding: 0; margin: 0 0 var(--space-4); }
@@ -646,13 +650,14 @@ label, .loan-type-field legend { display: block; padding: 0; margin-bottom: var(
   .loan-type-option:not(.selected):hover { background: #e8e8e8; color: var(--text); }
 }
 .loan-type-input { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.no-minimum-toggle { position: relative; padding: 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); font-weight: 650; line-height: 1.4; white-space: nowrap; text-decoration: underline; text-underline-offset: 0.2em; min-height: 0; }
-.no-minimum-toggle::after { content: ''; position: absolute; inset: -10px -4px; }
+.no-minimum-toggle { position: relative; z-index: 1; display: inline-flex; align-items: center; min-height: 1.25rem; padding: 0; border: 0; background: transparent; color: var(--text-link); font-size: var(--font-xs); font-weight: 650; line-height: 1.4; white-space: nowrap; text-decoration: underline; text-underline-offset: 0.2em; }
+.no-minimum-toggle::after { content: ''; position: absolute; inset: -12px -4px -8px; }
 @media (any-pointer: coarse), (max-width: 45.999rem) {
-  .no-minimum-toggle::after { inset: -14px -6px; }
+  /* 20px button + 16px top + 8px bottom = 44px exact without overlapping #monthly-payment */
+  .no-minimum-toggle::after { inset: -16px -6px -8px; }
 }
 /* Keep form fields at least 16px so iOS Safari never auto-zooms on focus. */
-input:where(:not([type='checkbox'], [type='radio'])) { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
+input:where(:not([type='checkbox'], [type='radio'])) { width: 100%; min-width: 0; min-height: 2.75rem; border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--text); padding: 0.7rem var(--space-3); font: inherit; font-size: max(16px, 1rem); }
 input::placeholder { color: var(--text-placeholder); opacity: 1; }
 input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger); }
 .input-affix { position: relative; }
@@ -662,8 +667,8 @@ input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger);
 .suffix > span { left: auto; right: var(--space-3); }
 .field-hint { margin: var(--space-2) 0 0; color: var(--text-muted); font-size: var(--font-xs); line-height: 1.5; }
 .field-error { color: var(--danger); font-size: var(--font-sm); line-height: 1.6; margin: var(--space-2) 0 0; }
-.no-minimum-drawer { margin-top: var(--space-2); padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-muted); display: flex; flex-direction: column; gap: var(--space-2); }
-.zero-minimum-button { width: 100%; min-height: var(--size-touch-target); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); text-align: left; display: flex; flex-direction: column; gap: 2px; font-size: var(--font-xs); }
+.no-minimum-drawer { margin-top: var(--space-2); padding: var(--space-3); border-radius: var(--radius-lg); background: var(--surface-muted); display: flex; flex-direction: column; gap: var(--space-2); }
+.zero-minimum-button { width: 100%; min-height: var(--size-touch-target); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--text); text-align: left; display: flex; flex-direction: column; gap: 2px; font-size: var(--font-xs); }
 .zero-minimum-button strong { font-size: var(--font-sm); }
 .zero-minimum-button span { color: var(--text-secondary); }
 .guidance-note { margin: 0; font-size: var(--font-xs); color: var(--text-secondary); line-height: 1.45; }
@@ -676,7 +681,7 @@ input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger);
 .checkbox-row input[type='checkbox'] { width: 1.125rem; height: 1.125rem; min-height: 0; padding: 0; flex-shrink: 0; }
 .freshness-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-3); font-size: var(--font-xs); color: var(--text-muted); }
 .confirm-fresh-button { color: var(--text-link); font-weight: 600; }
-.date-field input { padding-inline: var(--space-2); font-size: max(16px, 1rem); }
+.date-field input { padding-inline: var(--space-3); font-size: max(16px, 1rem); }
 .date-field input[type='date'] { appearance: none; display: block; box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; overflow: hidden; }
 .date-field input::-webkit-date-and-time-value { min-width: 0; text-align: left; }
 .date-field input::-webkit-datetime-edit { min-width: 0; padding: 0; }
@@ -685,7 +690,7 @@ input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger);
 .form-secondary-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
 .form-primary-button,
 .form-secondary-button,
-.form-danger-button { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-height: var(--size-touch-target); padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); font-size: var(--font-sm); line-height: 1.25; text-align: center; touch-action: manipulation; transition: background-color 140ms ease; }
+.form-danger-button { display: inline-flex; align-items: center; justify-content: center; width: 100%; min-height: var(--size-touch-target); padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-control); font-size: var(--font-sm); line-height: 1.25; text-align: center; touch-action: manipulation; transition: background-color 140ms ease; }
 .form-primary-button { background: var(--highlight-background); color: var(--highlight-text); font-weight: 650; }
 .form-primary-button:active { background: #161616; }
 .form-secondary-button { background: var(--surface-muted); color: var(--text); font-weight: 600; }
@@ -703,7 +708,7 @@ input.payment-warning, input[aria-invalid='true'] { border-color: var(--danger);
   .form-secondary-button:hover { background: #e8e8e8; }
   .form-danger-button:hover { background: #f6dddd; }
 }
-.remove-confirmation { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-3); }
+.remove-confirmation { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-3); }
 .remove-confirmation p { margin: 0 0 var(--space-3); font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.5; }
 .payment-warning-text { margin-top: var(--space-2); font-size: var(--font-sm); color: var(--danger); line-height: 1.5; }
 .payment-warning-text p { margin: var(--space-1) 0 0; }

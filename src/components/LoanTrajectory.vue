@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { balanceWindow } from '../domain/balanceWindow'
 import { addMonths } from '../domain/dates'
 import type { PortfolioProjection } from '../domain/portfolio'
@@ -107,24 +107,34 @@ const inWindowMilestoneDates = computed(() =>
 
 function scrollChartIntoViewIfNeeded() {
   const panel = chartPanelRef.value
-  if (!panel) return
+  const container = panel?.closest<HTMLElement>('[data-scroll-container]')
+  if (!panel || !container) return
+
   const rect = panel.getBoundingClientRect()
-  const stickyClearance = 64
-  const viewportHeight = window.innerHeight || 0
-  if (viewportHeight > 0 && rect.top >= stickyClearance && rect.bottom <= viewportHeight) {
-    return
-  }
-  try {
-    const prefersReduced = typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    panel.scrollIntoView({ behavior: prefersReduced ? 'auto' : 'smooth', block: 'nearest' })
-  } catch {
-    /* Ignore unimplemented jsdom scrollIntoView. */
+  const containerRect = container.getBoundingClientRect()
+  const clearance = 8
+  const topBound = containerRect.top + clearance
+  const bottomBound = containerRect.bottom - clearance
+  if (rect.top >= topBound && rect.bottom <= bottomBound) return
+
+  const fitsInContainer = rect.height <= bottomBound - topBound
+  const delta = !fitsInContainer || rect.top < topBound
+    ? rect.top - topBound
+    : rect.bottom - bottomBound
+  const prefersReduced = typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const behavior = prefersReduced ? 'auto' : 'smooth'
+
+  if (typeof container.scrollBy === 'function') {
+    container.scrollBy({ top: delta, behavior })
+  } else {
+    container.scrollTop += delta
   }
 }
 
-function handleSelectInWindowMilestone(date: string) {
+async function handleSelectInWindowMilestone(date: string) {
   pinnedDate.value = date
+  await nextTick()
   scrollChartIntoViewIfNeeded()
 }
 
@@ -177,11 +187,11 @@ defineExpose({ stopMotion })
 <style scoped>
 .journey-visual { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; margin-top: var(--space-4); }
 .stale-chart-note { margin: 0; font-size: var(--font-xs); color: var(--text-secondary); }
-.chart-panel { border: 1px solid var(--border); min-width: 0; padding: 0; overflow: hidden; scroll-margin-top: 4.5rem; }
+.chart-panel { border: 1px solid var(--border); min-width: 0; padding: 0; overflow: hidden; scroll-margin-top: var(--space-2); }
 .chart-panel-body { padding: 14px; }
 .chart-panel :deep(.balance-chart) { margin: 0; }
 .horizon-note { color: var(--text-muted); font-size: var(--font-xs); margin: var(--space-3) 0 0; }
-@container plan (max-width: 21rem) {
+@container timeline (max-width: 21rem) {
   .chart-panel-body { padding: 12px; }
 }
 </style>
