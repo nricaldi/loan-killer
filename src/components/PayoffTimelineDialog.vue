@@ -118,7 +118,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div class="timeline-dialog-body">
+      <div class="timeline-dialog-body" data-scroll-container>
         <LoanTrajectory
           ref="trajectoryRef"
           :portfolio="portfolio"
@@ -137,6 +137,7 @@ onBeforeUnmount(() => {
 }
 
 .timeline-dialog-body {
+  container: timeline / inline-size;
   padding: var(--space-4);
   overflow-y: auto;
   min-height: 0;

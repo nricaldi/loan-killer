@@ -577,12 +577,12 @@ defineExpose({ stopMotion })
           :style="{ left: `${activeStop.xRatio * 100}%`, top: `${(1 - activeStop.planBalanceCents / yMax) * 100}%` }"
         />
       </div>
-    </div>
 
-    <div class="date-labels" aria-hidden="true">
-      <span>{{ startDateLabel }}</span>
-      <span v-if="midpointDate" class="midpoint-label">{{ formatDate(midpointDate, true) }}</span>
-      <span v-if="endDate !== balanceDate">{{ endDateLabel }}</span>
+      <div class="date-labels" aria-hidden="true">
+        <span>{{ startDateLabel }}</span>
+        <span v-if="midpointDate" class="midpoint-label">{{ formatDate(midpointDate, true) }}</span>
+        <span v-if="endDate !== balanceDate">{{ endDateLabel }}</span>
+      </div>
     </div>
 
     <p v-if="payoff && !payoffInView" class="beyond-chart-note" data-testid="payoff-beyond-chart">
@@ -797,8 +797,9 @@ defineExpose({ stopMotion })
 .chart-body {
   display: grid;
   grid-template-columns: minmax(2.75rem, auto) minmax(0, 1fr);
-  gap: var(--space-3);
-  height: clamp(12.5rem, 34cqi, 18rem);
+  grid-template-rows: clamp(12.5rem, 34vw, 18rem) auto;
+  column-gap: var(--space-3);
+  row-gap: var(--space-3);
   padding-right: var(--space-2);
 }
 
@@ -944,10 +945,11 @@ svg {
 }
 
 .date-labels {
+  grid-column: 2;
   display: flex;
   justify-content: space-between;
   gap: var(--space-2);
-  margin: var(--space-3) var(--space-2) 0 3.5rem;
+  margin: 0;
   font-size: var(--font-xs);
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -979,7 +981,7 @@ svg {
 
 @media (max-width: 35rem) {
   .chart-body {
-    height: 12rem;
+    grid-template-rows: 12rem auto;
   }
 
   .midpoint-label {
