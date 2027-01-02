@@ -179,7 +179,7 @@ onBeforeUnmount(() => {
     <div class="strategy-dialog-shell">
       <div class="strategy-dialog-head">
         <div class="head-copy">
-          <h3 id="strategy-dialog-title">Strategy</h3>
+          <h3 id="strategy-dialog-title">Payoff strategy</h3>
           <p class="head-subtitle">Choose where extra payments go.</p>
         </div>
         <button
@@ -200,8 +200,11 @@ onBeforeUnmount(() => {
             <label class="strategy-option-label">
               <input v-model="draftKind" type="radio" name="plan-strategy" value="auto" />
               <span class="option-copy">
-                <span class="option-title">Auto (Recommended)</span>
-                <span class="option-desc">Automatically picks the loan that saves the most interest.</span>
+                <span class="option-title-row">
+                  <span class="option-title">Save the most interest</span>
+                  <span class="recommended-badge">Recommended</span>
+                </span>
+                <span class="option-desc">Automatically picks the loan that saves you the most money.</span>
               </span>
             </label>
           </div>
@@ -211,7 +214,7 @@ onBeforeUnmount(() => {
               <input v-model="draftKind" type="radio" name="plan-strategy" value="highest-rate" />
               <span class="option-copy">
                 <span class="option-title">Highest rate first</span>
-                <span class="option-desc">Avalanche · Prioritize the loan with the highest APR.</span>
+                <span class="option-desc">Focus extra money on your highest APR loan (Avalanche).</span>
               </span>
             </label>
           </div>
@@ -221,7 +224,7 @@ onBeforeUnmount(() => {
               <input v-model="draftKind" type="radio" name="plan-strategy" value="smallest-balance" />
               <span class="option-copy">
                 <span class="option-title">Smallest balance first</span>
-                <span class="option-desc">Snowball · Prioritize the smallest remaining balance.</span>
+                <span class="option-desc">Pay off your smallest loan first for quicker wins (Snowball).</span>
               </span>
             </label>
           </div>
@@ -230,8 +233,8 @@ onBeforeUnmount(() => {
             <label class="strategy-option-label">
               <input v-model="draftKind" type="radio" name="plan-strategy" value="target-loan" />
               <span class="option-copy">
-                <span class="option-title">Choose a loan</span>
-                <span class="option-desc">Pay this loan first, then follow the highest rate.</span>
+                <span class="option-title">Focus on a specific loan</span>
+                <span class="option-desc">Pay one loan first, then move to the highest rate.</span>
               </span>
             </label>
             <div v-if="draftKind === 'target-loan'" class="target-picker-wrap">
@@ -415,11 +418,30 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.option-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .option-title {
   font-size: var(--font-sm);
   font-weight: 700;
   line-height: 1.25;
   color: var(--text);
+}
+
+.recommended-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: var(--savings-surface);
+  color: var(--savings-text);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1rem;
 }
 
 .option-desc {
@@ -558,7 +580,7 @@ onBeforeUnmount(() => {
     width: 100%;
     max-width: 100%;
     margin: auto 0 0;
-    border-radius: 20px 20px 0 0;
+    border-radius: 22px 22px 0 0;
     border-bottom: 0;
   }
 
