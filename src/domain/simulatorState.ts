@@ -948,6 +948,7 @@ export function reduceSimulator(
       const request: PayoffGoalRequest = {
         date,
         goalMonth: event.month,
+        goalKind: isCurrentMonth ? 'today' : 'by-month',
         oneTimeCents,
         preferences: effPrefs,
       }
