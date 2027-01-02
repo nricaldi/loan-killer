@@ -500,6 +500,8 @@ describe('unified progressive Plan and synced Loans workspace', () => {
     await settleExtras()
     expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$450')
     expect(wrapper.get('[data-testid="acc-pill-once"]').text()).toBe('$450')
+    expect(wrapper.get('[data-testid="payment-plan-card"]').classes()).toContain('is-highlighted')
+    expect(document.activeElement).toBe(wrapper.get('#payment-plan-heading').element)
 
     // Resetting back to $300 for the combined flow assertions below
     await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')

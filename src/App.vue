@@ -259,6 +259,7 @@ async function closeTimeline() {
 
 function openStrategy() {
   if (!showStrategyButton.value) return
+  pendingReveal.value = false
   accordionRef.value?.stop()
   strategyOpen.value = true
 }
@@ -305,10 +306,17 @@ function completeReveal() {
     if (!card) return
     document.getElementById('payment-plan-heading')?.focus({ preventScroll: true })
     const rect = card.getBoundingClientRect()
-    const overflow = rect.bottom - (window.innerHeight - 12)
-    const maxScroll = Math.max(0, rect.top - 72)
-    const scrollDelta = Math.min(overflow, maxScroll)
-    if (scrollDelta > 0 && typeof window.scrollBy === 'function') {
+    const stickyClearance = 72
+    let scrollDelta = 0
+    if (rect.top < stickyClearance) {
+      scrollDelta = rect.top - stickyClearance
+    } else {
+      const overflow = rect.bottom - (window.innerHeight - 12)
+      if (overflow > 0) {
+        scrollDelta = Math.min(overflow, rect.top - stickyClearance)
+      }
+    }
+    if (scrollDelta !== 0 && typeof window.scrollBy === 'function') {
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
       window.scrollBy({ top: scrollDelta, behavior: reduced ? 'instant' : 'smooth' })
     }
@@ -626,7 +634,7 @@ async function confirmImport(mode: 'replace' | 'add') {
             :has-active-plan="hasActiveVisualPlan"
             :portfolio-revision="portfolioViewRevision"
             @select-tab="activeTab = $event"
-            @before-leave-plan="() => { accordionRef?.stop(); simulator.stopMotion() }"
+            @before-leave-plan="() => { pendingReveal = false; accordionRef?.stop(); simulator.stopMotion() }"
             @before-leave-loans="loanListRef?.prepareToHide()"
           >
             <template #hero>
@@ -667,6 +675,7 @@ async function confirmImport(mode: 'replace' | 'add') {
                 @commit="simulator.flushComparison"
                 @goal="simulator.setGoal"
                 @clear-goal="simulator.clearGoal"
+                @open="pendingReveal = false"
                 @reveal="handleRevealPlan"
               />
             </template>

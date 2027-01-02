@@ -47,6 +47,7 @@ const emit = defineEmits<{
   commit: []
   goal: [month: string]
   clearGoal: []
+  open: []
   reveal: []
 }>()
 
@@ -286,6 +287,7 @@ function toggleRow(key: AccordionRowKey) {
   }
   // Never inject default values when opening a form — start strictly from current state.
   openRow.value = key
+  emit('open')
 }
 
 function resetDragTracking() {
