@@ -247,6 +247,7 @@ function tryFocusVisible(element: HTMLElement | null, preventScroll = false): bo
 }
 
 function openTimeline(event?: MouseEvent) {
+  pendingReveal.value = false
   timelineTriggerRef.value = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
   timelineOpen.value = true
 }
@@ -278,6 +279,7 @@ function handleApplyStrategy(next: PlanPreferences) {
 
 function openWhy() {
   if (!planWhy.value) return
+  pendingReveal.value = false
   whyOpen.value = true
 }
 
@@ -297,7 +299,15 @@ function handleResetPlan() {
 
 function completeReveal() {
   pendingReveal.value = false
-  if (!actionPlan.value.instructions) return
+  if (
+    !actionPlan.value.instructions
+    || timelineOpen.value
+    || strategyOpen.value
+    || whyOpen.value
+    || editorOpen.value
+    || transferOpen.value
+    || importPreview.value.open
+  ) return
   planJustRevealed.value = true
   clearTimeout(revealTimer)
   revealTimer = setTimeout(() => { planJustRevealed.value = false }, 350)
