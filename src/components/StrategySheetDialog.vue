@@ -167,7 +167,7 @@ onBeforeUnmount(() => {
   <dialog
     v-if="open"
     ref="dialogRef"
-    class="strategy-dialog"
+    class="dialog-sheet strategy-dialog"
     tabindex="-1"
     autofocus
     aria-labelledby="strategy-dialog-title"
@@ -176,10 +176,10 @@ onBeforeUnmount(() => {
     @click.self="handleCancel"
     @keydown.tab="containFocus"
   >
-    <div class="strategy-dialog-shell">
-      <div class="strategy-dialog-head">
+    <div class="dialog-shell strategy-dialog-shell">
+      <div class="dialog-head">
         <div class="head-copy">
-          <h3 id="strategy-dialog-title">Payoff strategy</h3>
+          <h3 id="strategy-dialog-title" class="dialog-title">Payoff strategy</h3>
           <p class="head-subtitle">Choose where extra payments go.</p>
         </div>
         <button
@@ -188,7 +188,9 @@ onBeforeUnmount(() => {
           aria-label="Close strategy options"
           @click="handleCancel"
         >
-          ×
+          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M4.5 4.5 13.5 13.5M13.5 4.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
         </button>
       </div>
 
@@ -283,7 +285,7 @@ onBeforeUnmount(() => {
           Cancel
         </button>
         <button
-          class="primary-button"
+          class="primary-button primary-button--solid"
           type="button"
           :disabled="!canApply"
           data-testid="strategy-apply"
@@ -298,70 +300,20 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .strategy-dialog {
-  width: min(26rem, calc(100% - var(--space-6)));
-  max-height: calc(100dvh - var(--space-6));
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-modal);
-  overflow: hidden;
-}
-
-.strategy-dialog::backdrop {
-  background: #20202080;
-}
-
-.strategy-dialog-shell {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(100dvh - var(--space-6));
-}
-
-.strategy-dialog-head {
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-shrink: 0;
+  --dialog-width: 26rem;
 }
 
 .head-copy {
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.strategy-dialog-head h3 {
-  margin: 0;
-  font-size: 1.0625rem;
-  line-height: 1.25;
-  font-weight: 700;
+  min-width: 0;
 }
 
 .head-subtitle {
   margin: 0;
   font-size: var(--font-xs);
   color: var(--text-secondary);
-}
-
-.dialog-close {
-  width: var(--size-touch-target);
-  height: var(--size-touch-target);
-  margin: -6px -6px -6px 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 1.375rem;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  flex-shrink: 0;
 }
 
 .strategy-dialog-body {
@@ -459,7 +411,7 @@ onBeforeUnmount(() => {
   min-height: var(--size-touch-target);
   padding: 0 10px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--text);
   font-family: inherit;
@@ -548,46 +500,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 
-.secondary-button,
-.primary-button {
-  min-height: var(--size-touch-target);
-  border-radius: var(--radius-sm);
-  font-family: inherit;
-  font-size: var(--font-sm);
-  font-weight: 650;
-  cursor: pointer;
-}
-
-.secondary-button {
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
-}
-
-.primary-button {
-  border: 0;
-  background: var(--highlight-background);
-  color: var(--highlight-text);
-}
-
-.primary-button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
 @media (max-width: 39.999rem) {
-  .strategy-dialog {
-    width: 100%;
-    max-width: 100%;
-    margin: auto 0 0;
-    border-radius: 22px 22px 0 0;
-    border-bottom: 0;
-  }
-
-  .strategy-dialog-shell {
-    max-height: 88dvh;
-  }
-
   .strategy-dialog-actions {
     padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
   }

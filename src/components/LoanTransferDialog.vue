@@ -360,7 +360,7 @@ onBeforeUnmount(() => {
   <dialog
     v-if="open"
     ref="dialogRef"
-    class="transfer-dialog"
+    class="dialog-sheet transfer-dialog"
     tabindex="-1"
     autofocus
     aria-labelledby="transfer-dialog-title"
@@ -369,10 +369,10 @@ onBeforeUnmount(() => {
     @click.self="emit('close')"
     @keydown.tab="containFocus"
   >
-    <div class="transfer-dialog-shell">
-      <div class="transfer-dialog-head">
+    <div class="dialog-shell transfer-dialog-shell">
+      <div class="dialog-head">
         <div class="head-copy">
-          <h3 id="transfer-dialog-title">{{ heading }}</h3>
+          <h3 id="transfer-dialog-title" class="dialog-title">{{ heading }}</h3>
         </div>
         <button
           class="dialog-close"
@@ -380,7 +380,9 @@ onBeforeUnmount(() => {
           aria-label="Close share and backup sheet"
           @click="emit('close')"
         >
-          ×
+          <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M4.5 4.5 13.5 13.5M13.5 4.5l-9 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
         </button>
       </div>
 
@@ -398,7 +400,7 @@ onBeforeUnmount(() => {
           <div class="primary-action-stack">
             <button
               v-if="canNativeShare"
-              class="primary-button full-width"
+              class="primary-button primary-button--solid full-width"
               type="button"
               :disabled="!shareUrl || preparingShareUrl"
               data-testid="native-share-link"
@@ -407,7 +409,7 @@ onBeforeUnmount(() => {
               Share link
             </button>
             <button
-              :class="canNativeShare ? 'secondary-button full-width' : 'primary-button full-width'"
+              :class="canNativeShare ? 'secondary-button full-width' : 'primary-button primary-button--solid full-width'"
               type="button"
               :disabled="!shareUrl || preparingShareUrl"
               data-testid="copy-share-link"
@@ -529,7 +531,7 @@ onBeforeUnmount(() => {
           />
 
           <button
-            class="primary-button full-width"
+            class="primary-button primary-button--solid full-width"
             type="button"
             data-testid="choose-json-file-button"
             @click="openFilePicker"
@@ -578,35 +580,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .transfer-dialog {
-  width: min(27rem, calc(100% - var(--space-6)));
-  max-height: calc(100dvh - var(--space-6));
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-modal);
-  overflow: hidden;
-}
-
-.transfer-dialog::backdrop {
-  background: #20202080;
-}
-
-.transfer-dialog-shell {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(100dvh - var(--space-6));
-}
-
-.transfer-dialog-head {
-  padding: var(--space-4) var(--space-4) var(--space-3);
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
-  flex-shrink: 0;
+  --dialog-width: 27rem;
 }
 
 .head-copy {
@@ -614,37 +588,6 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-}
-
-.transfer-dialog-head h3 {
-  margin: 0;
-  font-size: 1.0625rem;
-  line-height: 1.25;
-  font-weight: 700;
-}
-
-.head-subtitle {
-  margin: 0;
-  font-size: var(--font-xs);
-  line-height: 1.45;
-  color: var(--text-secondary);
-}
-
-.dialog-close {
-  width: var(--size-touch-target);
-  height: var(--size-touch-target);
-  margin: -6px -6px -6px 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 1.375rem;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  touch-action: manipulation;
 }
 
 .transfer-dialog-body {
@@ -722,60 +665,14 @@ onBeforeUnmount(() => {
   color: var(--text-secondary);
 }
 
-.card-actions {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: var(--space-2);
-}
-
-.card-actions.split {
-  grid-template-columns: 1fr 1fr;
-}
-
 .full-width {
   width: 100%;
-}
-
-.secondary-button,
-.primary-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--size-touch-target);
-  padding: 0 var(--space-4);
-  border-radius: var(--radius-sm);
-  font-family: inherit;
-  font-size: var(--font-sm);
-  font-weight: 650;
-  line-height: 1;
-  text-box-trim: trim-both;
-  text-box-edge: cap alphabetic;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.secondary-button {
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text);
-}
-
-.primary-button {
-  border: 0;
-  background: var(--highlight-background);
-  color: var(--highlight-text);
-}
-
-.primary-button:disabled,
-.secondary-button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .status-feedback {
   margin: 0;
   padding: 10px 14px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--savings-surface);
   color: var(--savings-text);
   font-size: var(--font-xs);
@@ -787,7 +684,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 10px 12px;
   border: 1px solid var(--danger);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-muted);
   color: var(--danger);
   font-size: var(--font-xs);
@@ -811,7 +708,7 @@ onBeforeUnmount(() => {
   width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-control);
   background: var(--surface-muted);
   color: var(--text);
   font-family: inherit;
@@ -848,18 +745,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 39.999rem) {
-  .transfer-dialog {
-    width: 100%;
-    max-width: 100%;
-    margin: auto 0 0;
-    border-radius: 20px 20px 0 0;
-    border-bottom: 0;
-  }
-
-  .transfer-dialog-shell {
-    max-height: 88dvh;
-  }
-
   .transfer-dialog-body {
     padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom, 0px));
   }

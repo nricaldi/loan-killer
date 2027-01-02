@@ -577,8 +577,9 @@ async function confirmImport(mode: 'replace' | 'add') {
       <button v-if="portfolio" ref="addButton" class="add-button header-add" type="button" @click="addLoan">+ Add loan</button>
     </header>
 
-    <LoanModal v-if="editorOpen" :editing="!!editingLoan" :initial-focus="editorInitialFocus" @close="closeEditor">
+    <LoanModal v-if="editorOpen" :editing="!!editingLoan" :from-example="editingLoan?.fromExample" :initial-focus="editorInitialFocus" @close="closeEditor">
       <LoanForm
+        embedded
         :initial-loan="editingLoan"
         :from-example="editingLoan?.fromExample"
         :current-date="currentDate"
