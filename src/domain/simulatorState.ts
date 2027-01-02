@@ -85,7 +85,6 @@ export type CalculationState =
       readonly requestedIntent: PlanIntent
       readonly solvedMonthlyCents: number | null
       readonly goalPayoffDate: string | null
-      readonly previousSolvedMonthlyCents: number | null
       readonly request?: ComparisonRequestSpec
       readonly goalRequestDate?: string
     }
@@ -104,7 +103,6 @@ export interface SimulatorState {
   readonly generation: number
   readonly generalError: string | null
   readonly preferenceNotice: string
-  readonly goalDeltaNotice: string
   readonly paymentDate: string
   readonly anchorDate: string
   readonly lastLoanTermsKey: string
@@ -116,7 +114,6 @@ export type SimulatorEvent =
   | { readonly type: 'OneTimeEdited'; readonly value: string; readonly source: ExtraChangeSource }
   | { readonly type: 'MonthlyEdited'; readonly value: string; readonly source: ExtraChangeSource }
   | { readonly type: 'RowCleared'; readonly field: SavingCardKind }
-  | { readonly type: 'AdoptSolvedMonthly' }
   | { readonly type: 'GoalRequested'; readonly goal: Exclude<PlanGoal, { kind: 'none' }> }
   | { readonly type: 'GoalCleared' }
   | { readonly type: 'PlanPreferencesApplied'; readonly preferences: PlanPreferences }
@@ -158,19 +155,8 @@ export interface SimulatorTransition {
 }
 
 const INVALID_AMOUNT_MESSAGE = 'Enter $0–$10,000,000 with up to two decimal places.'
-const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
 
 export { loanTermsKey }
-
-function formatShortMonth(ym: string): string {
-  const monthIdx = Number(ym.slice(5, 7)) - 1
-  return `${SHORT_MONTHS[monthIdx] ?? ym} ${ym.slice(0, 4)}`
-}
-
-function formatCompactMoney(cents: number): string {
-  if (cents % 100 === 0) return `$${(cents / 100).toLocaleString('en-US')}`
-  return `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-}
 
 export function formatCentsForDraft(cents: number): string {
   if (cents <= 0) return '0'
@@ -238,7 +224,6 @@ export function createSimulatorState(loans: readonly LoanRecord[], today: string
     generation: 0,
     generalError: null,
     preferenceNotice: '',
-    goalDeltaNotice: '',
     paymentDate: today,
     anchorDate: today,
     lastLoanTermsKey: loanTermsKey(loans),
@@ -354,28 +339,12 @@ function defaultScenarioFor(oneTimeCents: number, extraMonthlyCents: number): Ex
   return oneTimeCents > 0 ? 'one-time' : 'monthly'
 }
 
-function buildGoalDeltaNotice(
-  month: string,
-  previousSolvedMonthlyCents: number | null,
-  nextSolvedMonthlyCents: number,
-): string {
-  if (previousSolvedMonthlyCents === null || previousSolvedMonthlyCents === nextSolvedMonthlyCents) {
-    return ''
-  }
-  const monthLabel = formatShortMonth(month)
-  if (nextSolvedMonthlyCents === 0) {
-    return `Already on track for ${monthLabel} — no extra monthly payment needed.`
-  }
-  return `To keep ${monthLabel}, extra monthly changed from ${formatCompactMoney(previousSolvedMonthlyCents)} to ${formatCompactMoney(nextSolvedMonthlyCents)}/mo.`
-}
-
 function startCalculation(
   state: SimulatorState,
   loans: readonly LoanRecord[],
   today: string,
   options: {
     scheduleMode: ComparisonScheduleMode
-    previousSolvedMonthlyCents?: number | null
   },
 ): SimulatorTransition {
   const effects: SimulatorEffect[] = cancelInFlightEffects(state)
@@ -447,7 +416,6 @@ function startCalculation(
       return {
         state: {
           ...baseState,
-          goalDeltaNotice: '',
           calculation: { status: 'ready', generation },
           verified: {
             intent,
@@ -467,7 +435,6 @@ function startCalculation(
         state: {
           ...baseState,
           verified: null,
-          goalDeltaNotice: '',
           calculation: {
             status: 'failed',
             generation,
@@ -542,7 +509,6 @@ function startCalculation(
           requestedIntent: intent,
           solvedMonthlyCents: null,
           goalPayoffDate: null,
-          previousSolvedMonthlyCents: options.previousSolvedMonthlyCents ?? null,
           goalRequestDate: today,
         },
       },
@@ -555,7 +521,6 @@ function startCalculation(
     return {
       state: {
         ...baseState,
-        goalDeltaNotice: '',
         verified: null,
         calculation: { status: 'idle', generation },
       },
@@ -580,7 +545,6 @@ function startCalculation(
   return {
     state: {
       ...baseState,
-      goalDeltaNotice: '',
       calculation: {
         status: 'calculating',
         generation,
@@ -589,7 +553,6 @@ function startCalculation(
         requestedIntent: intent,
         solvedMonthlyCents: null,
         goalPayoffDate: null,
-        previousSolvedMonthlyCents: null,
         request,
       },
     },
@@ -638,9 +601,6 @@ export function reduceSimulator(
         }
       }
 
-      const previousSolved = state.intent.goal.kind === 'by-month'
-        ? selectSolvedMonthlyCents(state)
-        : null
       const nextGoal: PlanGoal = wasToday ? { kind: 'none' } : state.intent.goal
       const nextState: SimulatorState = {
         ...state,
@@ -657,13 +617,9 @@ export function reduceSimulator(
             : {}),
         },
         preferenceNotice: '',
-        goalDeltaNotice: nextGoal.kind === 'by-month' ? state.goalDeltaNotice : '',
       }
       const scheduleMode: ComparisonScheduleMode = event.source === 'input' ? 'debounced' : 'immediate'
-      return startCalculation(nextState, context.loans, context.today, {
-        scheduleMode,
-        previousSolvedMonthlyCents: previousSolved,
-      })
+      return startCalculation(nextState, context.loans, context.today, { scheduleMode })
     }
 
     case 'MonthlyEdited': {
@@ -715,7 +671,6 @@ export function reduceSimulator(
             : {}),
         },
         preferenceNotice: '',
-        goalDeltaNotice: '',
       }
       const scheduleMode: ComparisonScheduleMode = event.source === 'input' ? 'debounced' : 'immediate'
       return startCalculation(nextState, context.loans, context.today, { scheduleMode })
@@ -728,9 +683,6 @@ export function reduceSimulator(
         if (!wasInvalid && state.intent.userOneTimeCents === 0 && !wasToday) {
           return { state, effects: [] }
         }
-        const previousSolved = state.intent.goal.kind === 'by-month'
-          ? selectSolvedMonthlyCents(state)
-          : null
         const nextGoal: PlanGoal = wasToday ? { kind: 'none' } : state.intent.goal
         const nextState: SimulatorState = {
           ...state,
@@ -744,12 +696,8 @@ export function reduceSimulator(
             oneTime: { raw: '0' },
           },
           preferenceNotice: '',
-          goalDeltaNotice: nextGoal.kind === 'by-month' ? state.goalDeltaNotice : '',
         }
-        return startCalculation(nextState, context.loans, context.today, {
-          scheduleMode: 'immediate',
-          previousSolvedMonthlyCents: previousSolved,
-        })
+        return startCalculation(nextState, context.loans, context.today, { scheduleMode: 'immediate' })
       }
 
       // Clearing Monthly explicitly sets manual Monthly to $0 and exits any active goal.
@@ -769,28 +717,6 @@ export function reduceSimulator(
           monthly: { raw: '0' },
         },
         preferenceNotice: '',
-        goalDeltaNotice: '',
-      }
-      return startCalculation(nextState, context.loans, context.today, { scheduleMode: 'immediate' })
-    }
-
-    case 'AdoptSolvedMonthly': {
-      if (state.intent.goal.kind !== 'by-month') return { state, effects: [] }
-      const solved = selectSolvedMonthlyCents(state)
-      if (solved === null || solved <= 0) return { state, effects: [] }
-      const nextState: SimulatorState = {
-        ...state,
-        intent: {
-          ...state.intent,
-          userMonthlyCents: solved,
-          goal: { kind: 'none' },
-        },
-        drafts: {
-          ...state.drafts,
-          monthly: { raw: formatCentsForDraft(solved) },
-        },
-        preferenceNotice: '',
-        goalDeltaNotice: '',
       }
       return startCalculation(nextState, context.loans, context.today, { scheduleMode: 'immediate' })
     }
@@ -804,10 +730,7 @@ export function reduceSimulator(
       ) {
         return { state, effects: [] }
       }
-      // Picking a goal supersedes any malformed monthly draft so Row 2 errors never block Row 3.
-      const nextMonthlyDraft = state.drafts.monthly.error
-        ? { raw: formatCentsForDraft(state.intent.userMonthlyCents) }
-        : state.drafts.monthly
+      // Selecting a payoff date supersedes any prior monthly budget so clearing the date never resurrects it.
       const nextOneTimeDraft = event.goal.kind === 'today' && state.drafts.oneTime.error
         ? { raw: formatCentsForDraft(state.intent.userOneTimeCents) }
         : state.drafts.oneTime
@@ -815,14 +738,14 @@ export function reduceSimulator(
         ...state,
         intent: {
           ...state.intent,
+          userMonthlyCents: 0,
           goal: event.goal,
         },
         drafts: {
           oneTime: nextOneTimeDraft,
-          monthly: nextMonthlyDraft,
+          monthly: { raw: '0' },
         },
         preferenceNotice: '',
-        goalDeltaNotice: '',
       }
       return startCalculation(nextState, context.loans, context.today, { scheduleMode: 'immediate' })
     }
@@ -831,22 +754,21 @@ export function reduceSimulator(
       if (state.intent.goal.kind === 'none' && state.calculation.status !== 'failed') {
         return { state, effects: [] }
       }
+      // Clearing the date keeps manual Today intact and clears monthly to $0.
       const nextState: SimulatorState = {
         ...state,
         intent: {
           ...state.intent,
+          userMonthlyCents: 0,
           goal: { kind: 'none' },
         },
         drafts: {
           oneTime: state.drafts.oneTime.error
             ? state.drafts.oneTime
             : { raw: formatCentsForDraft(state.intent.userOneTimeCents) },
-          monthly: state.drafts.monthly.error
-            ? state.drafts.monthly
-            : { raw: formatCentsForDraft(state.intent.userMonthlyCents) },
+          monthly: { raw: '0' },
         },
         preferenceNotice: '',
-        goalDeltaNotice: '',
       }
       return startCalculation(nextState, context.loans, context.today, { scheduleMode: 'immediate' })
     }
@@ -871,18 +793,12 @@ export function reduceSimulator(
         }
       }
 
-      const previousSolved = state.intent.goal.kind === 'by-month'
-        ? selectSolvedMonthlyCents(state)
-        : null
       const nextState: SimulatorState = {
         ...state,
         intent: nextIntent,
         preferenceNotice: '',
       }
-      return startCalculation(nextState, context.loans, context.today, {
-        scheduleMode: 'immediate',
-        previousSolvedMonthlyCents: previousSolved,
-      })
+      return startCalculation(nextState, context.loans, context.today, { scheduleMode: 'immediate' })
     }
 
     case 'ComparisonFlushed': {
@@ -910,7 +826,7 @@ export function reduceSimulator(
       ) {
         return { state, effects: [] }
       }
-      const { requestedIntent, previousSolvedMonthlyCents, goalRequestDate } = state.calculation
+      const { requestedIntent, goalRequestDate } = state.calculation
       if (requestedIntent.goal.kind !== 'by-month') {
         return { state, effects: [] }
       }
@@ -921,21 +837,19 @@ export function reduceSimulator(
           { ...state, anchorDate: context.today, paymentDate: context.today },
           context.loans,
           context.today,
-          { scheduleMode: 'immediate', previousSolvedMonthlyCents },
+          { scheduleMode: 'immediate' },
         )
       }
 
       const solvedMonthlyCents = event.result.extraMonthlyCents
       const targetMonth = requestedIntent.goal.month
       const effPrefs = effectivePreferences(requestedIntent.preferences, context.loans)
-      const deltaNotice = buildGoalDeltaNotice(targetMonth, previousSolvedMonthlyCents, solvedMonthlyCents)
 
       // Minimums alone already meet the goal — valid goal result with no extra-payment recommendation needed.
       if (!isPlanActive(requestedIntent.userOneTimeCents, solvedMonthlyCents, effPrefs, context.loans.length)) {
         return {
           state: {
             ...state,
-            goalDeltaNotice: deltaNotice,
             calculation: { status: 'ready', generation: event.generation },
             verified: {
               intent: requestedIntent,
@@ -972,7 +886,6 @@ export function reduceSimulator(
             requestedIntent,
             solvedMonthlyCents,
             goalPayoffDate: event.result.payoffDate,
-            previousSolvedMonthlyCents,
             request,
           },
         },
@@ -1000,7 +913,6 @@ export function reduceSimulator(
         state: {
           ...state,
           verified: null,
-          goalDeltaNotice: '',
           calculation: {
             status: 'failed',
             generation: event.generation,
@@ -1020,7 +932,7 @@ export function reduceSimulator(
       ) {
         return { state, effects: [] }
       }
-      const { requestedIntent, solvedMonthlyCents, goalPayoffDate, previousSolvedMonthlyCents, request } = state.calculation
+      const { requestedIntent, solvedMonthlyCents, goalPayoffDate, request } = state.calculation
       const selected = defaultScenarioFor(request.oneTimeCents, request.extraMonthlyCents)
       const chosenPlan = event.recommendations.plans[selected]
 
@@ -1033,7 +945,6 @@ export function reduceSimulator(
             state: {
               ...state,
               verified: null,
-              goalDeltaNotice: '',
               calculation: {
                 status: 'failed',
                 generation: event.generation,
@@ -1048,14 +959,9 @@ export function reduceSimulator(
         }
       }
 
-      const deltaNotice = requestedIntent.goal.kind === 'by-month' && solvedMonthlyCents !== null
-        ? buildGoalDeltaNotice(requestedIntent.goal.month, previousSolvedMonthlyCents, solvedMonthlyCents)
-        : ''
-
       return {
         state: {
           ...state,
-          goalDeltaNotice: deltaNotice,
           calculation: { status: 'ready', generation: event.generation },
           verified: {
             intent: requestedIntent,
@@ -1087,7 +993,6 @@ export function reduceSimulator(
           state: {
             ...state,
             verified: null,
-            goalDeltaNotice: '',
             calculation: {
               status: 'failed',
               generation: event.generation,
@@ -1140,7 +1045,6 @@ export function reduceSimulator(
         ...state,
         intent: { ...state.intent, preferences: nextPrefs },
         preferenceNotice,
-        goalDeltaNotice: '',
         verified: termsChanged ? null : state.verified,
         anchorDate: context.today,
         paymentDate: context.today,

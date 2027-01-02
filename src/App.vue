@@ -151,13 +151,11 @@ const {
   drafts,
   preferences,
   preferenceNotice,
-  goalDeltaNotice,
   generation,
   userOneTimeCents,
   userMonthlyCents,
   effectiveMonthlyCents,
   solvedMonthlyCents,
-  goalPayoffDate,
   errors,
   activeRecommendation,
   unavailable,
@@ -711,11 +709,9 @@ async function confirmImport(mode: 'replace' | 'add') {
                 :effective-monthly-cents="effectiveMonthlyCents"
                 :solved-monthly-cents="solvedMonthlyCents"
                 :goal="goal"
-                :goal-payoff-date="goalPayoffDate"
                 :goal-failure="goalFailure"
                 :drafts="drafts"
                 :is-covered-budget="isCoveredBudget"
-                :full-payoff-total-cents="fullPayoff?.totalCents ?? null"
                 :disabled="!sortedLoans.length"
                 :balance-cents="baselinePortfolio ? baselinePortfolio.principalCents + baselinePortfolio.accruedInterestCents : 0"
                 :minimum-cents="baselinePortfolio?.monthlyPaymentCents ?? 0"
@@ -727,11 +723,9 @@ async function confirmImport(mode: 'replace' | 'add') {
                 :has-valid-plan="hasValidPlan"
                 :errors="errors"
                 :preference-notice="preferenceNotice"
-                :goal-delta-notice="goalDeltaNotice"
                 @edit-one-time="simulator.editOneTime"
                 @edit-monthly="simulator.editMonthly"
                 @clear-row="simulator.clearRow"
-                @adopt-solved-monthly="simulator.adoptSolvedMonthly"
                 @set-goal="simulator.setGoal"
                 @clear-goal="simulator.clearGoal"
                 @commit="simulator.flushComparison"

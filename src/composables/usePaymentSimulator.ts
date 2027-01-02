@@ -129,7 +129,6 @@ export function usePaymentSimulator(
   const drafts = computed(() => state.value.drafts)
   const preferences = computed(() => state.value.intent.preferences)
   const preferenceNotice = computed(() => state.value.preferenceNotice)
-  const goalDeltaNotice = computed(() => state.value.goalDeltaNotice)
   const generation = computed(() => state.value.generation)
 
   const userOneTimeCents = computed(() => state.value.intent.userOneTimeCents)
@@ -287,10 +286,6 @@ export function usePaymentSimulator(
     dispatch({ type: 'RowCleared', field })
   }
 
-  function adoptSolvedMonthly() {
-    dispatch({ type: 'AdoptSolvedMonthly' })
-  }
-
   function setGoal(nextGoal: Exclude<PlanGoal, { kind: 'none' }>) {
     dispatch({ type: 'GoalRequested', goal: nextGoal })
   }
@@ -333,7 +328,6 @@ export function usePaymentSimulator(
     drafts,
     preferences,
     preferenceNotice,
-    goalDeltaNotice,
     generation,
     userOneTimeCents,
     userMonthlyCents,
@@ -370,7 +364,6 @@ export function usePaymentSimulator(
     editOneTime,
     editMonthly,
     clearRow,
-    adoptSolvedMonthly,
     setGoal,
     clearGoal,
     applyPreferences,

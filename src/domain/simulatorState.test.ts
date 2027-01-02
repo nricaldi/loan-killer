@@ -113,7 +113,7 @@ function runSync(
 }
 
 describe('simulatorState orthogonal state machine', () => {
-  it('1. preserves manual $300 today and $75/mo across future goal -> Today -> future goal -> Clear', () => {
+  it('1. preserves manual $300 today across future goal -> Today -> future goal -> Clear, while clearing the date resets monthly to $0', () => {
     const loans = [loanHigh, loanLow]
     const ctx: SimulatorContext = { loans, today: TODAY }
     let state = createSimulatorState(loans, TODAY)
@@ -123,19 +123,18 @@ describe('simulatorState orthogonal state machine', () => {
     expect(state.intent.userOneTimeCents).toBe(30_000)
     expect(state.intent.userMonthlyCents).toBe(7_500)
 
-    // Pick future goal: userMonthlyCents stays preserved while solvedMonthlyCents drives the plan.
+    // Pick future goal: supersedes prior manual monthly while keeping manual $300 today intact.
     state = runSync(state, { type: 'GoalRequested', goal: { kind: 'by-month', month: '2028-06' } }, ctx).state
     expect(state.intent.goal).toEqual({ kind: 'by-month', month: '2028-06' })
     expect(state.intent.userOneTimeCents).toBe(30_000)
-    expect(state.intent.userMonthlyCents).toBe(7_500)
+    expect(state.intent.userMonthlyCents).toBe(0)
     expect(selectSolvedMonthlyCents(state)).toBeGreaterThan(0)
 
-    // Switch to explicit Today goal: quote is derived, manual amounts untouched.
+    // Switch to explicit Today goal: quote is derived, manual Today untouched.
     state = runSync(state, { type: 'GoalRequested', goal: { kind: 'today' } }, ctx).state
     expect(state.intent.goal).toEqual({ kind: 'today' })
     expect(selectFullPayoff(state)?.totalCents).toBe(900_000)
     expect(state.intent.userOneTimeCents).toBe(30_000)
-    expect(state.intent.userMonthlyCents).toBe(7_500)
 
     // Switch back to future goal: uses manual $300 today, NOT $9,000 payoff quote!
     state = runSync(state, { type: 'GoalRequested', goal: { kind: 'by-month', month: '2028-06' } }, ctx).state
@@ -143,13 +142,13 @@ describe('simulatorState orthogonal state machine', () => {
     expect(selectEffectiveOneTimeCents(state)).toBe(30_000)
     expect(selectSolvedMonthlyCents(state)).toBeGreaterThan(0)
 
-    // Clear goal: restores exact manual $300 today and $75/mo!
+    // Clear goal: keeps $300 today and resets monthly to $0 (does NOT resurrect prior $75/mo).
     state = runSync(state, { type: 'GoalCleared' }, ctx).state
     expect(state.intent.goal).toEqual({ kind: 'none' })
     expect(state.intent.userOneTimeCents).toBe(30_000)
-    expect(state.intent.userMonthlyCents).toBe(7_500)
+    expect(state.intent.userMonthlyCents).toBe(0)
     expect(selectEffectiveOneTimeCents(state)).toBe(30_000)
-    expect(selectEffectiveMonthlyCents(state)).toBe(7_500)
+    expect(selectEffectiveMonthlyCents(state)).toBe(0)
   })
 
   it('2. keeps deadline locked across Today, Strategy, and Rollover edits — including zero-extra on-track and re-solving when Today decreases', () => {
@@ -161,12 +160,11 @@ describe('simulatorState orthogonal state machine', () => {
     const initialSolved = selectSolvedMonthlyCents(state)!
     expect(initialSolved).toBeGreaterThan(0)
 
-    // Adding $300 today keeps 2029-06 locked and lowers required monthly extra with delta notice.
+    // Adding $300 today keeps 2029-06 locked and lowers required monthly extra.
     state = runSync(state, { type: 'OneTimeEdited', value: '300', source: 'nudge' }, ctx).state
     expect(state.intent.goal).toEqual({ kind: 'by-month', month: '2029-06' })
     const afterToday = selectSolvedMonthlyCents(state)!
     expect(afterToday).toBeLessThan(initialSolved)
-    expect(state.goalDeltaNotice).toContain('Jun 2029')
 
     // Toggling Rollover ON keeps 2029-06 locked and re-solves.
     state = runSync(state, {
@@ -190,7 +188,7 @@ describe('simulatorState orthogonal state machine', () => {
     expect(selectSolvedMonthlyCents(state)!).toBeGreaterThan(0)
   })
 
-  it('3. preserves goal ownership on unchanged Monthly focus/blur and supports AdoptSolvedMonthly', () => {
+  it('3. preserves goal ownership on unchanged Monthly focus/blur and exits cleanly on a different amount', () => {
     const loans = [loanHigh, loanLow]
     const ctx: SimulatorContext = { loans, today: TODAY }
     let state = createSimulatorState(loans, TODAY)
@@ -203,11 +201,11 @@ describe('simulatorState orthogonal state machine', () => {
     state = runSync(state, { type: 'MonthlyEdited', value: solvedStr, source: 'blur' }, ctx).state
     expect(state.intent.goal).toEqual({ kind: 'by-month', month: '2028-06' })
 
-    // Explicitly adopting the solved amount exits goal and preserves cent-accurate monthly budget.
-    state = runSync(state, { type: 'AdoptSolvedMonthly' }, ctx).state
+    // Editing Monthly to a new amount cleanly exits goal control into manual monthly.
+    state = runSync(state, { type: 'MonthlyEdited', value: '200', source: 'nudge' }, ctx).state
     expect(state.intent.goal).toEqual({ kind: 'none' })
-    expect(state.intent.userMonthlyCents).toBe(solved)
-    expect(selectEffectiveMonthlyCents(state)).toBe(solved)
+    expect(state.intent.userMonthlyCents).toBe(20_000)
+    expect(selectEffectiveMonthlyCents(state)).toBe(20_000)
   })
 
   it('4. retains requested goal and preferences on unreachable solve so reversing preference recovers cleanly', () => {
@@ -256,12 +254,12 @@ describe('simulatorState orthogonal state machine', () => {
     expect(selectEffectiveOneTimeCents(state)).toBe(20_000)
     expect(selectActiveRecommendation(state)).not.toBeNull()
 
-    // Re-enter Today, then edit Today -> exits cleanly and restores $150 manual Monthly.
+    // Re-enter Today, then edit Today -> exits cleanly with $500 today and $0 monthly (never resurrecting old monthly).
     state = runSync(state, { type: 'GoalRequested', goal: { kind: 'today' } }, ctx).state
     state = runSync(state, { type: 'OneTimeEdited', value: '500', source: 'nudge' }, ctx).state
     expect(state.intent.goal).toEqual({ kind: 'none' })
     expect(state.intent.userOneTimeCents).toBe(50_000)
-    expect(state.intent.userMonthlyCents).toBe(15_000)
+    expect(state.intent.userMonthlyCents).toBe(0)
   })
 
   it('6. handles midnight, month-end, and year-end rollovers without converting a calendar deadline into Pay off today', () => {

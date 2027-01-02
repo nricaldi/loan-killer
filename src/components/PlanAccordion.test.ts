@@ -10,11 +10,9 @@ function mountAccordion(overrides: Partial<InstanceType<typeof PlanAccordion>['$
       effectiveMonthlyCents: 0,
       solvedMonthlyCents: null,
       goal: { kind: 'none' },
-      goalPayoffDate: null,
       goalFailure: null,
       drafts: { oneTime: { raw: '0' }, monthly: { raw: '0' } },
       isCoveredBudget: false,
-      fullPayoffTotalCents: null,
       disabled: false,
       balanceCents: 2_559_500,
       minimumCents: 31_500,
@@ -57,7 +55,6 @@ describe('PlanAccordion', () => {
   it('distinguishes slider position 0 (Today) from position 1 (current calendar month) and keeps slider unlocked', async () => {
     const wrapper = mountAccordion({
       goal: { kind: 'today' },
-      fullPayoffTotalCents: 2_559_500,
       hasValidPlan: true,
     })
 
@@ -88,9 +85,9 @@ describe('PlanAccordion', () => {
     wrapper.unmount()
   })
 
-  it('highlights goal-solved matching presets, offers Keep $X/mo without date, and shows Back to $X/mo on Goal Clear', async () => {
+  it('highlights goal-solved matching presets with zero inline helper text and keeps Clear clean', async () => {
     const wrapper = mountAccordion({
-      userMonthlyCents: 7_500,
+      userMonthlyCents: 0,
       effectiveMonthlyCents: 5_000,
       solvedMonthlyCents: 5_000,
       goal: { kind: 'by-month', month: '2032-10' },
@@ -100,14 +97,12 @@ describe('PlanAccordion', () => {
     expect(wrapper.get('[data-testid="acc-pill-month"]').text()).toBe('+$50/mo · from date')
     expect(wrapper.get('[data-testid="acc-pill-goal"]').text()).toBe('Oct 2032')
 
-    // Opening Monthly highlights matching $50 preset (no blanking!) and shows adoption link + Clear monthly & date
+    // Opening Monthly highlights matching $50 preset with no helper captions or extra buttons
     await wrapper.get('[data-testid="acc-toggle-month"]').trigger('click')
     expect(wrapper.get('[data-testid="month-preset-50"]').classes()).toContain('on')
-    expect(wrapper.get('[data-testid="adopt-solved-monthly"]').text()).toBe('Keep $50/mo without date')
-    expect(wrapper.get('[data-testid="month-body-clear"]').text()).toBe('Clear monthly & date')
-
-    await wrapper.get('[data-testid="adopt-solved-monthly"]').trigger('click')
-    expect(wrapper.emitted('adoptSolvedMonthly')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="month-goal-context"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="adopt-solved-monthly"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="month-body-clear"]').text()).toBe('Clear')
 
     // Focusing Monthly during a pending goal update and blurring after settlement without typing must NOT emit editMonthly
     const monthInput = wrapper.get('[data-testid="month-custom-input"]')
@@ -116,9 +111,10 @@ describe('PlanAccordion', () => {
     await monthInput.trigger('blur')
     expect(wrapper.emitted('editMonthly')).toBeUndefined()
 
-    // Opening Goal shows "Back to $75/mo" restoration hint beside Clear, and Clear keeps row open
+    // Opening Goal has clean Clear button (no restore hint) and keeps row open on Clear
     await wrapper.get('[data-testid="acc-toggle-goal"]').trigger('click')
-    expect(wrapper.get('[data-testid="goal-restore-hint"]').text()).toBe('Back to $75/mo')
+    expect(wrapper.find('[data-testid="goal-restore-hint"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="goal-body-clear"]').text()).toBe('Clear')
     await wrapper.get('[data-testid="goal-body-clear"]').trigger('click')
     expect(wrapper.emitted('clearGoal')).toHaveLength(1)
     expect(wrapper.find('#acc-body-goal').exists()).toBe(true)

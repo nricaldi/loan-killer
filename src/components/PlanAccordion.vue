@@ -32,11 +32,9 @@ const props = withDefaults(defineProps<{
   effectiveMonthlyCents: number
   solvedMonthlyCents: number | null
   goal: PlanGoal
-  goalPayoffDate?: string | null
   goalFailure?: GoalFailure | null
   drafts: PlanDrafts
   isCoveredBudget?: boolean
-  fullPayoffTotalCents?: number | null
   disabled: boolean
   balanceCents: number
   minimumCents: number
@@ -48,21 +46,16 @@ const props = withDefaults(defineProps<{
   hasValidPlan: boolean
   errors: { amount?: string; monthly?: string; general?: string }
   preferenceNotice?: string
-  goalDeltaNotice?: string
 }>(), {
-  goalPayoffDate: null,
   goalFailure: null,
   isCoveredBudget: false,
-  fullPayoffTotalCents: null,
   preferenceNotice: '',
-  goalDeltaNotice: '',
 })
 
 const emit = defineEmits<{
   editOneTime: [value: string, source: ExtraChangeSource]
   editMonthly: [value: string, source: ExtraChangeSource]
   clearRow: [field: SavingCardKind]
-  adoptSolvedMonthly: []
   setGoal: [goal: Exclude<PlanGoal, { kind: 'none' }>]
   clearGoal: []
   commit: []
@@ -288,29 +281,6 @@ const goalPill = computed<{ text: string; tone: 'active' | 'muted' | 'error' } |
   return null
 })
 
-const goalOnTrackText = computed(() => {
-  if (props.goal.kind !== 'by-month' || props.goalFailure || props.isCalculating) return ''
-  if (props.solvedMonthlyCents !== 0) return ''
-  if (props.isCoveredBudget) return 'Already on track · Today'
-  if (props.goalPayoffDate) return `Already on track · ${formatMonthLabel(props.goalPayoffDate.slice(0, 7))}`
-  return 'Already on track'
-})
-
-const goalRestoreHint = computed(() => {
-  if (!hasActiveGoal.value || props.userMonthlyCents <= 0) return ''
-  if (props.goal.kind === 'by-month' && props.userMonthlyCents === props.effectiveMonthlyCents) return ''
-  return `Back to ${shortCurrency(props.userMonthlyCents)}/mo`
-})
-
-const canAdoptSolvedMonthly = computed(() =>
-  isByMonthGoal.value
-  && !props.isCoveredBudget
-  && !props.goalFailure
-  && !props.isCalculating
-  && props.solvedMonthlyCents !== null
-  && props.solvedMonthlyCents > 0,
-)
-
 const isPresetSelectable = (preset: number) => !props.disabled && preset <= props.balanceCents
 
 function isPresetOn(mode: 'once' | 'month', preset: number): boolean {
@@ -433,7 +403,6 @@ function detachWindowReleaseListeners() {
 
 function startPointerDrag(mode: AccordionRowKey) {
   if (props.disabled || (mode === 'goal' && props.goalDisabled)) return
-  if (mode === 'month' && props.isCoveredBudget) return
   if (pointerDragMode && pointerDragMode !== mode) {
     finishDrag()
   }
@@ -583,11 +552,6 @@ function handleClearRow(key: AccordionRowKey) {
   // Clear applies immediately and keeps the row open so replacing a value takes zero re-opening.
 }
 
-function handleAdoptSolved() {
-  rowTouched.value = true
-  emit('adoptSolvedMonthly')
-}
-
 function handleChooseLaterDate() {
   openRowDirectly('goal')
   const nextPos = Math.min(maxSliderPos.value, Math.max(2, currentGoalSliderPos.value + 1))
@@ -679,10 +643,6 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
       </div>
 
       <div v-if="openRow === 'once'" id="acc-body-once" class="acc-body">
-        <p v-if="isTodayGoal && fullPayoffTotalCents" class="row-context" data-testid="once-today-context">
-          Estimated payoff today is {{ shortCurrency(fullPayoffTotalCents) }}. Editing this amount removes the payoff goal.
-        </p>
-
         <div class="picks">
           <button
             v-for="preset in ONCE_PRESETS"
@@ -809,35 +769,15 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
       </div>
 
       <div v-if="openRow === 'month'" id="acc-body-month" class="acc-body">
-        <p v-if="isCoveredBudget" class="row-context" data-testid="month-covered-context">
-          Today’s payment already covers your balance.
-          <button class="inline-action" type="button" @click="openRowDirectly('once')">Edit today’s payment</button>
-        </p>
-        <p v-else-if="isTodayGoal && fullPayoffTotalCents" class="row-context" data-testid="month-today-context">
-          Estimated payoff today is {{ shortCurrency(fullPayoffTotalCents) }}. Editing this amount removes the payoff goal.
-        </p>
-        <div v-else-if="isByMonthGoal" class="row-context-bar" data-testid="month-goal-context">
-          <span class="row-context">Changing this removes your payoff date.</span>
-          <button
-            v-if="canAdoptSolvedMonthly"
-            class="inline-action"
-            type="button"
-            data-testid="adopt-solved-monthly"
-            @click="handleAdoptSolved"
-          >
-            Keep {{ shortCurrency(solvedMonthlyCents!) }}/mo without date
-          </button>
-        </div>
-
         <div class="picks">
           <button
             v-for="preset in MONTH_PRESETS"
             :key="preset"
             class="preset"
-            :class="{ on: !isCoveredBudget && isPresetOn('month', preset) }"
+            :class="{ on: isPresetOn('month', preset) }"
             type="button"
-            :disabled="isCoveredBudget || !isPresetSelectable(preset)"
-            :aria-pressed="!isCoveredBudget && isPresetOn('month', preset)"
+            :disabled="!isPresetSelectable(preset)"
+            :aria-pressed="isPresetOn('month', preset)"
             :data-testid="`month-preset-${preset / 100}`"
             @click="selectPreset('month', preset)"
           >
@@ -846,13 +786,12 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
           <input
             id="extra-monthly-amount"
             class="custom"
-            :class="{ on: !isCoveredBudget && isCustomHighlighted('month'), invalid: Boolean(errors.monthly) }"
+            :class="{ on: isCustomHighlighted('month'), invalid: Boolean(errors.monthly) }"
             type="text"
             inputmode="decimal"
             placeholder="Other"
             aria-label="Other monthly amount in dollars"
             :aria-invalid="Boolean(errors.monthly)"
-            :disabled="isCoveredBudget"
             :value="customDisplayValue('month')"
             autocomplete="off"
             data-testid="month-custom-input"
@@ -863,7 +802,7 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
           />
         </div>
 
-        <div class="rangebox" :class="{ 'is-disabled': disabled || isCoveredBudget || monthSteps.length <= 1 }">
+        <div class="rangebox" :class="{ 'is-disabled': disabled || monthSteps.length <= 1 }">
           <div class="slider-track" aria-hidden="true">
             <div
               class="slider-fill"
@@ -878,7 +817,7 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
             :max="Math.max(0, monthSteps.length - 1)"
             step="1"
             :value="displayedMonthIndex"
-            :disabled="disabled || isCoveredBudget || monthSteps.length <= 1"
+            :disabled="disabled || monthSteps.length <= 1"
             aria-label="Extra monthly payment"
             data-testid="month-slider"
             @pointerdown="startPointerDrag('month')"
@@ -895,11 +834,11 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
           <button
             class="btn-clear"
             type="button"
-            :disabled="isCoveredBudget || (displayedMonthCents <= 0 && !errors.monthly && !isByMonthGoal)"
+            :disabled="displayedMonthCents <= 0 && !errors.monthly && !isByMonthGoal"
             data-testid="month-body-clear"
             @click="handleClearRow('month')"
           >
-            {{ isByMonthGoal ? 'Clear monthly & date' : 'Clear' }}
+            Clear
           </button>
           <button
             class="btn-save"
@@ -1035,8 +974,6 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
           />
         </div>
 
-        <p v-if="goalOnTrackText" class="row-answer" data-testid="goal-answer">{{ goalOnTrackText }}</p>
-
         <div class="editor-actions">
           <button
             class="btn-clear"
@@ -1045,8 +982,7 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
             data-testid="goal-body-clear"
             @click="handleClearRow('goal')"
           >
-            <span>Clear</span>
-            <span v-if="goalRestoreHint" class="clear-hint" data-testid="goal-restore-hint">{{ goalRestoreHint }}</span>
+            Clear
           </button>
           <button
             class="btn-save"
@@ -1074,7 +1010,6 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
         </button>
       </div>
     </div>
-    <p v-else-if="goalDeltaNotice" class="accordion-feedback" role="status" data-testid="goal-delta-notice">{{ goalDeltaNotice }}</p>
     <p v-else-if="preferenceNotice" class="accordion-feedback" role="status" data-testid="preference-notice">{{ preferenceNotice }}</p>
   </div>
 </template>
@@ -1234,26 +1169,6 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
   padding: var(--space-1) var(--space-3) var(--space-3);
 }
 
-.row-context {
-  margin: 0 0 var(--space-2);
-  font-size: var(--font-xs);
-  line-height: 1.4;
-  color: var(--text-secondary);
-}
-
-.row-context-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-1) var(--space-2);
-  margin: 0 0 var(--space-2);
-}
-
-.row-context-bar .row-context {
-  margin: 0;
-}
-
 .inline-action {
   padding: 0;
   border: 0;
@@ -1265,13 +1180,6 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
-}
-
-.row-answer {
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-xs);
-  font-weight: 650;
-  color: var(--savings-text);
 }
 
 .picks {
@@ -1455,7 +1363,7 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
 .editor-actions {
   margin-top: var(--space-2);
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.7fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr);
   gap: var(--space-2);
 }
 
@@ -1466,20 +1374,12 @@ defineExpose({ stop: finishDrag, collapseAll, openRow: openRowDirectly })
   border: 0;
   border-radius: var(--inner-radius);
   font-family: inherit;
-  font-size: 0.875rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   display: inline-flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  line-height: 1.2;
   transition: background 120ms ease, filter 120ms ease, opacity 120ms ease;
-}
-
-.clear-hint {
-  font-size: 0.6875rem;
-  font-weight: 500;
-  color: var(--text-secondary);
 }
 
 .btn-clear {
