@@ -23,9 +23,12 @@ const DOWNWARD_NEIGHBORHOOD_CENTS = 100
 const CAP_RECOVERY_SCAN_CENTS = 64
 const COARSE_PROBE_COUNT = 24
 
+export type PayoffGoalKind = 'today' | 'by-month'
+
 export interface PayoffGoalRequest {
   readonly date: string
   readonly goalMonth: string
+  readonly goalKind?: PayoffGoalKind
   readonly oneTimeCents: number
   readonly preferences?: PlanPreferences
 }
@@ -123,23 +126,25 @@ export function* payoffGoalSearch(
   loans: readonly LoanRecord[],
   request: PayoffGoalRequest,
 ): Generator<void, PayoffGoalOutcome> {
-  const deadline = goalMonthEnd(request.goalMonth)
-  if (!loans.length || deadline < request.date) return { status: 'impossible' }
+  if (!loans.length) return { status: 'impossible' }
   const unavailable = oneTimePaymentAvailability(loans, request.date)
   if (unavailable) throw new Error(unavailable)
 
-  // 1. Handle current-month full payoff BEFORE N === 0 checks.
-  if (request.goalMonth === request.date.slice(0, 7)) {
+  // 1. Handle explicit "Pay off today" requests BEFORE calendar deadline checks.
+  if (request.goalKind === 'today') {
     const quote = payoffToday(loans, request.date)
     return {
       status: 'found',
       extraMonthlyCents: 0,
       payoffDate: request.date,
-      requestedGoalMonth: request.goalMonth,
+      requestedGoalMonth: request.date.slice(0, 7),
       isCurrentMonthPayoff: true,
       oneTimeCents: quote.totalCents,
     }
   }
+
+  const deadline = goalMonthEnd(request.goalMonth)
+  if (deadline < request.date) return { status: 'impossible' }
 
   const effPrefs = effectivePreferences(request.preferences, loans)
 

@@ -40,8 +40,11 @@ describe('linked payoff-month goals', () => {
     const minMet = monthlyExtraForGoal([{ ...loan, annualRatePercent: 0, monthlyPaymentCents: 100000 }], { date, goalMonth: '2026-01', oneTimeCents: 0 })
     expect(minMet).toMatchObject({ status: 'found', extraMonthlyCents: 0, isCurrentMonthPayoff: false })
 
-    const lumpMet = monthlyExtraForGoal([loan], { date, goalMonth: '2025-01', oneTimeCents: 102500 })
-    expect(lumpMet).toMatchObject({ status: 'found', extraMonthlyCents: 0, isCurrentMonthPayoff: true })
+    const lumpMet = monthlyExtraForGoal([loan], { date, goalMonth: '2025-01', goalKind: 'by-month', oneTimeCents: 102500 })
+    expect(lumpMet).toMatchObject({ status: 'found', extraMonthlyCents: 0, isCurrentMonthPayoff: false })
+
+    const explicitToday = monthlyExtraForGoal([loan], { date, goalMonth: '2025-01', goalKind: 'today', oneTimeCents: 0 })
+    expect(explicitToday).toMatchObject({ status: 'found', extraMonthlyCents: 0, isCurrentMonthPayoff: true, oneTimeCents: 102500 })
   })
 
   it('does not fake an early payoff before scheduled payments can begin', () => {
@@ -73,11 +76,11 @@ describe('linked payoff-month goals', () => {
     }
   })
 
-  it('solves the current month as full payoff today, while keeping a covering lump sum for a later month in regular mode', () => {
+  it('distinguishes explicit today payoff quotes from current-month calendar deadlines', () => {
     const records = [loan, { ...loan, id: 'b', principalCents: 50000, annualRatePercent: 12, nextPaymentDate: '2025-02-20' }]
     const saved = structuredClone(records)
-    const current = monthlyExtraForGoal(records, { date: '2025-01-15', goalMonth: '2025-01', oneTimeCents: 0 })
-    expect(current).toEqual({
+    const explicitToday = monthlyExtraForGoal(records, { date: '2025-01-15', goalMonth: '2025-01', goalKind: 'today', oneTimeCents: 0 })
+    expect(explicitToday).toEqual({
       status: 'found',
       extraMonthlyCents: 0,
       payoffDate: '2025-01-15',
@@ -86,7 +89,22 @@ describe('linked payoff-month goals', () => {
       oneTimeCents: 155460,
     })
 
-    const laterCovered = monthlyExtraForGoal(records, { date: '2025-01-15', goalMonth: '2027-01', oneTimeCents: 155460 })
+    // Calendar deadline in the current month with no remaining scheduled payment slots never mutates into a today quote.
+    const currentMonthNoSlot = monthlyExtraForGoal(records, { date: '2025-01-15', goalMonth: '2025-01', goalKind: 'by-month', oneTimeCents: 0 })
+    expect(currentMonthNoSlot).toEqual({ status: 'impossible' })
+
+    // Calendar deadline in the current month WITH a scheduled payment later this month solves normally.
+    const currentMonthWithSlot = monthlyExtraForGoal(
+      [{ ...loan, nextPaymentDate: '2025-01-25' }],
+      { date: '2025-01-15', goalMonth: '2025-01', goalKind: 'by-month', oneTimeCents: 0 },
+    )
+    expect(currentMonthWithSlot.status).toBe('found')
+    if (currentMonthWithSlot.status !== 'found') throw new Error('Expected found')
+    expect(currentMonthWithSlot.isCurrentMonthPayoff).toBe(false)
+    expect(currentMonthWithSlot.payoffDate).toBe('2025-01-25')
+    expect(currentMonthWithSlot.extraMonthlyCents).toBeGreaterThan(0)
+
+    const laterCovered = monthlyExtraForGoal(records, { date: '2025-01-15', goalMonth: '2027-01', goalKind: 'by-month', oneTimeCents: 155460 })
     expect(laterCovered).toEqual({
       status: 'found',
       extraMonthlyCents: 0,

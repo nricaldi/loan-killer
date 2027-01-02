@@ -13,12 +13,16 @@ const props = withDefaults(defineProps<{
   activePortfolio: PortfolioProjection | null
   isActivePlan: boolean
   updating?: boolean
+  invalidDraft?: boolean
+  leftoverCents?: number
   breakdown: RepaymentBreakdownModel | null
   warningLoanCount?: number
   unavailableMessage?: string
   invalidMessage?: string
 }>(), {
   updating: false,
+  invalidDraft: false,
+  leftoverCents: 0,
   warningLoanCount: 0,
   unavailableMessage: undefined,
   invalidMessage: undefined,
@@ -46,16 +50,28 @@ function formatShortCurrency(cents: number): string {
   return money(cents)
 }
 
+const isFullPayoffToday = computed(() =>
+  Boolean(
+    displayPortfolio.value
+    && displayProjection.value?.status === 'paid-off'
+    && displayProjection.value.payoffDate <= displayPortfolio.value.balanceDate,
+  ),
+)
+
+const heroKicker = computed(() => (isFullPayoffToday.value ? 'Estimated payoff' : 'Debt-free by'))
+
 const finishDateLabel = computed(() => {
   if (!displayPortfolio.value || !displayProjection.value) return '—'
   if (displayProjection.value.status !== 'paid-off') return 'No payoff date'
-  const payoffDate = displayProjection.value.payoffDate
-  if (payoffDate <= displayPortfolio.value.balanceDate) return 'Today'
-  return formatDate(payoffDate, true)
+  if (isFullPayoffToday.value) return 'Debt-free today'
+  return formatDate(displayProjection.value.payoffDate, true)
 })
 
 const timeDeltaLabel = computed(() => {
   if (!props.baseline || !displayProjection.value) return ''
+  if (displayProjection.value.status === 'projection-limit') {
+    return 'Balance remains after 100 years'
+  }
   if (displayProjection.value.status !== 'paid-off') {
     const count = props.warningLoanCount
     return count > 0
@@ -193,11 +209,15 @@ async function closeBreakdown() {
 <template>
   <div
     class="plan-hero"
-    :class="{ live: isLive, 'is-updating': updating, 'is-incomplete': !isComplete }"
+    :class="{ live: isLive, 'is-updating': updating || invalidDraft, 'is-incomplete': !isComplete }"
     :aria-busy="updating || undefined"
     data-testid="plan-hero-card"
   >
-    <p class="hero-kicker">Debt-free by</p>
+    <div class="hero-kicker-row">
+      <p class="hero-kicker">{{ heroKicker }}</p>
+      <span v-if="updating" class="hero-status-pill" data-testid="hero-updating-badge">Updating…</span>
+      <span v-else-if="invalidDraft" class="hero-status-pill is-warning" data-testid="hero-stale-badge">Last valid estimate</span>
+    </div>
 
     <div class="hero-finish-row">
       <h2 id="plan-heading" tabindex="-1" class="hero-date" data-testid="hero-finish-date">
@@ -250,7 +270,12 @@ async function closeBreakdown() {
           Review minimums <span aria-hidden="true">›</span>
         </button>
       </template>
-      <SlotValue v-else :text="timeDeltaLabel" />
+      <template v-else>
+        <SlotValue :text="timeDeltaLabel" />
+        <span v-if="isFullPayoffToday && leftoverCents > 0" class="hero-leftover" data-testid="hero-leftover">
+          · Left over {{ money(leftoverCents) }}
+        </span>
+      </template>
     </div>
 
     <div class="hero-metrics">
@@ -333,13 +358,42 @@ async function closeBreakdown() {
   transition: opacity 120ms ease;
 }
 
-.hero-kicker {
+.hero-kicker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
   margin: 0 0 var(--space-1);
+}
+
+.hero-kicker {
+  margin: 0;
   font-size: var(--font-sm);
   line-height: 1.25rem;
   font-weight: 600;
   color: #cfcfcf;
   letter-spacing: -0.01em;
+}
+
+.hero-status-pill {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 650;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--highlight-text);
+  white-space: nowrap;
+}
+
+.hero-status-pill.is-warning {
+  background: rgba(244, 180, 74, 0.22);
+  color: #ffd791;
+}
+
+.hero-leftover {
+  color: #e5e5e5;
+  font-weight: 600;
 }
 
 .hero-finish-row {

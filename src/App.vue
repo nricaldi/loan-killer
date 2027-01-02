@@ -47,6 +47,7 @@ function refreshDate() {
   if (currentDate.value === date) return
   currentDate.value = date
   portfolioViewRevision.value++
+  simulator.notifyDateRollover()
 }
 
 let dateTimer: ReturnType<typeof setInterval> | undefined
@@ -97,7 +98,7 @@ const timelineOpen = ref(false)
 const strategyOpen = ref(false)
 const whyOpen = ref(false)
 const planJustRevealed = ref(false)
-const pendingReveal = ref(false)
+const pendingRevealGeneration = ref<number | null>(null)
 
 const importPreview = ref<{
   open: boolean
@@ -138,31 +139,39 @@ const warningLoans = computed(() =>
 const simulator = usePaymentSimulator(
   () => sortedLoans.value,
   () => sortedLoans.value,
-  { freshness: () => freshness.value },
+  {
+    freshness: () => freshness.value,
+    currentDate: () => currentDate.value,
+  },
 )
 
 const {
-  cards,
+  goal,
+  publishedGoal,
+  drafts,
   preferences,
   preferenceNotice,
+  generation,
+  userOneTimeCents,
+  userMonthlyCents,
+  effectiveMonthlyCents,
+  solvedMonthlyCents,
   errors,
   activeRecommendation,
   unavailable,
-  goalBusy,
-  goalStatus,
-  hasFullPayoffQuote,
-  isUpdating,
+  isCalculating,
+  goalFailure,
+  hasInvalidDraft,
+  isCoveredBudget,
+  leftoverCents,
+  fullPayoff,
   canReset,
   previewData,
   trajectoryComparison,
   baselinePortfolio,
   goalAnchor,
   goalMaxMonths,
-  goalMonth,
-  displayedGoalMonth,
-  noGoalPayoffMonth,
-  noGoalPending,
-  fullPayoff,
+  currentProjectedPayoffMonth,
   planIsActive,
   actionPlan,
   chartStaleReason,
@@ -170,7 +179,9 @@ const {
 
 const activePortfolio = computed(() => previewData.value?.portfolio ?? null)
 const displayedLoans = computed(() => (activePortfolio.value ?? portfolio.value)?.loans ?? [])
-const hasActiveVisualPlan = computed(() => Boolean(activePortfolio.value) && (planIsActive.value || hasFullPayoffQuote.value))
+const hasActiveVisualPlan = computed(() =>
+  Boolean(activePortfolio.value) && (planIsActive.value || fullPayoff.value !== null),
+)
 
 const planWhy = computed(() => buildPlanWhyModel({
   includedLoans: sortedLoans.value,
@@ -201,18 +212,31 @@ const strategyButtonLabel = computed(() => {
 
 const hasValidPlan = computed(() =>
   Boolean(actionPlan.value.instructions)
-  && !errors.value.amount
-  && !errors.value.monthly
-  && !goalBusy.value,
+  && actionPlan.value.instructions?.kind !== 'invalid'
+  && !hasInvalidDraft.value
+  && !goalFailure.value
+  && !isCalculating.value,
 )
 
 const paymentPlanTitle = computed(() => {
-  if (actionPlan.value.instructions?.kind === 'full-payoff') return 'To pay off today'
-  if (goalMonth.value && !goalBusy.value && actionPlan.value.instructions) {
-    return `To pay off by ${formatDate(`${goalMonth.value}-01`, true)}`
+  const instructions = actionPlan.value.instructions
+  if (!instructions) return undefined
+  if (instructions.kind === 'invalid') return 'Check your payment amounts'
+  if (instructions.kind === 'full-payoff') return 'To pay off today'
+  if (publishedGoal.value.kind === 'by-month') {
+    return `To pay off by ${formatDate(`${publishedGoal.value.month}-01`, true)}`
   }
   return undefined
 })
+
+const showIdleGuide = computed(() =>
+  !actionPlan.value.instructions
+  && !isCalculating.value
+  && !hasInvalidDraft.value
+  && !goalFailure.value
+  && !errors.value.general
+  && !(planIsActive.value && unavailable.value),
+)
 
 const announcement = computed(() => {
   if (!portfolio.value) return 'Enter a loan to see your estimate.'
@@ -246,8 +270,12 @@ function tryFocusVisible(element: HTMLElement | null, preventScroll = false): bo
   return document.activeElement === element
 }
 
+function cancelPendingReveal() {
+  pendingRevealGeneration.value = null
+}
+
 function openTimeline(event?: MouseEvent) {
-  pendingReveal.value = false
+  cancelPendingReveal()
   timelineTriggerRef.value = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
   timelineOpen.value = true
 }
@@ -260,7 +288,7 @@ async function closeTimeline() {
 
 function openStrategy() {
   if (!showStrategyButton.value) return
-  pendingReveal.value = false
+  cancelPendingReveal()
   accordionRef.value?.stop()
   strategyOpen.value = true
 }
@@ -279,7 +307,7 @@ function handleApplyStrategy(next: PlanPreferences) {
 
 function openWhy() {
   if (!planWhy.value) return
-  pendingReveal.value = false
+  cancelPendingReveal()
   whyOpen.value = true
 }
 
@@ -290,7 +318,7 @@ async function closeWhy() {
 }
 
 function handleResetPlan() {
-  pendingReveal.value = false
+  cancelPendingReveal()
   planJustRevealed.value = false
   clearTimeout(revealTimer)
   accordionRef.value?.collapseAll()
@@ -298,9 +326,11 @@ function handleResetPlan() {
 }
 
 function completeReveal() {
-  pendingReveal.value = false
+  cancelPendingReveal()
   if (
     !actionPlan.value.instructions
+    || actionPlan.value.instructions.kind === 'invalid'
+    || goalFailure.value
     || timelineOpen.value
     || strategyOpen.value
     || whyOpen.value
@@ -316,7 +346,7 @@ function completeReveal() {
     if (!card) return
     document.getElementById('payment-plan-heading')?.focus({ preventScroll: true })
     const rect = card.getBoundingClientRect()
-    const stickyClearance = 72
+    const stickyClearance = (overviewRef.value?.isDesktop ?? false) ? 16 : 72
     let scrollDelta = 0
     if (rect.top < stickyClearance) {
       scrollDelta = rect.top - stickyClearance
@@ -334,17 +364,22 @@ function completeReveal() {
 }
 
 watch(
-  [isUpdating, goalBusy, () => actionPlan.value.instructions],
-  ([updating, busy]) => {
-    if (!pendingReveal.value || updating || busy) return
+  [isCalculating, generation, goalFailure, () => actionPlan.value.instructions],
+  ([calculating, gen, failure]) => {
+    if (pendingRevealGeneration.value === null) return
+    if (failure || gen !== pendingRevealGeneration.value) {
+      cancelPendingReveal()
+      return
+    }
+    if (calculating) return
     completeReveal()
   },
 )
 
 function handleRevealPlan() {
   simulator.flushComparison()
-  if (isUpdating.value || goalBusy.value) {
-    pendingReveal.value = true
+  if (isCalculating.value) {
+    pendingRevealGeneration.value = generation.value
     return
   }
   completeReveal()
@@ -550,6 +585,7 @@ async function confirmImport(mode: 'replace' | 'add') {
     recordPortfolioChange(`Added ${records.length} ${records.length === 1 ? 'loan' : 'loans'}.`)
   } else {
     setLoans(records)
+    simulator.notifyPortfolioReplaced()
     recordPortfolioChange(`Imported ${records.length} ${records.length === 1 ? 'loan' : 'loans'}.`)
   }
 
@@ -645,7 +681,7 @@ async function confirmImport(mode: 'replace' | 'add') {
             :has-active-plan="hasActiveVisualPlan"
             :portfolio-revision="portfolioViewRevision"
             @select-tab="activeTab = $event"
-            @before-leave-plan="() => { pendingReveal = false; accordionRef?.stop(); simulator.stopMotion() }"
+            @before-leave-plan="() => { cancelPendingReveal(); accordionRef?.stop(); simulator.flushComparison() }"
             @before-leave-loans="loanListRef?.prepareToHide()"
           >
             <template #hero>
@@ -653,7 +689,9 @@ async function confirmImport(mode: 'replace' | 'add') {
                 :baseline="baselinePortfolio"
                 :active-portfolio="activePortfolio"
                 :is-active-plan="hasActiveVisualPlan"
-                :updating="isUpdating || goalBusy"
+                :updating="isCalculating"
+                :invalid-draft="hasInvalidDraft"
+                :leftover-cents="leftoverCents"
                 :breakdown="actionPlan.hero.breakdown ?? null"
                 :warning-loan-count="warningLoans.length"
                 :invalid-message="errors.amount ?? errors.monthly"
@@ -666,27 +704,32 @@ async function confirmImport(mode: 'replace' | 'add') {
             <template #accordion>
               <PlanAccordion
                 ref="accordionRef"
-                :cards="cards"
+                :user-one-time-cents="userOneTimeCents"
+                :user-monthly-cents="userMonthlyCents"
+                :effective-monthly-cents="effectiveMonthlyCents"
+                :solved-monthly-cents="solvedMonthlyCents"
+                :goal="goal"
+                :goal-failure="goalFailure"
+                :drafts="drafts"
+                :is-covered-budget="isCoveredBudget"
                 :disabled="!sortedLoans.length"
                 :balance-cents="baselinePortfolio ? baselinePortfolio.principalCents + baselinePortfolio.accruedInterestCents : 0"
                 :minimum-cents="baselinePortfolio?.monthlyPaymentCents ?? 0"
-                :goal-month="goalMonth"
-                :displayed-goal-month="displayedGoalMonth"
-                :no-goal-payoff-month="noGoalPayoffMonth"
                 :goal-anchor="goalAnchor"
                 :goal-max-months="goalMaxMonths"
-                :goal-busy="goalBusy"
-                :goal-status="goalStatus"
-                :goal-disabled="!sortedLoans.length || Boolean(unavailable) || noGoalPending"
-                :has-full-payoff-quote="hasFullPayoffQuote"
+                :current-projected-payoff-month="currentProjectedPayoffMonth"
+                :is-calculating="isCalculating"
+                :goal-disabled="!sortedLoans.length || Boolean(unavailable)"
                 :has-valid-plan="hasValidPlan"
                 :errors="errors"
                 :preference-notice="preferenceNotice"
-                @amount="simulator.updateAmount"
-                @commit="simulator.flushComparison"
-                @goal="simulator.setGoal"
+                @edit-one-time="simulator.editOneTime"
+                @edit-monthly="simulator.editMonthly"
+                @clear-row="simulator.clearRow"
+                @set-goal="simulator.setGoal"
                 @clear-goal="simulator.clearGoal"
-                @open="pendingReveal = false"
+                @commit="simulator.flushComparison"
+                @open="cancelPendingReveal"
                 @reveal="handleRevealPlan"
               />
             </template>
@@ -708,13 +751,13 @@ async function confirmImport(mode: 'replace' | 'add') {
                 <PaymentInstructionsCard
                   v-if="actionPlan.instructions"
                   :model="actionPlan.instructions"
-                  :can-open-why="Boolean(planWhy)"
+                  :can-open-why="Boolean(planWhy) && actionPlan.instructions.kind !== 'invalid'"
                   :goal-title="paymentPlanTitle"
                   :highlighted="planJustRevealed"
                   @inspect-loan="inspectLoan"
                   @open-why="openWhy"
                 />
-                <p v-else class="plan-idle-guide" data-testid="plan-idle-guide">
+                <p v-else-if="showIdleGuide" class="plan-idle-guide" data-testid="plan-idle-guide">
                   Pick an option above to see where to send your money.
                 </p>
 

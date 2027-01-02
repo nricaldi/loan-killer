@@ -37,30 +37,39 @@ function keepOrdinalTogether(name: string): string {
 <template>
   <section
     class="payment-plan-card"
-    :class="{ 'is-updating': model.updating, 'is-highlighted': highlighted }"
+    :class="{
+      'is-updating': model.updating,
+      'is-highlighted': highlighted,
+      'is-invalid': model.kind === 'invalid',
+    }"
     :aria-busy="model.updating || undefined"
     aria-labelledby="payment-plan-heading"
     data-testid="payment-plan-card"
   >
     <div class="plan-lip">
       <h2 id="payment-plan-heading" tabindex="-1">{{ goalTitle || 'Payment plan' }}</h2>
-      <button
-        v-if="canOpenWhy"
-        class="why-trigger"
-        type="button"
-        aria-label="Why this payment plan?"
-        aria-haspopup="dialog"
-        data-testid="payment-plan-why-trigger"
-        @click="emit('openWhy')"
-      >
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="9.5" />
-          <path d="M12 11v5.5M12 7.5h.01" />
-        </svg>
-      </button>
+      <div class="plan-lip-actions">
+        <span v-if="model.updating" class="plan-updating-pill" data-testid="payment-plan-updating">Updating…</span>
+        <button
+          v-if="canOpenWhy"
+          class="why-trigger"
+          type="button"
+          aria-label="Why this payment plan?"
+          aria-haspopup="dialog"
+          data-testid="payment-plan-why-trigger"
+          @click="emit('openWhy')"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9.5" />
+            <path d="M12 11v5.5M12 7.5h.01" />
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div class="plan-body">
+      <p v-if="model.subsetBanner" class="plan-banner" data-testid="payment-plan-subset">{{ model.subsetBanner }}</p>
+      <p v-if="model.subline && model.kind === 'full-payoff'" class="plan-banner" data-testid="payment-plan-surplus">{{ model.subline }}</p>
       <ol class="plan-list">
         <li
           v-for="(step, idx) in model.steps"
@@ -238,6 +247,7 @@ function keepOrdinalTogether(name: string): string {
           </div>
         </li>
       </ol>
+      <p v-if="model.tradeoffNote" class="plan-note" data-testid="payment-plan-tradeoff">{{ model.tradeoffNote }}</p>
     </div>
   </section>
 </template>
@@ -262,8 +272,49 @@ function keepOrdinalTogether(name: string): string {
   opacity: 0.62;
 }
 
+.payment-plan-card.is-invalid {
+  background: var(--text-secondary);
+}
+
 .payment-plan-card.is-highlighted {
   box-shadow: 0 0 0 4px rgba(35, 116, 82, 0.3), var(--shadow-sm);
+}
+
+.plan-lip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+}
+
+.plan-updating-pill {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  font-weight: 650;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--highlight-text);
+  white-space: nowrap;
+}
+
+.plan-banner,
+.plan-note {
+  margin: 0;
+  padding: var(--space-2) var(--content-inset);
+  font-size: var(--font-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: var(--surface-muted);
+}
+
+.plan-banner {
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+}
+
+.plan-note {
+  border-top: 1px solid var(--border);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -481,22 +481,22 @@ describe('unified progressive Plan and synced Loans workspace', () => {
     expect(strategyTriggerEl.compareDocumentPosition(utilityBarEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(strategyTriggerEl.textContent).toContain('Save the most interest')
 
-    // Tapping Save collapses the open row, highlights the payment plan card, and shows the $300 pill with no collapsed × button
-    await wrapper.get('[data-testid="once-body-save"]').trigger('click')
+    // Tapping Done after an edit collapses the open row, highlights the payment plan card, and shows the $300 pill with no collapsed × button
+    await wrapper.get('[data-testid="once-body-done"]').trigger('click')
     await wrapper.vm.$nextTick()
     expect(wrapper.find('#acc-body-once').exists()).toBe(false)
     expect(wrapper.get('[data-testid="acc-pill-once"]').text()).toBe('$300')
     expect(wrapper.find('[data-testid="acc-clear-once"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="payment-plan-card"]').classes()).toContain('is-highlighted')
 
-    // Saving a pending custom edit flushes and highlights once the updated recommendation settles
+    // Tapping Done on a pending custom edit flushes and highlights once the updated recommendation settles
     await vi.advanceTimersByTimeAsync(400)
     expect(wrapper.get('[data-testid="payment-plan-card"]').classes()).not.toContain('is-highlighted')
     await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
     const customInput = wrapper.get('[data-testid="once-custom-input"]')
     await customInput.trigger('focus')
     await customInput.setValue('450')
-    await wrapper.get('[data-testid="once-body-save"]').trigger('click')
+    await wrapper.get('[data-testid="once-body-done"]').trigger('click')
     await settleExtras()
     expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$450')
     expect(wrapper.get('[data-testid="acc-pill-once"]').text()).toBe('$450')
