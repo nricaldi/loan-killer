@@ -25,7 +25,7 @@ import type { PlanPreferences } from './domain/oneTimePayment'
 import { paymentWarning } from './domain/paymentWarning'
 import { projectPortfolio, type LoanRecord } from './domain/portfolio'
 import { formatDate, money } from './format'
-import { computeDuplicateOrdinals, formatLoanName, strategyShortLabel } from './presenters/actionPlan'
+import { computeDuplicateOrdinals, formatLoanName } from './presenters/actionPlan'
 import { buildPlanWhyModel } from './presenters/homePlan'
 import type { PortableLoan } from './storage/loanStorage'
 import {
@@ -51,6 +51,7 @@ function refreshDate() {
 
 let dateTimer: ReturnType<typeof setInterval> | undefined
 let highlightTimer: ReturnType<typeof setTimeout> | undefined
+let revealTimer: ReturnType<typeof setTimeout> | undefined
 let hashImportSeq = 0
 
 onMounted(() => {
@@ -69,6 +70,7 @@ onUnmounted(() => {
   window.removeEventListener('hashchange', checkHashImport)
   clearInterval(dateTimer)
   clearTimeout(highlightTimer)
+  clearTimeout(revealTimer)
 })
 
 const editingId = ref<string | null>(null)
@@ -94,6 +96,8 @@ let transferTrigger: HTMLElement | null = null
 const timelineOpen = ref(false)
 const strategyOpen = ref(false)
 const whyOpen = ref(false)
+const planJustRevealed = ref(false)
+const pendingReveal = ref(false)
 
 const importPreview = ref<{
   open: boolean
@@ -186,14 +190,28 @@ const hasCustomStrategy = computed(() =>
 )
 const strategyButtonLabel = computed(() => {
   const strat = preferences.value.strategy
-  let name = 'Strategy'
+  if (strat.kind === 'highest-rate') return 'Highest rate first'
+  if (strat.kind === 'smallest-balance') return 'Smallest balance first'
   if (strat.kind === 'target-loan') {
     const loan = sortedLoans.value.find(item => item.id === strat.loanId)
-    name = loan ? formatLoanName(loan, ordinals.value) : 'Target loan'
-  } else if (strat.kind !== 'auto') {
-    name = strategyShortLabel(strat)
+    return loan ? `Focus: ${formatLoanName(loan, ordinals.value)}` : 'Focus on a specific loan'
   }
-  return preferences.value.rollFreedMinimums ? `${name} · Rollover` : name
+  return 'Save the most interest'
+})
+
+const hasValidPlan = computed(() =>
+  Boolean(actionPlan.value.instructions)
+  && !errors.value.amount
+  && !errors.value.monthly
+  && !goalBusy.value,
+)
+
+const paymentPlanTitle = computed(() => {
+  if (actionPlan.value.instructions?.kind === 'full-payoff') return 'To pay off today'
+  if (goalMonth.value && !goalBusy.value && actionPlan.value.instructions) {
+    return `To pay off by ${formatDate(`${goalMonth.value}-01`, true)}`
+  }
+  return undefined
 })
 
 const announcement = computed(() => {
@@ -229,6 +247,7 @@ function tryFocusVisible(element: HTMLElement | null, preventScroll = false): bo
 }
 
 function openTimeline(event?: MouseEvent) {
+  pendingReveal.value = false
   timelineTriggerRef.value = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
   timelineOpen.value = true
 }
@@ -241,6 +260,7 @@ async function closeTimeline() {
 
 function openStrategy() {
   if (!showStrategyButton.value) return
+  pendingReveal.value = false
   accordionRef.value?.stop()
   strategyOpen.value = true
 }
@@ -259,6 +279,7 @@ function handleApplyStrategy(next: PlanPreferences) {
 
 function openWhy() {
   if (!planWhy.value) return
+  pendingReveal.value = false
   whyOpen.value = true
 }
 
@@ -269,8 +290,64 @@ async function closeWhy() {
 }
 
 function handleResetPlan() {
+  pendingReveal.value = false
+  planJustRevealed.value = false
+  clearTimeout(revealTimer)
   accordionRef.value?.collapseAll()
   simulator.resetExtras()
+}
+
+function completeReveal() {
+  pendingReveal.value = false
+  if (
+    !actionPlan.value.instructions
+    || timelineOpen.value
+    || strategyOpen.value
+    || whyOpen.value
+    || editorOpen.value
+    || transferOpen.value
+    || importPreview.value.open
+  ) return
+  planJustRevealed.value = true
+  clearTimeout(revealTimer)
+  revealTimer = setTimeout(() => { planJustRevealed.value = false }, 350)
+  void nextTick(() => {
+    const card = document.querySelector<HTMLElement>('[data-testid="payment-plan-card"]')
+    if (!card) return
+    document.getElementById('payment-plan-heading')?.focus({ preventScroll: true })
+    const rect = card.getBoundingClientRect()
+    const stickyClearance = 72
+    let scrollDelta = 0
+    if (rect.top < stickyClearance) {
+      scrollDelta = rect.top - stickyClearance
+    } else {
+      const overflow = rect.bottom - (window.innerHeight - 12)
+      if (overflow > 0) {
+        scrollDelta = Math.min(overflow, rect.top - stickyClearance)
+      }
+    }
+    if (scrollDelta !== 0 && typeof window.scrollBy === 'function') {
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      window.scrollBy({ top: scrollDelta, behavior: reduced ? 'instant' : 'smooth' })
+    }
+  })
+}
+
+watch(
+  [isUpdating, goalBusy, () => actionPlan.value.instructions],
+  ([updating, busy]) => {
+    if (!pendingReveal.value || updating || busy) return
+    completeReveal()
+  },
+)
+
+function handleRevealPlan() {
+  simulator.flushComparison()
+  if (isUpdating.value || goalBusy.value) {
+    pendingReveal.value = true
+    return
+  }
+  completeReveal()
 }
 
 async function closeEditor() {
@@ -567,7 +644,7 @@ async function confirmImport(mode: 'replace' | 'add') {
             :has-active-plan="hasActiveVisualPlan"
             :portfolio-revision="portfolioViewRevision"
             @select-tab="activeTab = $event"
-            @before-leave-plan="() => { accordionRef?.stop(); simulator.stopMotion() }"
+            @before-leave-plan="() => { pendingReveal = false; accordionRef?.stop(); simulator.stopMotion() }"
             @before-leave-loans="loanListRef?.prepareToHide()"
           >
             <template #hero>
@@ -601,13 +678,15 @@ async function confirmImport(mode: 'replace' | 'add') {
                 :goal-status="goalStatus"
                 :goal-disabled="!sortedLoans.length || Boolean(unavailable) || noGoalPending"
                 :has-full-payoff-quote="hasFullPayoffQuote"
-                :full-payoff-total-cents="fullPayoff?.totalCents ?? null"
+                :has-valid-plan="hasValidPlan"
                 :errors="errors"
                 :preference-notice="preferenceNotice"
                 @amount="simulator.updateAmount"
                 @commit="simulator.flushComparison"
                 @goal="simulator.setGoal"
                 @clear-goal="simulator.clearGoal"
+                @open="pendingReveal = false"
+                @reveal="handleRevealPlan"
               />
             </template>
 
@@ -625,61 +704,66 @@ async function confirmImport(mode: 'replace' | 'add') {
                   </button>
                 </p>
 
-                <div class="utility-bar" data-testid="plan-utility-bar">
-                  <button
-                    class="utility-button"
-                    type="button"
-                    aria-haspopup="dialog"
-                    data-testid="open-timeline-button"
-                    @click="openTimeline($event)"
-                  >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M3 4v16h18M7 7l4 5 4-2 5 6" />
-                    </svg>
-                    <span>Payoff timeline</span>
-                  </button>
-
-                  <template v-if="showStrategyButton">
-                    <span class="utility-sep" aria-hidden="true" />
-                    <button
-                      ref="strategyTriggerRef"
-                      class="utility-button"
-                      :class="{ chosen: hasCustomStrategy }"
-                      type="button"
-                      aria-haspopup="dialog"
-                      data-testid="strategy-trigger"
-                      @click="openStrategy"
-                    >
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                        <path d="M3 7h9m5 0h4M3 17h4m5 0h9M17 7a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0M12 17a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0" />
-                      </svg>
-                      <span class="utility-label">{{ strategyButtonLabel }}</span>
-                    </button>
-                  </template>
-
-                  <template v-if="canReset">
-                    <span class="utility-sep" aria-hidden="true" />
-                    <button
-                      class="utility-button"
-                      type="button"
-                      data-testid="reset-plan-button"
-                      @click="handleResetPlan"
-                    >
-                      Reset
-                    </button>
-                  </template>
-                </div>
-
                 <PaymentInstructionsCard
                   v-if="actionPlan.instructions"
                   :model="actionPlan.instructions"
                   :can-open-why="Boolean(planWhy)"
+                  :goal-title="paymentPlanTitle"
+                  :highlighted="planJustRevealed"
                   @inspect-loan="inspectLoan"
                   @open-why="openWhy"
                 />
                 <p v-else class="plan-idle-guide" data-testid="plan-idle-guide">
                   Pick an option above to see where to send your money.
                 </p>
+
+                <div class="plan-footer-stack">
+                  <div v-if="showStrategyButton" class="strategy-pill-wrap">
+                    <button
+                      ref="strategyTriggerRef"
+                      class="strategy-pill"
+                      :class="{ chosen: hasCustomStrategy }"
+                      type="button"
+                      aria-haspopup="dialog"
+                      data-testid="strategy-trigger"
+                      @click="openStrategy"
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 7h9m5 0h4M3 17h4m5 0h9M17 7a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0M12 17a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0" />
+                      </svg>
+                      <span class="strategy-pill-label">{{ strategyButtonLabel }}</span>
+                      <span v-if="preferences.rollFreedMinimums" class="rollover-badge" data-testid="strategy-rollover-badge">Rollover</span>
+                      <span class="strategy-pill-caret" aria-hidden="true">▾</span>
+                    </button>
+                  </div>
+
+                  <div class="utility-bar" data-testid="plan-utility-bar">
+                    <button
+                      class="utility-button"
+                      type="button"
+                      aria-haspopup="dialog"
+                      data-testid="open-timeline-button"
+                      @click="openTimeline($event)"
+                    >
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 4v16h18M7 7l4 5 4-2 5 6" />
+                      </svg>
+                      <span>Payoff timeline</span>
+                    </button>
+
+                    <template v-if="canReset">
+                      <span class="utility-sep" aria-hidden="true" />
+                      <button
+                        class="utility-button"
+                        type="button"
+                        data-testid="reset-plan-button"
+                        @click="handleResetPlan"
+                      >
+                        Reset
+                      </button>
+                    </template>
+                  </div>
+                </div>
               </div>
             </template>
 
@@ -760,8 +844,84 @@ main { display: flex; flex-direction: column; gap: var(--space-5); padding-block
 .plan-lower {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.plan-footer-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.strategy-pill-wrap {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.strategy-pill {
+  position: relative;
+  min-height: 2.25rem;
+  max-width: 100%;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid #d8d8d8;
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-sm);
+  font-weight: 600;
+  line-height: 1.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+/* Expand hit target to >=44px vertically */
+.strategy-pill::after {
+  content: '';
+  position: absolute;
+  inset: -0.25rem;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .strategy-pill:hover {
+    border-color: var(--border-strong);
+    background: #fafafa;
+  }
+}
+
+.strategy-pill.chosen {
+  border-color: var(--savings-text);
+  background: #f5fbf8;
+  color: var(--savings-text);
+}
+
+.strategy-pill-label {
+  overflow-wrap: anywhere;
+}
+
+.strategy-pill-caret {
+  line-height: 1;
+}
+
+.rollover-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: var(--savings-surface);
+  color: var(--savings-text);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 0.875rem;
+  white-space: nowrap;
 }
 
 .utility-bar {
@@ -769,7 +929,7 @@ main { display: flex; flex-direction: column; gap: var(--space-5); padding-block
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  min-height: 3rem;
+  min-height: 2.75rem;
 }
 
 .utility-button {
@@ -792,16 +952,6 @@ main { display: flex; flex-direction: column; gap: var(--space-5); padding-block
     background: #ececec;
     color: var(--text);
   }
-}
-
-.utility-button.chosen {
-  color: var(--savings-text);
-}
-
-.utility-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 11rem;
 }
 
 .utility-sep {

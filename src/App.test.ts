@@ -473,10 +473,44 @@ describe('unified progressive Plan and synced Loans workspace', () => {
     expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('Loan X')
     expect(findLoanCard('Loan X').text()).toContain('$300.00 today')
 
-    // Opening Pay extra each month collapses Pay extra today into a visible $300 pill + clear button, with NO default monthly amount
+    // Payment plan card sits above the plain-English Strategy pill and utility footer
+    const planCardEl = wrapper.get('[data-testid="payment-plan-card"]').element
+    const strategyTriggerEl = wrapper.get('[data-testid="strategy-trigger"]').element
+    const utilityBarEl = wrapper.get('[data-testid="plan-utility-bar"]').element
+    expect(planCardEl.compareDocumentPosition(strategyTriggerEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(strategyTriggerEl.compareDocumentPosition(utilityBarEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(strategyTriggerEl.textContent).toContain('Save the most interest')
+
+    // Tapping Save collapses the open row, highlights the payment plan card, and shows the $300 pill with no collapsed × button
+    await wrapper.get('[data-testid="once-body-save"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('#acc-body-once').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="acc-pill-once"]').text()).toBe('$300')
+    expect(wrapper.find('[data-testid="acc-clear-once"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="payment-plan-card"]').classes()).toContain('is-highlighted')
+
+    // Saving a pending custom edit flushes and highlights once the updated recommendation settles
+    await vi.advanceTimersByTimeAsync(400)
+    expect(wrapper.get('[data-testid="payment-plan-card"]').classes()).not.toContain('is-highlighted')
+    await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
+    const customInput = wrapper.get('[data-testid="once-custom-input"]')
+    await customInput.trigger('focus')
+    await customInput.setValue('450')
+    await wrapper.get('[data-testid="once-body-save"]').trigger('click')
+    await settleExtras()
+    expect(wrapper.get('[data-testid="payment-plan-card"]').text()).toContain('$450')
+    expect(wrapper.get('[data-testid="acc-pill-once"]').text()).toBe('$450')
+    expect(wrapper.get('[data-testid="payment-plan-card"]').classes()).toContain('is-highlighted')
+    expect(document.activeElement).toBe(wrapper.get('#payment-plan-heading').element)
+
+    // Resetting back to $300 for the combined flow assertions below
+    await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
+    await wrapper.get('[data-testid="once-preset-300"]').trigger('click')
+    await settleExtras()
+
+    // Opening Pay extra each month keeps the $300 pill visible, with NO default monthly amount
     await wrapper.get('[data-testid="acc-toggle-month"]').trigger('click')
     expect(wrapper.get('[data-testid="acc-pill-once"]').text()).toBe('$300')
-    expect(wrapper.find('[data-testid="acc-clear-once"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="acc-pill-month"]').exists()).toBe(false)
 
     // Adding +$50/mo combines both and syncs directly to Loans
@@ -485,7 +519,7 @@ describe('unified progressive Plan and synced Loans workspace', () => {
     expect(findLoanCard('Loan X').text()).toContain('$300.00 today')
     expect(findLoanCard('Loan X').text()).toContain('+$50.00 first extra')
 
-    // Opening Why? opens the plain-English HomeWhyDialog explaining Loan X over Loan Y without focusing ×
+    // Opening Why? info button opens the plain-English HomeWhyDialog explaining Loan X over Loan Y without focusing ×
     await wrapper.get('[data-testid="payment-plan-why-trigger"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="home-why-dialog"]').text()).toContain('Loan X')
@@ -506,10 +540,10 @@ describe('unified progressive Plan and synced Loans workspace', () => {
     expect(document.activeElement).toBe(wrapper.get('[data-testid="payoff-timeline-dialog"]').element)
     await wrapper.get('[data-testid="timeline-close"]').trigger('click')
 
-    // Opening Strategy sheet shows Auto (Recommended) + Rollover switch without focusing ×
+    // Opening Strategy sheet shows Save the most interest + Rollover switch without focusing ×
     await wrapper.get('[data-testid="strategy-trigger"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="strategy-dialog"]').text()).toContain('Auto (Recommended)')
+    expect(wrapper.get('[data-testid="strategy-dialog"]').text()).toContain('Save the most interest')
     expect(document.activeElement).toBe(wrapper.get('[data-testid="strategy-dialog"]').element)
     await wrapper.get('[data-testid="strategy-cancel"]').trigger('click')
 

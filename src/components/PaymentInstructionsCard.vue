@@ -5,8 +5,12 @@ import type { ActionRecipientItem, ActionStepRow, PaymentInstructionsModel } fro
 withDefaults(defineProps<{
   model: PaymentInstructionsModel
   canOpenWhy?: boolean
+  goalTitle?: string
+  highlighted?: boolean
 }>(), {
   canOpenWhy: false,
+  goalTitle: undefined,
+  highlighted: false,
 })
 
 const emit = defineEmits<{
@@ -33,22 +37,26 @@ function keepOrdinalTogether(name: string): string {
 <template>
   <section
     class="payment-plan-card"
-    :class="{ 'is-updating': model.updating }"
+    :class="{ 'is-updating': model.updating, 'is-highlighted': highlighted }"
     :aria-busy="model.updating || undefined"
     aria-labelledby="payment-plan-heading"
     data-testid="payment-plan-card"
   >
     <div class="plan-lip">
-      <h2 id="payment-plan-heading" tabindex="-1">Payment plan</h2>
+      <h2 id="payment-plan-heading" tabindex="-1">{{ goalTitle || 'Payment plan' }}</h2>
       <button
         v-if="canOpenWhy"
         class="why-trigger"
         type="button"
+        aria-label="Why this payment plan?"
         aria-haspopup="dialog"
         data-testid="payment-plan-why-trigger"
         @click="emit('openWhy')"
       >
-        Why? <span class="why-chevron" aria-hidden="true">›</span>
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M12 11v5.5M12 7.5h.01" />
+        </svg>
       </button>
     </div>
 
@@ -237,7 +245,7 @@ function keepOrdinalTogether(name: string): string {
 <style scoped>
 .payment-plan-card {
   --frame: 2px;
-  --outer-radius: 1.25rem;
+  --outer-radius: 1.375rem;
   --inner-radius: calc(var(--outer-radius) - var(--frame));
   background: var(--savings-text);
   border-radius: var(--outer-radius);
@@ -246,11 +254,21 @@ function keepOrdinalTogether(name: string): string {
   font-variant-numeric: tabular-nums;
   min-width: 0;
   overflow: hidden;
+  transition: box-shadow 250ms ease, opacity 120ms ease;
 }
 
 .payment-plan-card.is-updating {
   opacity: 0.62;
-  transition: opacity 120ms ease;
+}
+
+.payment-plan-card.is-highlighted {
+  box-shadow: 0 0 0 4px rgba(35, 116, 82, 0.3), var(--shadow-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .payment-plan-card {
+    transition: none;
+  }
 }
 
 .plan-lip {
@@ -259,7 +277,7 @@ function keepOrdinalTogether(name: string): string {
   justify-content: space-between;
   gap: var(--space-2);
   min-height: 2.875rem;
-  padding: 0.375rem 0.25rem 0.375rem 0.875rem;
+  padding: 0.375rem 0.375rem 0.375rem 1rem;
   color: var(--highlight-text);
 }
 
@@ -275,37 +293,33 @@ function keepOrdinalTogether(name: string): string {
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--highlight-text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* Concentric 14px pill (20px outer radius - 6px inset) with 44px+ hit target via ::after */
+/* 34px circular icon button with 44px+ touch target via ::after */
 .why-trigger {
   position: relative;
-  min-height: 2.125rem;
-  padding: 0 0.625rem;
+  width: 2.125rem;
+  height: 2.125rem;
+  padding: 0;
   border: 0;
-  border-radius: 0.875rem;
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--savings-surface);
-  font-size: 0.84375rem;
-  font-weight: 700;
-  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.25rem;
-  white-space: nowrap;
+  flex-shrink: 0;
   transition: background 140ms ease, color 140ms ease;
 }
 
 .why-trigger::after {
   content: '';
   position: absolute;
-  inset: -0.375rem -0.25rem;
-}
-
-.why-chevron {
-  font-size: 1.15rem;
-  line-height: 1;
+  inset: -0.3125rem;
 }
 
 @media (hover: hover) and (pointer: fine) {

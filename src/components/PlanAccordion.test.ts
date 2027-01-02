@@ -21,7 +21,7 @@ function mountAccordion(overrides: Partial<InstanceType<typeof PlanAccordion>['$
       goalStatus: '',
       goalDisabled: false,
       hasFullPayoffQuote: false,
-      fullPayoffTotalCents: null,
+      hasValidPlan: false,
       errors: {},
       ...overrides,
     },
@@ -29,13 +29,14 @@ function mountAccordion(overrides: Partial<InstanceType<typeof PlanAccordion>['$
 }
 
 describe('PlanAccordion', () => {
-  it('opens each lip without injecting arbitrary default amounts or dates', async () => {
+  it('opens each lip without injecting arbitrary default amounts or dates and mounts disabled Clear/Save actions', async () => {
     const wrapper = mountAccordion()
 
     await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
     expect(wrapper.emitted('amount')).toBeUndefined()
     expect(wrapper.get<HTMLInputElement>('[data-testid="once-custom-input"]').element.value).toBe('')
-    expect(wrapper.find('[data-testid="once-body-clear"]').exists()).toBe(false)
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="once-body-clear"]').element.disabled).toBe(true)
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="once-body-save"]').element.disabled).toBe(true)
 
     await wrapper.get('[data-testid="acc-toggle-month"]').trigger('click')
     expect(wrapper.emitted('amount')).toBeUndefined()
@@ -52,7 +53,7 @@ describe('PlanAccordion', () => {
     wrapper.unmount()
   })
 
-  it('emits goal when moving earlier and emits clearGoal when returning to the no-goal finish month', async () => {
+  it('emits goal when moving earlier, shows standard mint monthly pill, and emits clearGoal on baseline month', async () => {
     const wrapper = mountAccordion()
 
     await wrapper.get('[data-testid="acc-toggle-goal"]').trigger('click')
@@ -60,12 +61,16 @@ describe('PlanAccordion', () => {
     expect(wrapper.emitted('goal')).toEqual([['2036-10']])
 
     // Moving back to 2036-11 (noGoalPayoffMonth) clears the goal instead of showing "already on track"
-    await wrapper.setProps({ goalMonth: '2036-10', displayedGoalMonth: '2036-10', cards: [
-      { id: 1, kind: 'one-time', amount: '0', enabled: true },
-      { id: 2, kind: 'monthly', amount: '5.00', enabled: true },
-    ] })
-    expect(wrapper.get('[data-testid="acc-pill-month"]').text()).toBe('+$5/mo · from date')
-    expect(wrapper.get('[data-testid="goal-answer"]').text()).toContain('+$5.00/mo')
+    await wrapper.setProps({
+      goalMonth: '2036-10',
+      displayedGoalMonth: '2036-10',
+      hasValidPlan: true,
+      cards: [
+        { id: 1, kind: 'one-time', amount: '0', enabled: true },
+        { id: 2, kind: 'monthly', amount: '5.00', enabled: true },
+      ],
+    })
+    expect(wrapper.get('[data-testid="acc-pill-month"]').text()).toBe('+$5/mo')
 
     await wrapper.get('[data-testid="goal-next-month"]').trigger('click')
     expect(wrapper.emitted('clearGoal')).toHaveLength(1)
@@ -73,8 +78,9 @@ describe('PlanAccordion', () => {
     wrapper.unmount()
   })
 
-  it('shows compact active pill and 1-tap clear button on collapsed rows', async () => {
+  it('shows compact active pills without collapsed clear buttons and collapses with reveal on Save', async () => {
     const wrapper = mountAccordion({
+      hasValidPlan: true,
       cards: [
         { id: 1, kind: 'one-time', amount: '300', enabled: true },
         { id: 2, kind: 'monthly', amount: '50', enabled: true },
@@ -83,9 +89,18 @@ describe('PlanAccordion', () => {
 
     expect(wrapper.get('[data-testid="acc-pill-once"]').text()).toBe('$300')
     expect(wrapper.get('[data-testid="acc-pill-month"]').text()).toBe('+$50/mo')
+    expect(wrapper.find('[data-testid="acc-clear-once"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="acc-clear-month"]').exists()).toBe(false)
 
-    await wrapper.get('[data-testid="acc-clear-once"]').trigger('click')
+    await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
+    await wrapper.get('[data-testid="once-body-save"]').trigger('click')
+    expect(wrapper.find('#acc-body-once').exists()).toBe(false)
+    expect(wrapper.emitted('reveal')).toHaveLength(1)
+
+    await wrapper.get('[data-testid="acc-toggle-once"]').trigger('click')
+    await wrapper.get('[data-testid="once-body-clear"]').trigger('click')
     expect(wrapper.emitted('amount')).toEqual([[1, '0', 'nudge']])
+    expect(wrapper.find('#acc-body-once').exists()).toBe(false)
 
     wrapper.unmount()
   })
@@ -102,14 +117,12 @@ describe('PlanAccordion', () => {
     await slider.trigger('input')
     expect(wrapper.emitted('amount')).toBeUndefined()
     expect(wrapper.get('[data-testid="month-preset-50"]').classes()).toContain('on')
-    expect(wrapper.get('[data-testid="month-body-note"]').text()).toBe('$365/mo total ($315 min + $50 extra)')
     expect(fill.attributes('style')).not.toContain('scaleX(0)')
 
     slider.element.value = '11' // $55 custom amount
     await slider.trigger('input')
     expect(wrapper.emitted('amount')).toBeUndefined()
     expect(wrapper.get<HTMLInputElement>('[data-testid="month-custom-input"]').element.value).toBe('$55')
-    expect(wrapper.get('[data-testid="month-body-note"]').text()).toBe('$370/mo total ($315 min + $55 extra)')
 
     // Release on window (simulating finger lifting off the slider on iOS Safari)
     window.dispatchEvent(new Event('touchend'))
@@ -143,21 +156,18 @@ describe('PlanAccordion', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('amount')).toEqual([[1, '100', 'nudge']])
 
-    // Payoff-date slider live tracking: updates selects and hides stale answer while dragging away
+    // Payoff-date slider live tracking: updates selects live without emitting mid-drag
     await wrapper.setProps({
       goalMonth: '2026-12',
       displayedGoalMonth: '2026-12',
       hasFullPayoffQuote: true,
-      fullPayoffTotalCents: 2_559_500,
     })
     await wrapper.get('[data-testid="acc-toggle-goal"]').trigger('click')
-    expect(wrapper.get('[data-testid="goal-answer"]').text()).toContain('Pay off everything today')
     const goalSlider = wrapper.get<HTMLInputElement>('[data-testid="goal-slider"]')
     await goalSlider.trigger('touchstart')
     goalSlider.element.value = '12' // 12 months from 2026-12 -> 2027-12
     await goalSlider.trigger('input')
     expect(wrapper.emitted('goal')).toBeUndefined()
-    expect(wrapper.find('[data-testid="goal-answer"]').exists()).toBe(false)
     expect(wrapper.get<HTMLSelectElement>('[data-testid="goal-year-select"]').element.value).toBe('2027')
     expect(wrapper.get<HTMLSelectElement>('[data-testid="goal-month-select"]').element.value).toBe('12')
 

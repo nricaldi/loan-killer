@@ -48,6 +48,8 @@ describe('StrategySheetDialog', () => {
 
     const apply = () => wrapper.get<HTMLButtonElement>('[data-testid="strategy-apply"]')
     expect(apply().element.disabled).toBe(false)
+    expect(wrapper.text()).toContain('Save the most interest')
+    expect(wrapper.text()).toContain('Focus on a specific loan')
 
     await wrapper.get('input[value="target-loan"]').setValue(true)
     expect(wrapper.get<HTMLSelectElement>('[data-testid="strategy-target-select"]').element.value).toBe('')

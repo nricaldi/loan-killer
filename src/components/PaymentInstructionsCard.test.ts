@@ -140,4 +140,17 @@ describe('PaymentInstructionsCard', () => {
     expect(card.classes()).toContain('is-updating')
     expect(card.attributes('aria-busy')).toBe('true')
   })
+
+  it('supports a dynamic goal header and accessible info trigger', () => {
+    const wrapper = mount(PaymentInstructionsCard, {
+      props: {
+        model: makeModel(),
+        canOpenWhy: true,
+        goalTitle: 'To pay off by Oct 2032',
+      },
+    })
+
+    expect(wrapper.get('#payment-plan-heading').text()).toBe('To pay off by Oct 2032')
+    expect(wrapper.get('[data-testid="payment-plan-why-trigger"]').attributes('aria-label')).toBe('Why this payment plan?')
+  })
 })
