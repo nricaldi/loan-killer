@@ -34,10 +34,11 @@ const props = withDefaults(defineProps<{
   goalStatus: string
   goalDisabled: boolean
   hasFullPayoffQuote: boolean
-  fullPayoffTotalCents: number | null
+  hasValidPlan?: boolean
   errors: { amount?: string; monthly?: string; general?: string }
   preferenceNotice?: string
 }>(), {
+  hasValidPlan: false,
   preferenceNotice: '',
 })
 
@@ -46,6 +47,7 @@ const emit = defineEmits<{
   commit: []
   goal: [month: string]
   clearGoal: []
+  reveal: []
 }>()
 
 const openRow = ref<AccordionRowKey | ''>('')
@@ -169,9 +171,6 @@ const displayedGoalMonthValue = computed(() => {
 })
 
 const isDraggingMonth = computed(() => activeDrag.value?.mode === 'month')
-const isGoalPreviewStale = computed(() =>
-  activeDrag.value?.mode === 'goal' && displayedGoalOffset.value !== currentGoalOffset.value,
-)
 
 const currentGoalYear = computed(() => Number(displayedGoalMonthValue.value.slice(0, 4)))
 const currentGoalMonthNum = computed(() => Number(displayedGoalMonthValue.value.slice(5, 7)))
@@ -200,24 +199,29 @@ const availableMonths = computed(() => {
   return list
 })
 
-// Pills and clear-button visibility
+// Pills
 const oncePill = computed(() => {
   if (validOnceCents.value <= 0) return ''
   return shortCurrency(validOnceCents.value)
 })
 
-const monthIsAuto = computed(() => hasActiveGoal.value && !isDraggingMonth.value && validMonthCents.value > 0)
-
 const monthPill = computed(() => {
-  if (monthIsAuto.value) return `+${shortCurrency(validMonthCents.value)}/mo · from date`
-  if (!hasActiveGoal.value && validMonthCents.value > 0) return `+${shortCurrency(validMonthCents.value)}/mo`
-  return ''
+  if (validMonthCents.value <= 0) return ''
+  return `+${shortCurrency(validMonthCents.value)}/mo`
 })
 
 const goalPill = computed(() => {
   if (!hasActiveGoal.value) return ''
   return formatMonthLabel(props.goalMonth)
 })
+
+const canSavePlan = computed(() =>
+  !props.disabled
+  && !props.goalBusy
+  && !props.errors.amount
+  && !props.errors.monthly
+  && props.hasValidPlan,
+)
 
 const onceSliderIndex = computed(() => {
   const steps = onceSteps.value
@@ -488,6 +492,17 @@ function clearRow(key: AccordionRowKey) {
   }
 }
 
+function saveAndReveal() {
+  if (!canSavePlan.value) return
+  finishDrag()
+  if (focusedInput.value) {
+    handleCustomBlur(focusedInput.value)
+  }
+  openRow.value = ''
+  emit('commit')
+  emit('reveal')
+}
+
 function collapseAll() {
   finishDrag()
   openRow.value = ''
@@ -534,18 +549,6 @@ defineExpose({ stop: finishDrag, collapseAll })
               <path d="m9 6 6 6-6 6" />
             </svg>
           </span>
-        </button>
-        <button
-          v-if="validOnceCents > 0 && openRow !== 'once'"
-          class="acc-clear"
-          type="button"
-          aria-label="Clear extra today"
-          data-testid="acc-clear-once"
-          @click="clearRow('once')"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
         </button>
       </div>
 
@@ -611,16 +614,24 @@ defineExpose({ stop: finishDrag, collapseAll })
 
         <p v-if="errors.amount" class="row-error" role="alert">{{ errors.amount }}</p>
 
-        <div class="body-foot">
-          <span class="body-note">One-time payment applied today</span>
+        <div class="editor-actions">
           <button
-            v-if="displayedOnceCents > 0 || errors.amount"
-            class="text-btn"
+            class="btn-clear"
             type="button"
+            :disabled="displayedOnceCents <= 0 && !errors.amount"
             data-testid="once-body-clear"
             @click="clearRow('once')"
           >
             Clear
+          </button>
+          <button
+            class="btn-save"
+            type="button"
+            :disabled="!canSavePlan"
+            data-testid="once-body-save"
+            @click="saveAndReveal"
+          >
+            Save
           </button>
         </div>
       </div>
@@ -631,8 +642,7 @@ defineExpose({ stop: finishDrag, collapseAll })
       class="acc-item"
       :class="{
         'is-open': openRow === 'month',
-        'is-active': !hasActiveGoal && validMonthCents > 0,
-        'is-auto': monthIsAuto,
+        'is-active': validMonthCents > 0,
       }"
       data-testid="acc-row-month"
     >
@@ -653,9 +663,8 @@ defineExpose({ stop: finishDrag, collapseAll })
           </span>
           <span class="acc-title">Pay extra each month</span>
           <span
-            v-if="monthPill && (openRow !== 'month' || monthIsAuto)"
+            v-if="monthPill && openRow !== 'month'"
             class="acc-pill"
-            :class="{ auto: monthIsAuto }"
             data-testid="acc-pill-month"
           >
             {{ monthPill }}
@@ -665,18 +674,6 @@ defineExpose({ stop: finishDrag, collapseAll })
               <path d="m9 6 6 6-6 6" />
             </svg>
           </span>
-        </button>
-        <button
-          v-if="!hasActiveGoal && validMonthCents > 0 && openRow !== 'month'"
-          class="acc-clear"
-          type="button"
-          aria-label="Clear extra each month"
-          data-testid="acc-clear-month"
-          @click="clearRow('month')"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
         </button>
       </div>
 
@@ -742,23 +739,24 @@ defineExpose({ stop: finishDrag, collapseAll })
 
         <p v-if="errors.monthly" class="row-error" role="alert">{{ errors.monthly }}</p>
 
-        <div class="body-foot">
-          <span class="body-note" data-testid="month-body-note">
-            <template v-if="displayedMonthCents > 0">
-              {{ shortCurrency(minimumCents + displayedMonthCents) }}/mo total ({{ shortCurrency(minimumCents) }} min + {{ shortCurrency(displayedMonthCents) }} extra)
-            </template>
-            <template v-else>
-              Added on top of {{ shortCurrency(minimumCents) }}/mo minimums
-            </template>
-          </span>
+        <div class="editor-actions">
           <button
-            v-if="displayedMonthCents > 0 || errors.monthly"
-            class="text-btn"
+            class="btn-clear"
             type="button"
+            :disabled="displayedMonthCents <= 0 && !errors.monthly"
             data-testid="month-body-clear"
             @click="clearRow('month')"
           >
             Clear
+          </button>
+          <button
+            class="btn-save"
+            type="button"
+            :disabled="!canSavePlan"
+            data-testid="month-body-save"
+            @click="saveAndReveal"
+          >
+            Save
           </button>
         </div>
       </div>
@@ -792,18 +790,6 @@ defineExpose({ stop: finishDrag, collapseAll })
               <path d="m9 6 6 6-6 6" />
             </svg>
           </span>
-        </button>
-        <button
-          v-if="hasActiveGoal && openRow !== 'goal'"
-          class="acc-clear"
-          type="button"
-          aria-label="Clear payoff date"
-          data-testid="acc-clear-goal"
-          @click="clearRow('goal')"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
         </button>
       </div>
 
@@ -890,30 +876,26 @@ defineExpose({ stop: finishDrag, collapseAll })
           />
         </div>
 
-        <div v-if="goalBusy" class="goal-answer" role="status" data-testid="goal-answer">
-          <span>Calculating monthly extra…</span>
-        </div>
-        <div v-else-if="!isGoalPreviewStale && hasFullPayoffQuote && fullPayoffTotalCents !== null" class="goal-answer" data-testid="goal-answer">
-          <span>Pay off everything today</span>
-          <strong>{{ money(fullPayoffTotalCents) }}</strong>
-        </div>
-        <div v-else-if="!isGoalPreviewStale && hasActiveGoal && validMonthCents > 0" class="goal-answer" data-testid="goal-answer">
-          <span>{{ validOnceCents > 0 ? `With ${shortCurrency(validOnceCents)} today, needs` : 'Needs extra monthly' }}</span>
-          <strong>+{{ money(validMonthCents) }}/mo</strong>
-        </div>
-
         <p v-if="goalStatus && !goalBusy" class="row-error" role="alert">{{ goalStatus }}</p>
 
-        <div class="body-foot">
-          <span class="body-note">Sets your monthly extra automatically</span>
+        <div class="editor-actions">
           <button
-            v-if="hasActiveGoal"
-            class="text-btn"
+            class="btn-clear"
             type="button"
+            :disabled="!hasActiveGoal"
             data-testid="goal-body-clear"
             @click="clearRow('goal')"
           >
             Clear
+          </button>
+          <button
+            class="btn-save"
+            type="button"
+            :disabled="!canSavePlan"
+            data-testid="goal-body-save"
+            @click="saveAndReveal"
+          >
+            Save
           </button>
         </div>
       </div>
@@ -926,9 +908,10 @@ defineExpose({ stop: finishDrag, collapseAll })
 
 <style scoped>
 .accordion {
-  --card-radius: 1.25rem;
+  --card-radius: 1.375rem;
   --row-inset: 0.5rem;
   --row-radius: calc(var(--card-radius) - var(--row-inset));
+  --inner-radius: calc(var(--card-radius) - var(--space-3));
   position: relative;
   isolation: isolate;
   padding-top: var(--space-1);
@@ -956,7 +939,7 @@ defineExpose({ stop: finishDrag, collapseAll })
 .acc-item + .acc-item::before {
   content: '';
   position: absolute;
-  inset: 0 var(--space-4) auto;
+  inset: 0 var(--space-3) auto;
   height: 1px;
   background: var(--border);
 }
@@ -1007,7 +990,7 @@ defineExpose({ stop: finishDrag, collapseAll })
 .acc-glyph {
   width: 2.5rem;
   height: 2.5rem;
-  border-radius: calc(var(--row-radius) - var(--space-1));
+  border-radius: var(--inner-radius);
   background: var(--surface-muted);
   color: var(--text);
   display: flex;
@@ -1019,11 +1002,6 @@ defineExpose({ stop: finishDrag, collapseAll })
 
 .acc-item.is-active .acc-glyph {
   background: var(--savings-surface);
-  color: var(--savings-text);
-}
-
-.acc-item.is-auto .acc-glyph {
-  background: #eef4f1;
   color: var(--savings-text);
 }
 
@@ -1047,12 +1025,6 @@ defineExpose({ stop: finishDrag, collapseAll })
   font-variant-numeric: tabular-nums;
 }
 
-.acc-pill.auto {
-  background: var(--surface-muted);
-  color: var(--text-secondary);
-  font-weight: 600;
-}
-
 .acc-chev {
   color: var(--text-muted);
   display: inline-flex;
@@ -1067,29 +1039,8 @@ defineExpose({ stop: finishDrag, collapseAll })
   color: var(--text);
 }
 
-.acc-clear {
-  width: var(--size-touch-target);
-  min-height: 3rem;
-  padding: 0;
-  border: 0;
-  border-radius: var(--row-radius);
-  background: transparent;
-  color: var(--text-secondary);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .acc-clear:hover {
-    background: var(--surface-muted);
-    color: var(--text);
-  }
-}
-
 .acc-body {
-  padding: var(--space-1) var(--space-4) var(--space-4);
+  padding: var(--space-1) var(--space-3) var(--space-3);
 }
 
 .picks {
@@ -1105,7 +1056,7 @@ defineExpose({ stop: finishDrag, collapseAll })
 .goal-select {
   min-height: var(--size-touch-target);
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: var(--inner-radius);
   box-shadow: inset 0 0 0 1px #dcdcdc;
   background: #f7f7f7;
   color: var(--text);
@@ -1269,56 +1220,51 @@ defineExpose({ stop: finishDrag, collapseAll })
   box-shadow: 0 2px 4px rgba(32, 32, 32, 0.14);
 }
 
-.goal-answer {
+.editor-actions {
   margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--savings-surface);
-  color: var(--savings-text);
-  font-size: var(--font-sm);
-  line-height: 1.25rem;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.85fr);
   gap: var(--space-2);
-  font-variant-numeric: tabular-nums;
 }
 
-.goal-answer strong {
-  white-space: nowrap;
-}
-
-.body-foot {
-  margin-top: var(--space-1);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: 2.25rem;
-}
-
-.body-note {
-  font-size: var(--font-xs);
-  line-height: 1rem;
-  color: var(--text-secondary);
-}
-
-.text-btn {
-  min-height: 2.25rem;
-  padding: 0 var(--space-2);
+.btn-clear,
+.btn-save {
+  min-height: var(--size-touch-target);
   border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 0.8125rem;
+  border-radius: var(--inner-radius);
+  font-family: inherit;
+  font-size: 0.9375rem;
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 120ms ease, filter 120ms ease, opacity 120ms ease;
+}
+
+.btn-clear {
+  background: #f2f2f2;
+  color: #444444;
+}
+
+.btn-save {
+  background: var(--savings-text);
+  color: var(--highlight-text);
+}
+
+.btn-clear:disabled,
+.btn-save:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .text-btn:hover {
-    background: var(--surface-muted);
+  .btn-clear:hover:not(:disabled) {
+    background: #e8e8e8;
     color: var(--text);
+  }
+
+  .btn-save:hover:not(:disabled) {
+    filter: brightness(1.07);
   }
 }
 
@@ -1331,7 +1277,7 @@ defineExpose({ stop: finishDrag, collapseAll })
 
 .accordion-feedback {
   margin: 0;
-  padding: 0 var(--space-4) var(--space-3);
+  padding: 0 var(--space-3) var(--space-3);
   font-size: var(--font-xs);
   line-height: 1.45;
   color: var(--text-secondary);

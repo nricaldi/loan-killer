@@ -310,7 +310,7 @@ async function closeBreakdown() {
   width: 100%;
   background: var(--highlight-background);
   color: var(--highlight-text);
-  border-radius: 1.25rem;
+  border-radius: 1.375rem;
   padding: var(--space-4);
   overflow: hidden;
   scroll-margin-top: 4.5rem;
