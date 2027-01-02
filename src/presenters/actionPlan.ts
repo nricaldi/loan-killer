@@ -147,10 +147,7 @@ export interface ActionPlanInput {
   activeRecommendation: PaymentRecommendation | null
   selected: ExtraScenarioId
   fullPayoff: (ReturnType<typeof payoffToday> & { requestedOneTimeCents: number; requestedMonthlyCents: number }) | null
-  fullPayoffSource?: 'goal' | null
-  payoffTodayTotalCents?: number | null
   goal?: PlanGoal
-  goalPayoffDate?: string | null
   goalFailure?: GoalFailure | null
   solvedMonthlyCents?: number | null
   hasInvalidDraft: boolean
@@ -158,8 +155,6 @@ export interface ActionPlanInput {
   unavailableMessage?: string
   goalBusy: boolean
   isUpdating: boolean
-  disabledOneTimeCents?: number
-  disabledMonthlyCents?: number
   freshness?: PortfolioFreshnessSummary | null
 }
 
@@ -406,8 +401,6 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     unavailableMessage,
     goalBusy,
     isUpdating,
-    disabledOneTimeCents = 0,
-    disabledMonthlyCents = 0,
     freshness,
   } = input
 
@@ -1213,17 +1206,9 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     })
   }
 
-  // Tier 7: Idle ($0 effective enabled extra and rollover off)
+  // Tier 7: Idle ($0 effective extra and rollover off)
   const balanceCents = baselinePortfolio.principalCents + baselinePortfolio.accruedInterestCents
   const baselineProjection = baselinePortfolio.projection
-
-  const switchedOffSubline = disabledOneTimeCents > 0 && disabledMonthlyCents > 0
-    ? 'Extra payments are switched off'
-    : disabledOneTimeCents > 0
-      ? `${money(disabledOneTimeCents)} one-time payment is switched off`
-      : disabledMonthlyCents > 0
-        ? `${money(disabledMonthlyCents)}/mo extra is switched off`
-        : null
 
   const idleHeadline = baselineProjection.status === 'paid-off'
     ? payoffHeadline(baselineProjection.payoffDate, hasHidden)
@@ -1232,10 +1217,8 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       : 'Minimums extend past our 100-year estimate'
 
   const idleSubline = baselineProjection.status === 'paid-off'
-    ? (switchedOffSubline ?? `With ${money(baselinePortfolio.monthlyPaymentCents)}/mo minimums`)
-    : (switchedOffSubline
-        ? `${switchedOffSubline}. Review minimums in Loans or enter an extra monthly payment below.`
-        : 'Review minimums in Loans or enter an extra monthly payment below.')
+    ? `With ${money(baselinePortfolio.monthlyPaymentCents)}/mo minimums`
+    : 'Review minimums in Loans or enter an extra monthly payment below.'
 
   const idleMetrics: ActionCardModel['metrics'] = baselineProjection.status === 'paid-off'
     ? {

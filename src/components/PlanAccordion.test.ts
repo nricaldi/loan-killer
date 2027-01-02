@@ -109,6 +109,13 @@ describe('PlanAccordion', () => {
     await wrapper.get('[data-testid="adopt-solved-monthly"]').trigger('click')
     expect(wrapper.emitted('adoptSolvedMonthly')).toHaveLength(1)
 
+    // Focusing Monthly during a pending goal update and blurring after settlement without typing must NOT emit editMonthly
+    const monthInput = wrapper.get('[data-testid="month-custom-input"]')
+    await monthInput.trigger('focus')
+    await wrapper.setProps({ effectiveMonthlyCents: 12_500, solvedMonthlyCents: 12_500 })
+    await monthInput.trigger('blur')
+    expect(wrapper.emitted('editMonthly')).toBeUndefined()
+
     // Opening Goal shows "Back to $75/mo" restoration hint beside Clear, and Clear keeps row open
     await wrapper.get('[data-testid="acc-toggle-goal"]').trigger('click')
     expect(wrapper.get('[data-testid="goal-restore-hint"]').text()).toBe('Back to $75/mo')

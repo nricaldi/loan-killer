@@ -246,8 +246,9 @@ export function usePaymentSimulator(
       || isPlanActive(effectiveOneTimeCents.value, effectiveMonthlyCents.value, eff, currentLoans.length)
   })
 
-  // Published verified goal stays coherent with settled instructions while a new calculation runs.
+  // Published verified goal & solved amount stay coherent with settled instructions while a new calculation runs.
   const publishedGoal = computed<PlanGoal>(() => state.value.verified?.intent.goal ?? state.value.intent.goal)
+  const publishedSolvedMonthlyCents = computed(() => state.value.verified?.solvedMonthlyCents ?? null)
 
   const actionPlan = computed(() => buildActionPlan({
     allSortedLoans: allLoans(),
@@ -258,9 +259,8 @@ export function usePaymentSimulator(
     selected: selected.value,
     fullPayoff: fullPayoff.value,
     goal: publishedGoal.value,
-    goalPayoffDate: goalPayoffDate.value,
     goalFailure: goalFailure.value,
-    solvedMonthlyCents: solvedMonthlyCents.value,
+    solvedMonthlyCents: publishedSolvedMonthlyCents.value,
     hasInvalidDraft: hasInvalidDraft.value,
     invalidMessage: errors.value.amount ?? errors.value.monthly,
     unavailableMessage: errors.value.general ?? (planIsActive.value ? (unavailable.value ?? undefined) : undefined),

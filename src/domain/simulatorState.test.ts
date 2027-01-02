@@ -225,6 +225,17 @@ describe('simulatorState orthogonal state machine', () => {
     expect(selectGoalFailure(state)).toBeNull()
     expect(state.intent.goal).toEqual({ kind: 'by-month', month: '2026-01' })
     expect(selectSolvedMonthlyCents(state)).toBe(0)
+    expect(selectIsCoveredBudget(state)).toBe(true)
+
+    // Reducing Today back to $100 makes 2026-01 fail again and MUST clear stale verified outputs (no stuck covered hero/leftover).
+    state = runSync(state, { type: 'OneTimeEdited', value: '100', source: 'nudge' }, ctx).state
+    expect(selectGoalFailure(state)?.kind).toBe('impossible')
+    expect(state.intent.goal).toEqual({ kind: 'by-month', month: '2026-01' })
+    expect(state.intent.userOneTimeCents).toBe(10_000)
+    expect(state.verified).toBeNull()
+    expect(selectIsCoveredBudget(state)).toBe(false)
+    expect(selectLeftoverCents(state)).toBe(0)
+    expect(selectFullPayoff(state)).toBeNull()
   })
 
   it('5. exits Goal: Today cleanly on either Today or Monthly edits without ever retaining the payoff quote as manual cash', () => {

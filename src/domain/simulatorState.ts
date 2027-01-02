@@ -466,6 +466,7 @@ function startCalculation(
       return {
         state: {
           ...baseState,
+          verified: null,
           goalDeltaNotice: '',
           calculation: {
             status: 'failed',
@@ -490,6 +491,7 @@ function startCalculation(
       return {
         state: {
           ...baseState,
+          verified: null,
           calculation: {
             status: 'failed',
             generation,
@@ -505,6 +507,7 @@ function startCalculation(
       return {
         state: {
           ...baseState,
+          verified: null,
           calculation: {
             status: 'failed',
             generation,
@@ -996,6 +999,7 @@ export function reduceSimulator(
       return {
         state: {
           ...state,
+          verified: null,
           goalDeltaNotice: '',
           calculation: {
             status: 'failed',
@@ -1028,6 +1032,7 @@ export function reduceSimulator(
           return {
             state: {
               ...state,
+              verified: null,
               goalDeltaNotice: '',
               calculation: {
                 status: 'failed',
@@ -1081,6 +1086,7 @@ export function reduceSimulator(
         return {
           state: {
             ...state,
+            verified: null,
             goalDeltaNotice: '',
             calculation: {
               status: 'failed',
@@ -1094,6 +1100,7 @@ export function reduceSimulator(
       return {
         state: {
           ...state,
+          verified: null,
           generalError: event.message,
           calculation: { status: 'idle', generation: event.generation },
         },

@@ -74,6 +74,7 @@ const openRow = ref<AccordionRowKey | ''>('')
 const rowTouched = ref(false)
 const focusedInput = ref<'once' | 'month' | null>(null)
 const draftInputs = ref<{ once: string; month: string }>({ once: '', month: '' })
+const inputDirty = { once: false, month: false }
 const activeDrag = ref<{ mode: AccordionRowKey; index: number } | null>(null)
 let pointerDragMode: AccordionRowKey | null = null
 let windowReleaseAttached = false
@@ -381,6 +382,7 @@ function selectPreset(mode: 'once' | 'month', cents: number) {
 function handleCustomFocus(mode: 'once' | 'month', event: FocusEvent) {
   resetDragTracking()
   focusedInput.value = mode
+  inputDirty[mode] = false
   const draft = mode === 'once' ? props.drafts.oneTime : props.drafts.monthly
   const cents = mode === 'once' ? props.userOneTimeCents : activeMonthlyDisplayCents.value
   draftInputs.value[mode] = draft.error ? draft.raw : cents > 0 ? formatSliderCents(cents) : ''
@@ -392,6 +394,7 @@ function handleCustomFocus(mode: 'once' | 'month', event: FocusEvent) {
 
 function handleCustomInput(mode: 'once' | 'month', event: Event) {
   rowTouched.value = true
+  inputDirty[mode] = true
   const raw = (event.target as HTMLInputElement).value
   draftInputs.value[mode] = raw
   const cleaned = raw.replace(/[$,\s]/g, '')
@@ -402,6 +405,8 @@ function handleCustomInput(mode: 'once' | 'month', event: Event) {
 
 function handleCustomBlur(mode: 'once' | 'month') {
   focusedInput.value = null
+  if (!inputDirty[mode]) return
+  inputDirty[mode] = false
   const cleaned = draftInputs.value[mode].replace(/[$,\s]/g, '')
   const val = cleaned === '' ? '0' : cleaned
   if (mode === 'once') emit('editOneTime', val, 'blur')

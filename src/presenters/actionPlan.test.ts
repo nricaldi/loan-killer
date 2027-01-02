@@ -26,13 +26,9 @@ function baseInput(overrides: Partial<ActionPlanInput> = {}): ActionPlanInput {
     activeRecommendation: null,
     selected: 'one-time',
     fullPayoff: null,
-    fullPayoffSource: null,
-    payoffTodayTotalCents: null,
     hasInvalidDraft: false,
     goalBusy: false,
     isUpdating: false,
-    disabledOneTimeCents: 0,
-    disabledMonthlyCents: 0,
     ...overrides,
   }
 }
@@ -411,7 +407,6 @@ describe('actionPlan presenter', () => {
       allSortedLoans: fourLoans,
       includedLoans: fourLoans,
       fullPayoff: { ...quote4, requestedOneTimeCents: quote4.totalCents + 50000, requestedMonthlyCents: 10000 },
-      fullPayoffSource: 'goal',
     }))
     expect(out4.hero.kind).toBe('full-payoff')
     expect(out4.hero.headline).toBe('Debt-free today')
@@ -423,24 +418,22 @@ describe('actionPlan presenter', () => {
     const quote2 = payoffToday([loanA, loanB], '2025-01-01')
     const out2 = buildActionPlan(baseInput({
       fullPayoff: { ...quote2, requestedOneTimeCents: quote2.totalCents, requestedMonthlyCents: 0 },
-      fullPayoffSource: 'goal',
     }))
     expect(out2.instructions?.steps[0]?.recipients).toHaveLength(2)
     expect(out2.instructions?.whyFooter).toBeUndefined()
   })
 
-  it('distinguishes insufficient-payment vs projection-limit and handles disabled extra cards in idle state', () => {
+  it('distinguishes insufficient-payment vs projection-limit in idle and incomplete states', () => {
     const growing: LoanRecord = { ...loanA, principalCents: 100000000, annualRatePercent: 20, monthlyPaymentCents: 100 }
     const idleGrowing = buildActionPlan(baseInput({
       allSortedLoans: [growing],
       includedLoans: [growing],
       warningLoanCount: 1,
-      disabledOneTimeCents: 15000,
     }))
     expect(idleGrowing.hero.kind).toBe('idle')
     expect(idleGrowing.hero.headline).toContain('pay down every loan')
     expect(idleGrowing.hero.footer.sublabel).toBe('1 needs attention')
-    expect(idleGrowing.hero.subline).toContain('$150.00 one-time payment is switched off')
+    expect(idleGrowing.hero.subline).toContain('Review minimums in Loans')
 
     const rec = recommendPayments([growing], { oneTimeCents: 100, extraMonthlyCents: 0, date: '2025-01-01', rollFreedMinimums: false }).plans['one-time']!
     const incomplete = buildActionPlan(baseInput({
