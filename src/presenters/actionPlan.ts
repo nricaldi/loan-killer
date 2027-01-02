@@ -12,6 +12,7 @@ import {
   type RecommendationExplanation,
 } from '../domain/recommendationExplanation'
 import type { RecurringExtraEvent } from '../domain/recurringPayments'
+import type { GoalFailure, PlanGoal } from '../domain/simulatorState'
 import { dateDistance, formatDate, money, shortMoney } from '../format'
 import {
   buildRepaymentBreakdown,
@@ -92,7 +93,7 @@ export interface StaleBalanceNotice {
 }
 
 export interface ActionCardModel {
-  kind: 'empty' | 'all-hidden' | 'invalid' | 'full-payoff' | 'incomplete' | 'active' | 'idle'
+  kind: 'empty' | 'all-hidden' | 'invalid' | 'unresolved-goal' | 'full-payoff' | 'incomplete' | 'active' | 'idle'
   updating?: boolean
   eyebrow: string
   badge?: { text: string; tone: 'savings' | 'warning' | 'muted' }
@@ -118,7 +119,7 @@ export interface ActionCardModel {
 }
 
 export interface PaymentInstructionsModel {
-  kind: 'active' | 'full-payoff' | 'incomplete'
+  kind: 'active' | 'full-payoff' | 'incomplete' | 'invalid'
   updating?: boolean
   eyebrow: string
   badge?: { text: string; tone: 'savings' | 'warning' | 'muted' }
@@ -146,15 +147,19 @@ export interface ActionPlanInput {
   activeRecommendation: PaymentRecommendation | null
   selected: ExtraScenarioId
   fullPayoff: (ReturnType<typeof payoffToday> & { requestedOneTimeCents: number; requestedMonthlyCents: number }) | null
-  fullPayoffSource: 'goal' | null
-  payoffTodayTotalCents: number | null
+  fullPayoffSource?: 'goal' | null
+  payoffTodayTotalCents?: number | null
+  goal?: PlanGoal
+  goalPayoffDate?: string | null
+  goalFailure?: GoalFailure | null
+  solvedMonthlyCents?: number | null
   hasInvalidDraft: boolean
   invalidMessage?: string
   unavailableMessage?: string
   goalBusy: boolean
   isUpdating: boolean
-  disabledOneTimeCents: number
-  disabledMonthlyCents: number
+  disabledOneTimeCents?: number
+  disabledMonthlyCents?: number
   freshness?: PortfolioFreshnessSummary | null
 }
 
@@ -193,7 +198,7 @@ export function formatLoanName(loan: Pick<LoanRecord, 'id' | 'name'>, ordinals: 
 
 export function strategyShortLabel(strategy: StrategyPreference): string {
   switch (strategy.kind) {
-    case 'auto': return 'Auto'
+    case 'auto': return 'Save the most interest'
     case 'highest-rate': return 'Avalanche'
     case 'smallest-balance': return 'Snowball'
     case 'target-loan': return 'Target loan'
@@ -271,7 +276,7 @@ function formatManualTradeoff(
   ordinals: Record<string, number>,
 ): string | undefined {
   if (explanation.chosenInterestCents === null && explanation.autoInterestCents !== null) {
-    return 'Auto reaches a complete payoff estimate with these same amounts, while your selected strategy does not.'
+    return 'Save the most interest reaches a complete payoff estimate with these same amounts, while your selected strategy does not.'
   }
   if (explanation.chosenInterestCents !== null && explanation.autoInterestCents === null) {
     return 'Your plan reaches a complete payoff estimate.'
@@ -280,14 +285,14 @@ function formatManualTradeoff(
 
   const parts: string[] = []
   if (explanation.extraInterestCents > 0) {
-    parts.push(`Your plan costs ${money(explanation.extraInterestCents)} more in projected interest than Auto.`)
+    parts.push(`Your plan costs ${money(explanation.extraInterestCents)} more in projected interest than Save the most interest.`)
   } else if (explanation.extraInterestCents === 0 && (explanation.overallPayoffDaysDelta ?? 0) === 0) {
-    parts.push('Matches Auto’s lowest projected interest and payoff date.')
+    parts.push('Matches the lowest projected interest and payoff date.')
   } else if (explanation.extraInterestCents === 0 && explanation.overallPayoffDaysDelta) {
     const dist = dateDistance(explanation.chosenPayoffDate!, explanation.autoPayoffDate!)
-    parts.push(`Matches Auto’s projected interest, finishing ${dist} ${explanation.overallPayoffDaysDelta > 0 ? 'earlier' : 'later'}.`)
+    parts.push(`Matches the lowest projected interest, finishing ${dist} ${explanation.overallPayoffDaysDelta > 0 ? 'earlier' : 'later'}.`)
   } else {
-    parts.push(`Your plan costs ${money(Math.abs(explanation.extraInterestCents))} less in projected interest than Auto’s deadline-compatible plan.`)
+    parts.push(`Your plan costs ${money(Math.abs(explanation.extraInterestCents))} less in projected interest than Save the most interest’s deadline-compatible plan.`)
   }
 
   if (explanation.earliestLoanGain) {
@@ -393,13 +398,16 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
     activeRecommendation,
     selected,
     fullPayoff,
+    goal,
+    goalFailure,
+    solvedMonthlyCents,
     hasInvalidDraft,
     invalidMessage,
     unavailableMessage,
     goalBusy,
     isUpdating,
-    disabledOneTimeCents,
-    disabledMonthlyCents,
+    disabledOneTimeCents = 0,
+    disabledMonthlyCents = 0,
     freshness,
   } = input
 
@@ -460,16 +468,52 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
 
   // Tier 3: Invalid draft or unavailable payment date
   if (hasInvalidDraft || unavailableMessage) {
-    const headline = unavailableMessage ? 'Update your loan payment dates' : 'Check your payment amounts'
+    const isDateIssue = Boolean(unavailableMessage && /update|payment date/i.test(unavailableMessage))
+    const headline = unavailableMessage
+      ? (isDateIssue ? 'Update your loan payment dates' : 'Couldn’t calculate your plan')
+      : 'Check your payment amounts'
     const detail = unavailableMessage ?? invalidMessage ?? 'Enter valid amounts between $0 and $10,000,000 to update your plan.'
+    const instructions: PaymentInstructionsModel | null = hasInvalidDraft
+      ? {
+          kind: 'invalid',
+          eyebrow: 'Payment plan paused',
+          headline,
+          subline: detail,
+          steps: [{ kind: 'status', label: 'Fix amount', headline: detail, recipients: [] }],
+          notes: [],
+        }
+      : null
+    return {
+      hero: {
+        kind: 'invalid',
+        eyebrow: `Action paused · ${loanCountScope(includedCount, allCount)}`,
+        badge: { text: 'Needs attention', tone: 'warning' },
+        headline,
+        subline: detail,
+        footer: { kind: 'review-minimums', label: 'Review minimums', warningCount: warningLoanCount },
+      },
+      instructions,
+      allocations: [],
+      ordinals,
+      explanation: null,
+      announcement: '',
+    }
+  }
+
+  // Tier 3b: Unresolved payoff goal (suppresses actionable steps without falling back to idle guide)
+  if (goalFailure) {
+    const headline = goalFailure.kind === 'expired'
+      ? 'Payoff goal date has passed'
+      : 'Payoff goal can’t be reached'
     return terminalResult({
-      kind: 'invalid',
-      eyebrow: `Action paused · ${loanCountScope(includedCount, allCount)}`,
-      badge: { text: 'Needs attention', tone: 'warning' },
+      kind: 'unresolved-goal',
+      eyebrow: `Goal unresolved · ${loanCountScope(includedCount, allCount)}`,
+      badge: { text: 'Goal unavailable', tone: 'warning' },
       headline,
-      subline: detail,
-      footer: { kind: 'review-minimums', label: 'Review minimums', warningCount: warningLoanCount },
-    })
+      subline: goalFailure.message,
+      sublineTone: 'warning',
+      footer: { kind: 'none', label: '' },
+    }, `${headline}. ${goalFailure.message}`)
   }
 
   const withUpdatingState = (output: ActionPlanOutput): ActionPlanOutput => {
@@ -578,6 +622,9 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         eyebrow: hasHidden ? `Estimated payoff today · ${loanCountScope(includedCount, allCount)}` : 'Estimated payoff today',
         subsetBanner,
         headline: directiveHeadline,
+        subline: leftoverCents > 0
+          ? `Only ${money(totalCents)} of your ${money(requestedOneTimeCents)} is needed`
+          : undefined,
         steps: [fullPayoffStep],
         notes: [],
         whyFooter: showInline
@@ -1059,7 +1106,7 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
       if (hasHidden) announcementParts.push(`${includedCount} of ${allCount} loans included.`)
 
       const whyFooter = isManualComparison
-        ? { kind: 'why' as const, label: 'Compare with Auto' }
+        ? { kind: 'why' as const, label: 'Compare with Save the most interest' }
         : isSurprise
           ? {
               kind: 'why' as const,
@@ -1106,6 +1153,64 @@ export function buildActionPlan(input: ActionPlanInput): ActionPlanOutput {
         announcement: announcementParts.join(' '),
       })
     }
+  }
+
+  // Tier 6b: Active calendar deadline already met by scheduled minimum payments ($0 extra needed)
+  if (
+    goal?.kind === 'by-month'
+    && solvedMonthlyCents === 0
+    && baselinePortfolio.projection.status === 'paid-off'
+  ) {
+    const baselineProjection = baselinePortfolio.projection
+    const breakdown = buildRepaymentBreakdown({
+      portfolio: baselinePortfolio,
+      projection: baselineProjection,
+    })
+    return withUpdatingState({
+      hero: {
+        kind: 'active',
+        eyebrow: 'Goal on track',
+        headline: payoffHeadline(baselineProjection.payoffDate, hasHidden),
+        subline: `With ${money(baselinePortfolio.monthlyPaymentCents)}/mo minimums`,
+        sublineTone: 'savings',
+        metrics: {
+          left: {
+            label: 'Future interest',
+            value: money(baselineProjection.futureInterestCents),
+            caption: 'on minimums',
+            testId: 'action-baseline-interest',
+          },
+          right: {
+            label: 'Total to repay',
+            value: money(baselineProjection.totalPaymentsCents),
+            caption: 'View breakdown',
+            testId: 'action-baseline-total',
+          },
+        },
+        breakdown,
+        staleNotice: buildStaleNotice(freshness, false),
+        footer: {
+          kind: 'view-plan',
+          label: 'Your scheduled payments already meet this goal',
+        },
+      },
+      instructions: {
+        kind: 'active',
+        eyebrow: 'Goal on track',
+        headline: 'Your scheduled payments already meet this goal',
+        steps: [{
+          kind: 'status',
+          label: 'On track',
+          headline: 'Your scheduled payments already meet this goal',
+          recipients: [],
+        }],
+        notes: [],
+      },
+      allocations: [],
+      ordinals,
+      explanation: null,
+      announcement: `Your scheduled payments already meet this goal. ${payoffAnnouncementLabel(hasHidden)} ${formatDate(baselineProjection.payoffDate)}.`,
+    })
   }
 
   // Tier 7: Idle ($0 effective enabled extra and rollover off)

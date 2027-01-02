@@ -244,11 +244,11 @@ function formatManualWhy(
       heading: comparisonHeading,
       winnerName,
       winnerSavingsCents,
-      comparatorName: `${autoName} (Auto)`,
+      comparatorName: `${autoName} (Save the most interest)`,
       comparatorSavingsCents: autoSavingsCents,
       summary: extraCost > 0
-        ? `Auto (${autoName}) would save ${money(extraCost)} more in interest.`
-        : 'Matches Auto’s lowest projected interest.',
+        ? `Save the most interest (${autoName}) would save ${money(extraCost)} more in interest.`
+        : 'Matches the lowest projected interest.',
     }
   }
 

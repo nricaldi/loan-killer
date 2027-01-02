@@ -3,31 +3,32 @@ import type { PortfolioFreshnessSummary } from '../domain/balanceFreshness'
 import { today } from '../domain/dates'
 import { oneTimePaymentAvailability, type PlanPreferences } from '../domain/oneTimePayment'
 import { effectivePreferences } from '../domain/paymentRecommendations'
-import type { ExtraScenarioId } from '../domain/paymentScenarios'
 import { paymentWarning } from '../domain/paymentWarning'
 import { projectPortfolio, type LoanRecord, type PortfolioProjection } from '../domain/portfolio'
 import type { RecurringExtraEvent } from '../domain/recurringPayments'
 import {
   createSimulatorState,
-  disabledCents,
-  effectiveCents,
+  formatCentsForDraft,
   goalAnchorDate,
   isPlanActive,
-  loanTermsKey,
   monthDistance,
-  preferencesEqual,
   reduceSimulator,
   selectActiveRecommendation,
   selectCanReset,
+  selectEffectiveMonthlyCents,
+  selectEffectiveOneTimeCents,
   selectFullPayoff,
-  selectFullPayoffSource,
-  selectGoalStatus,
+  selectGoalFailure,
   selectHasInvalidDraft,
-  selectIsComparisonUpdating,
-  selectIsGoalBusy,
-  selectRecommendations,
+  selectIsCalculating,
+  selectIsCoveredBudget,
+  selectIsTodayGoal,
+  selectLeftoverCents,
   selectSelectedScenario,
+  selectSolvedMonthlyCents,
   type ExtraChangeSource,
+  type PlanGoal,
+  type SavingCardKind,
   type SimulatorEffect,
   type SimulatorEvent,
   type SimulatorState,
@@ -37,8 +38,8 @@ import { usePaymentComparison } from './usePaymentComparison'
 import { usePayoffGoal } from './usePayoffGoal'
 
 export interface UsePaymentSimulatorOptions {
-  onFocusFirstError?: () => void
   freshness?: () => PortfolioFreshnessSummary | null
+  currentDate?: () => string
 }
 
 export interface TrajectoryComparison {
@@ -55,12 +56,11 @@ export function usePaymentSimulator(
   allLoans: () => readonly LoanRecord[],
   options: UsePaymentSimulatorOptions = {},
 ) {
-  const state = shallowRef<SimulatorState>(createSimulatorState(loans(), today()))
+  const getToday = () => options.currentDate?.() ?? today()
+  const state = shallowRef<SimulatorState>(createSimulatorState(loans(), getToday()))
   const comparison = usePaymentComparison()
-  const noGoalComparison = usePaymentComparison()
   const payoffGoal = usePayoffGoal()
-  const noGoalResult = shallowRef<{ key: string; month: string; failed?: boolean } | null>(null)
-  let inFlightNoGoalKey: string | null = null
+  let suppressNextLoansWatch = false
 
   function runEffects(effects: readonly SimulatorEffect[]) {
     for (const effect of effects) {
@@ -91,16 +91,18 @@ export function usePaymentSimulator(
             onResult: (generation, result) => {
               dispatch({ type: 'GoalResolved', generation, result })
             },
-            onFailure: (generation, message) => {
-              dispatch({ type: 'GoalFailed', generation, message })
+            onFailure: (generation, message, kind) => {
+              dispatch({
+                type: 'GoalFailed',
+                generation,
+                kind: kind ?? 'error',
+                message: message ?? 'Could not calculate this goal.',
+              })
             },
           })
           break
         case 'cancel-goal-search':
           payoffGoal.cancel(effect.terminateWorker)
-          break
-        case 'focus-first-error':
-          options.onFocusFirstError?.()
           break
       }
     }
@@ -109,55 +111,58 @@ export function usePaymentSimulator(
   function dispatch(event: SimulatorEvent) {
     const transition = reduceSimulator(state.value, event, {
       loans: loans(),
-      allLoanIds: allLoans().map(loan => loan.id),
-      today: today(),
+      today: getToday(),
     })
     state.value = transition.state
     runEffects(transition.effects)
   }
 
   watch(loans, (nextLoans) => {
+    if (suppressNextLoansWatch) {
+      suppressNextLoansWatch = false
+      return
+    }
     dispatch({ type: 'LoansUpdated', loans: nextLoans })
   })
 
-  const cards = computed(() => [...state.value.cards])
-  const preferences = computed(() => state.value.preferences)
+  const intent = computed(() => state.value.intent)
+  const goal = computed(() => state.value.intent.goal)
+  const drafts = computed(() => state.value.drafts)
+  const preferences = computed(() => state.value.intent.preferences)
   const preferenceNotice = computed(() => state.value.preferenceNotice)
-  const earlyGoalNotice = computed(() => state.value.earlyGoalNotice)
-  const errors = computed(() => state.value.errors)
+  const goalDeltaNotice = computed(() => state.value.goalDeltaNotice)
+
+  const userOneTimeCents = computed(() => state.value.intent.userOneTimeCents)
+  const userMonthlyCents = computed(() => state.value.intent.userMonthlyCents)
+  const effectiveOneTimeCents = computed(() => selectEffectiveOneTimeCents(state.value))
+  const effectiveMonthlyCents = computed(() => selectEffectiveMonthlyCents(state.value))
+  const solvedMonthlyCents = computed(() => selectSolvedMonthlyCents(state.value))
+  const goalPayoffDate = computed(() => state.value.verified?.goalPayoffDate ?? null)
+
+  const verified = computed(() => state.value.verified)
   const selected = computed(() => selectSelectedScenario(state.value))
-  const recommendations = computed(() => selectRecommendations(state.value))
   const activeRecommendation = computed(() => selectActiveRecommendation(state.value))
   const result = computed(() => activeRecommendation.value?.result ?? null)
-  const hasMultiplePlans = computed(() => Object.keys(recommendations.value?.plans ?? {}).length > 1)
-  const comparisonResult = computed(() => result.value ? {
-    ...result.value,
-    oneTimePlan: recommendations.value?.plans.combined?.oneTimePlan
-      ?? recommendations.value?.plans['one-time']?.oneTimePlan
-      ?? result.value.oneTimePlan,
-    scenarios: result.value.scenarios.map((plan) => {
-      if (plan.id === 'minimum') return plan
-      return recommendations.value?.plans[plan.id]?.result.scenarios.find(candidate => candidate.id === plan.id) ?? plan
-    }),
-  } : null)
-
   const fullPayoff = computed(() => selectFullPayoff(state.value))
-  const fullPayoffSource = computed(() => selectFullPayoffSource(state.value))
+  const isTodayGoal = computed(() => selectIsTodayGoal(state.value))
+  const isCoveredBudget = computed(() => selectIsCoveredBudget(state.value))
+  const leftoverCents = computed(() => selectLeftoverCents(state.value))
+
   const unavailable = computed(() => oneTimePaymentAvailability(loans(), state.value.paymentDate))
-  const enteredOneTimeCents = computed(() => effectiveCents(state.value.cards, 'one-time'))
-  const enteredMonthlyCents = computed(() => effectiveCents(state.value.cards, 'monthly'))
   const hasInvalidDraft = computed(() => selectHasInvalidDraft(state.value))
   const hasInvalidWithSavedChart = computed(() =>
     hasInvalidDraft.value && (fullPayoff.value !== null || result.value !== null),
   )
 
-  const goalBusy = computed(() => selectIsGoalBusy(state.value))
-  const goalStatus = computed(() => selectGoalStatus(state.value))
-  const hasFullPayoffQuote = computed(() => fullPayoff.value !== null)
-  const isUpdating = computed(() =>
-    selectIsComparisonUpdating(state.value) || (state.value.isDragging && fullPayoff.value !== null),
-  )
-  const canReset = computed(() => selectCanReset(state.value))
+  const isCalculating = computed(() => selectIsCalculating(state.value))
+  const goalFailure = computed(() => selectGoalFailure(state.value))
+  const canReset = computed(() => selectCanReset(state.value, loans()))
+
+  const errors = computed(() => ({
+    ...(state.value.drafts.oneTime.error ? { amount: state.value.drafts.oneTime.error } : {}),
+    ...(state.value.drafts.monthly.error ? { monthly: state.value.drafts.monthly.error } : {}),
+    ...(state.value.generalError ? { general: state.value.generalError } : {}),
+  }))
 
   const selectedPlan = computed(() => result.value?.scenarios.find(({ id }) => id === selected.value))
   const isRegularFullPayoff = computed(() =>
@@ -215,122 +220,34 @@ export function usePaymentSimulator(
   )
 
   const goalAnchor = computed(() => goalAnchorDate(loans(), state.value.anchorDate))
-  const goalMaxMonths = computed(() => {
-    const baseline = baselinePortfolio.value?.projection
-    return Math.min(1200, Math.max(12, baseline?.status === 'paid-off' ? monthDistance(goalAnchor.value, baseline.payoffDate) : 600))
-  })
-  const goalMonth = computed(() => state.value.goalMonth)
-  const actualPayoff = computed(() =>
-    fullPayoff.value?.portfolio.projection ?? selectedPlan.value?.portfolio.projection ?? baselinePortfolio.value?.projection,
-  )
-  const displayedGoalMonth = computed(() => {
-    if (state.value.goalSearch.status === 'searching') return state.value.goalSearch.targetMonth
-    return state.value.goalMonth || (actualPayoff.value?.status === 'paid-off' ? actualPayoff.value.payoffDate.slice(0, 7) : '')
-  })
-  const noGoalQuery = computed(() => {
-    const currentLoans = loans()
-    if (!currentLoans.length || unavailable.value) return null
-    const oneTimeCents = enteredOneTimeCents.value ?? 0
-    const effPrefs = effectivePreferences(state.value.preferences, currentLoans)
-    const needsNoGoalRec = oneTimeCents > 0 || (effPrefs.rollFreedMinimums && currentLoans.length >= 2)
-    if (!needsNoGoalRec) return null
-    const strategyKey = effPrefs.strategy.kind === 'target-loan'
-      ? `target-loan:${effPrefs.strategy.loanId}`
-      : effPrefs.strategy.kind
-    return {
-      key: `${loanTermsKey(currentLoans)}|${state.value.paymentDate}|${oneTimeCents}|${strategyKey}|${effPrefs.rollFreedMinimums ? 1 : 0}`,
-      loans: currentLoans,
-      oneTimeCents,
-      date: state.value.paymentDate,
-      preferences: effPrefs,
-    }
-  })
-
-  watch(
-    [noGoalQuery, recommendations] as const,
-    ([query, settledRecs]) => {
-      if (!query) {
-        inFlightNoGoalKey = null
-        noGoalComparison.cancel()
-        noGoalResult.value = null
-        return
-      }
-      if (noGoalResult.value?.key === query.key && !noGoalResult.value.failed) {
-        inFlightNoGoalKey = null
-        noGoalComparison.cancel()
-        return
-      }
-      // Reuse the exact matching zero-monthly scenario (one-time or monthly) when already settled without a goal.
-      const expectedPlanId = query.oneTimeCents > 0 ? 'one-time' : 'monthly'
-      const matchedRec = settledRecs?.plans[expectedPlanId] ?? null
-      if (
-        matchedRec
-        && !matchedRec.payoffBy
-        && (query.oneTimeCents > 0 || matchedRec.result.request.extraMonthlyCents === 0)
-        && matchedRec.result.request.oneTimeCents === query.oneTimeCents
-        && matchedRec.result.request.date === query.date
-        && preferencesEqual(matchedRec.preferences, query.preferences)
-      ) {
-        inFlightNoGoalKey = null
-        noGoalComparison.cancel()
-        noGoalResult.value = { key: query.key, month: matchedRec.option.payoffDate?.slice(0, 7) ?? '' }
-        return
-      }
-      if (noGoalResult.value?.key === query.key && noGoalResult.value.failed) {
-        return
-      }
-      if (inFlightNoGoalKey === query.key) {
-        return
-      }
-      const queryKey = query.key
-      const hasOneTime = query.oneTimeCents > 0
-      inFlightNoGoalKey = queryKey
-      noGoalComparison.schedule({
-        loans: query.loans.map(loan => ({ ...loan })),
-        request: {
-          oneTimeCents: query.oneTimeCents,
-          extraMonthlyCents: 0,
-          date: query.date,
-          rollFreedMinimums: query.preferences.rollFreedMinimums,
-          preferences: query.preferences,
-        },
-        onSuccess: (recs) => {
-          if (inFlightNoGoalKey === queryKey) inFlightNoGoalKey = null
-          if (noGoalQuery.value?.key !== queryKey) return
-          const plan = hasOneTime ? recs.plans['one-time'] : recs.plans.monthly
-          noGoalResult.value = { key: queryKey, month: plan?.option.payoffDate?.slice(0, 7) ?? '' }
-        },
-        onError: () => {
-          if (inFlightNoGoalKey === queryKey) inFlightNoGoalKey = null
-          if (noGoalQuery.value?.key !== queryKey) return
-          noGoalResult.value = { key: queryKey, month: '', failed: true }
-        },
-      }, state.value.isDragging ? 'deferred' : 'immediate')
-    },
-    { immediate: true },
-  )
-
-  const noGoalPending = computed(() =>
-    Boolean(noGoalQuery.value) && noGoalResult.value?.key !== noGoalQuery.value?.key,
-  )
-
-  const noGoalPayoffMonth = computed(() => {
-    const query = noGoalQuery.value
-    if (query) {
-      if (noGoalResult.value?.key === query.key) {
-        return noGoalResult.value.month
-      }
-      return ''
-    }
+  const baselinePayoffMonth = computed(() => {
     const baseline = baselinePortfolio.value?.projection
     return baseline?.status === 'paid-off' ? baseline.payoffDate.slice(0, 7) : ''
   })
+  const goalMaxMonths = computed(() => {
+    const baseline = baselinePortfolio.value?.projection
+    const baseDist = baseline?.status === 'paid-off' ? monthDistance(goalAnchor.value, baseline.payoffDate) : 600
+    const activeGoalDist = state.value.intent.goal.kind === 'by-month'
+      ? monthDistance(goalAnchor.value, `${state.value.intent.goal.month}-01`)
+      : 0
+    return Math.min(1200, Math.max(12, baseDist, activeGoalDist))
+  })
+  const actualPayoff = computed(() =>
+    fullPayoff.value?.portfolio.projection ?? selectedPlan.value?.portfolio.projection ?? baselinePortfolio.value?.projection,
+  )
+  const currentProjectedPayoffMonth = computed(() =>
+    actualPayoff.value?.status === 'paid-off' ? actualPayoff.value.payoffDate.slice(0, 7) : baselinePayoffMonth.value,
+  )
 
   const planIsActive = computed(() => {
     const currentLoans = loans()
-    const eff = effectivePreferences(state.value.preferences, currentLoans)
-    return isPlanActive(enteredOneTimeCents.value ?? 0, enteredMonthlyCents.value ?? 0, eff, currentLoans.length)
+    const eff = effectivePreferences(state.value.intent.preferences, currentLoans)
+    return state.value.intent.goal.kind !== 'none'
+      || isPlanActive(effectiveOneTimeCents.value, effectiveMonthlyCents.value, eff, currentLoans.length)
   })
+
+  // Published verified goal (kept coherent with settled instructions while recalculating)
+  const publishedGoal = computed<PlanGoal>(() => state.value.verified?.intent.goal ?? state.value.intent.goal)
 
   const actionPlan = computed(() => buildActionPlan({
     allSortedLoans: allLoans(),
@@ -340,69 +257,109 @@ export function usePaymentSimulator(
     activeRecommendation: activeRecommendation.value,
     selected: selected.value,
     fullPayoff: fullPayoff.value,
-    fullPayoffSource: fullPayoffSource.value,
-    payoffTodayTotalCents: null,
+    goal: publishedGoal.value,
+    goalPayoffDate: goalPayoffDate.value,
+    goalFailure: goalFailure.value,
+    solvedMonthlyCents: solvedMonthlyCents.value,
     hasInvalidDraft: hasInvalidDraft.value,
     invalidMessage: errors.value.amount ?? errors.value.monthly,
     unavailableMessage: errors.value.general ?? (planIsActive.value ? (unavailable.value ?? undefined) : undefined),
-    goalBusy: goalBusy.value,
-    isUpdating: isUpdating.value,
-    disabledOneTimeCents: disabledCents(state.value.cards, 'one-time'),
-    disabledMonthlyCents: disabledCents(state.value.cards, 'monthly'),
+    goalBusy: isCalculating.value && state.value.calculation.status === 'calculating' && state.value.calculation.stage === 'goal',
+    isUpdating: isCalculating.value,
     freshness: options.freshness?.() ?? null,
   }))
 
   const chartStaleReason = computed(() => {
     if (hasInvalidWithSavedChart.value) return 'Showing last valid chart until payment inputs are fixed.'
-    if (isUpdating.value || goalBusy.value) return 'Showing previous chart while recalculating.'
+    if (isCalculating.value) return 'Showing previous chart while recalculating.'
     return undefined
   })
 
-  function updateAmount(cardId: number, value: string, source: ExtraChangeSource) {
-    dispatch({ type: 'AmountEdited', cardId, value, source })
+  // Temporary compatibility computeds for App.vue/PlanAccordion.vue (removed in next commit)
+  const cards = computed(() => [
+    {
+      id: 1,
+      kind: 'one-time' as const,
+      amount: state.value.drafts.oneTime.error
+        ? state.value.drafts.oneTime.raw
+        : formatCentsForDraft(state.value.intent.userOneTimeCents),
+      enabled: true,
+    },
+    {
+      id: 2,
+      kind: 'monthly' as const,
+      amount: state.value.drafts.monthly.error
+        ? state.value.drafts.monthly.raw
+        : formatCentsForDraft(effectiveMonthlyCents.value),
+      enabled: true,
+    },
+  ])
+  const goalMonth = computed(() => {
+    const g = state.value.intent.goal
+    if (g.kind === 'by-month') return g.month
+    if (g.kind === 'today') return state.value.anchorDate.slice(0, 7)
+    return ''
+  })
+  const displayedGoalMonth = computed(() => goalMonth.value || currentProjectedPayoffMonth.value)
+  const goalBusy = computed(() => isCalculating.value && state.value.calculation.status === 'calculating' && state.value.calculation.stage === 'goal')
+  const goalStatus = computed(() => goalFailure.value?.message ?? '')
+  const hasFullPayoffQuote = computed(() => fullPayoff.value !== null)
+  const isUpdating = isCalculating
+  const noGoalPayoffMonth = baselinePayoffMonth
+  const noGoalPending = computed(() => false)
+
+  function editOneTime(value: string, source: ExtraChangeSource) {
+    dispatch({ type: 'OneTimeEdited', value, source })
   }
 
-  function toggleAmount(cardId: number) {
-    dispatch({ type: 'CardToggled', cardId })
+  function editMonthly(value: string, source: ExtraChangeSource) {
+    dispatch({ type: 'MonthlyEdited', value, source })
   }
 
-  function applyPreferences(next: PlanPreferences) {
-    dispatch({ type: 'PlanPreferencesApplied', preferences: next })
+  function clearRow(field: SavingCardKind) {
+    dispatch({ type: 'RowCleared', field })
   }
 
-  function handleDragging(active: boolean) {
-    dispatch({ type: 'DraggingChanged', active })
-    if (!active) noGoalComparison.flush()
+  function adoptSolvedMonthly() {
+    dispatch({ type: 'AdoptSolvedMonthly' })
   }
 
-  function flushComparison() {
-    dispatch({ type: 'ComparisonFlushed' })
-    noGoalComparison.flush()
-  }
-
-  function stopMotion() {
-    dispatch({ type: 'StopMotion' })
-    noGoalComparison.flush()
-  }
-
-  function submit() {
-    dispatch({ type: 'SubmitRequested' })
-  }
-
-  function setGoal(month: string) {
-    dispatch({ type: 'GoalRequested', month })
+  function setGoal(nextGoal: Exclude<PlanGoal, { kind: 'none' }> | string) {
+    const normalized: Exclude<PlanGoal, { kind: 'none' }> = typeof nextGoal === 'string'
+      ? { kind: 'by-month', month: nextGoal }
+      : nextGoal
+    dispatch({ type: 'GoalRequested', goal: normalized })
   }
 
   function clearGoal() {
     dispatch({ type: 'GoalCleared' })
   }
 
-  function setGoalError(message: string) {
-    dispatch({ type: 'GoalError', message })
+  function applyPreferences(next: PlanPreferences) {
+    dispatch({ type: 'PlanPreferencesApplied', preferences: next })
   }
 
-  function selectScenario(scenario: ExtraScenarioId) {
-    dispatch({ type: 'ScenarioSelected', scenario })
+  function flushComparison() {
+    dispatch({ type: 'ComparisonFlushed' })
+  }
+
+  function notifyDateRollover() {
+    suppressNextLoansWatch = true
+    dispatch({ type: 'DateRolledOver', loans: loans() })
+  }
+
+  function notifyPortfolioReplaced() {
+    suppressNextLoansWatch = true
+    dispatch({ type: 'LoansUpdated', loans: loans(), replacePortfolio: true })
+  }
+
+  function updateAmount(cardId: number, value: string, source: ExtraChangeSource) {
+    if (cardId === 1) editOneTime(value, source)
+    else editMonthly(value, source)
+  }
+
+  function stopMotion() {
+    flushComparison()
   }
 
   function resetExtras() {
@@ -410,58 +367,73 @@ export function usePaymentSimulator(
   }
 
   function dispose() {
-    inFlightNoGoalKey = null
     payoffGoal.dispose()
     comparison.dispose()
-    noGoalComparison.dispose()
   }
 
   return {
-    cards,
+    intent,
+    goal,
+    publishedGoal,
+    drafts,
     preferences,
     preferenceNotice,
-    earlyGoalNotice,
-    errors,
+    goalDeltaNotice,
+    userOneTimeCents,
+    userMonthlyCents,
+    effectiveOneTimeCents,
+    effectiveMonthlyCents,
+    solvedMonthlyCents,
+    goalPayoffDate,
+    verified,
     selected,
     activeRecommendation,
     result,
-    comparisonResult,
-    hasMultiplePlans,
+    fullPayoff,
+    isTodayGoal,
+    isCoveredBudget,
+    leftoverCents,
     unavailable,
     hasInvalidDraft,
     hasInvalidWithSavedChart,
-    goalBusy,
-    goalStatus,
-    hasFullPayoffQuote,
-    isUpdating,
+    isCalculating,
+    goalFailure,
     canReset,
+    errors,
     previewData,
     trajectoryComparison,
     baselinePortfolio,
     goalAnchor,
+    baselinePayoffMonth,
     goalMaxMonths,
-    goalMonth,
-    displayedGoalMonth,
-    noGoalPayoffMonth,
-    noGoalPending,
-    enteredOneTimeCents,
-    enteredMonthlyCents,
-    fullPayoff,
     actualPayoff,
+    currentProjectedPayoffMonth,
     planIsActive,
     actionPlan,
     chartStaleReason,
-    updateAmount,
-    toggleAmount,
-    applyPreferences,
-    handleDragging,
-    flushComparison,
-    stopMotion,
-    submit,
+    // Compatibility props until Commit 3 UI upgrade
+    cards,
+    goalMonth,
+    displayedGoalMonth,
+    goalBusy,
+    goalStatus,
+    hasFullPayoffQuote,
+    isUpdating,
+    noGoalPayoffMonth,
+    noGoalPending,
+    // Actions
+    editOneTime,
+    editMonthly,
+    clearRow,
+    adoptSolvedMonthly,
     setGoal,
     clearGoal,
-    setGoalError,
-    selectScenario,
+    applyPreferences,
+    flushComparison,
+    notifyDateRollover,
+    notifyPortfolioReplaced,
+    updateAmount,
+    stopMotion,
     resetExtras,
     dispose,
   }
